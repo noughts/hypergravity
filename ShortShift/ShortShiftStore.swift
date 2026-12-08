@@ -1,10 +1,11 @@
 import AppKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 enum ConnectionState: Equatable {
     case connecting
-    case ready(serverName: String, serverVersion: String)
+    case ready(serverName: String, serverVersion: String, promptCapabilities: ACPPromptCapabilities)
     case failed(String)
 }
 
@@ -22,6 +23,7 @@ final class ShortShiftStore {
     }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var composerText: String = ""
+    var composerImages: [ACPImageContent] = []
     var isLoadingSession: Bool = false
     var draftErrorMessage: String?
 
@@ -79,6 +81,13 @@ final class ShortShiftStore {
         applyConfigOverrides(cachedConfigOptions, overrides: pendingConfigOverrides)
     }
 
+    var supportsImagePrompt: Bool {
+        if case .ready(_, _, let promptCapabilities) = connectionState {
+            return promptCapabilities.image
+        }
+        return false
+    }
+
     func connect() async {
         disconnect()
         connectionState = .connecting
@@ -103,7 +112,8 @@ final class ShortShiftStore {
             let initResult = try await newClient.initialize()
             connectionState = .ready(
                 serverName: initResult.serverName,
-                serverVersion: initResult.serverVersion
+                serverVersion: initResult.serverVersion,
+                promptCapabilities: initResult.promptCapabilities
             )
             await refreshSessions()
             if activeSession == nil, let latest = sessions.first {
@@ -285,8 +295,10 @@ final class ShortShiftStore {
 
     func sendCurrentPrompt() {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let client else { return }
+        let imagesToSend = supportsImagePrompt ? composerImages : []
+        guard (!trimmed.isEmpty || !imagesToSend.isEmpty), let client else { return }
         composerText = ""
+        composerImages = []
 
         activePromptTask = Task { [weak self] in
             guard let self else { return }
@@ -297,12 +309,16 @@ final class ShortShiftStore {
                 if self.composerText.isEmpty {
                     self.composerText = trimmed
                 }
+                if self.composerImages.isEmpty {
+                    self.composerImages = imagesToSend
+                }
                 return
             }
 
             let userItem = TimelineItem.userMessage(
                 id: "user-\(UUID().uuidString)",
-                text: trimmed
+                text: trimmed,
+                images: imagesToSend
             )
             self.activeSession = SessionState(
                 sessionId: session.sessionId,
@@ -320,7 +336,11 @@ final class ShortShiftStore {
             )
 
             do {
-                try await client.sendPrompt(sessionId: session.sessionId, text: trimmed)
+                try await client.sendPrompt(
+                    sessionId: session.sessionId,
+                    text: trimmed,
+                    images: imagesToSend
+                )
             } catch {
                 self.appendError(error.localizedDescription)
             }
@@ -424,6 +444,55 @@ final class ShortShiftStore {
 
     func applySlashCommand(_ command: ACPSlashCommand) {
         composerText = "/\(command.name) "
+    }
+
+    func addComposerImages(_ images: [ACPImageContent]) {
+        guard supportsImagePrompt, !images.isEmpty else { return }
+        composerImages.append(contentsOf: images)
+    }
+
+    func removeComposerImage(id: String) {
+        composerImages.removeAll { $0.id == id }
+    }
+
+    func chooseImages() {
+        guard supportsImagePrompt else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "Attach"
+
+        if panel.runModal() == .OK {
+            let loaded = panel.urls.compactMap { loadImageAttachment(fromFileURL: $0) }
+            addComposerImages(loaded)
+        }
+    }
+
+    @discardableResult
+    func pasteImagesFromPasteboard(_ pasteboard: NSPasteboard = .general) -> Bool {
+        guard supportsImagePrompt else { return false }
+        let images = extractImagesFromPasteboard(pasteboard)
+        guard !images.isEmpty else { return false }
+        addComposerImages(images)
+        return true
+    }
+
+    func handleDroppedImageProviders(_ providers: [NSItemProvider]) -> Bool {
+        guard supportsImagePrompt, !providers.isEmpty else { return false }
+        let hasSupported = providers.contains {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        }
+        guard hasSupported else { return false }
+
+        Task { [weak self] in
+            let loaded = await loadImagesFromItemProviders(providers)
+            guard let self, !loaded.isEmpty else { return }
+            self.addComposerImages(loaded)
+        }
+        return true
     }
 
     // MARK: - Event Handling
