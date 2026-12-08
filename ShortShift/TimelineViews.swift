@@ -161,6 +161,81 @@ private struct ThoughtDisclosureView: View {
     }
 }
 
+struct ToolCallGroupView: View {
+    let toolCalls: [ToolCallState]
+    @State private var isExpanded = false
+
+    private var segments: [ToolCallSummarySegment] {
+        summarizeToolCallGroup(toolCalls)
+    }
+
+    private var hasActiveTool: Bool {
+        toolCalls.contains { $0.status == .inProgress || $0.status == .pending }
+    }
+
+    private var hasFailedTool: Bool {
+        toolCalls.contains { $0.status == .failed }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                isExpanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    if hasActiveTool {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(width: 12, height: 12)
+                    } else if hasFailedTool {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+
+                    HStack(spacing: 0) {
+                        ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
+                            if index > 0 {
+                                Text(", ")
+                                    .foregroundStyle(.secondary)
+                            }
+                            if segment.category == .other {
+                                Image(systemName: "wrench.and.screwdriver")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.trailing, 4)
+                            }
+                            Text(segment.text)
+                                .foregroundStyle(segment.isActive ? Color.primary.opacity(0.85) : Color.secondary)
+                        }
+                    }
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.tertiary)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(toolCalls) { toolCall in
+                        ToolCallCardView(toolCall: toolCall)
+                    }
+                }
+                .padding(.leading, 8)
+            }
+        }
+    }
+}
+
 private struct ToolCallCardView: View {
     let toolCall: ToolCallState
     @State private var isExpanded = false

@@ -359,15 +359,22 @@ struct ContentView: View {
     }
 
     private func timelineView(session: SessionState) -> some View {
-        ScrollViewReader { proxy in
+        let entries = groupTimelineItems(session.timeline, groupToolCalls: store.groupToolCalls)
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if session.timeline.isEmpty {
                         emptyConversationPlaceholder(cwd: session.cwd)
                     } else {
-                        ForEach(session.timeline) { item in
-                            TimelineItemView(item: item)
-                                .id(item.id)
+                        ForEach(entries) { entry in
+                            switch entry {
+                            case .item(let item):
+                                TimelineItemView(item: item)
+                                    .id(entry.id)
+                            case .toolCallGroup(_, let toolCalls):
+                                ToolCallGroupView(toolCalls: toolCalls)
+                                    .id(entry.id)
+                            }
                         }
                     }
 

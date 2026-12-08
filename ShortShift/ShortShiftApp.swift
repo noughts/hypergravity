@@ -22,6 +22,11 @@ struct ShortShiftApp: App {
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
+
+            CommandGroup(after: .sidebar) {
+                Toggle("Group Tool Calls", isOn: $store.groupToolCalls)
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
+            }
         }
     }
 }
