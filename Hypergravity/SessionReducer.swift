@@ -386,6 +386,10 @@ nonisolated func applyConfigOverrides(
     }
 }
 
+nonisolated func configValues(of options: [ACPConfigOption]) -> [String: String] {
+    Dictionary(options.map { ($0.id, $0.currentValue) }, uniquingKeysWith: { _, last in last })
+}
+
 nonisolated func canSendPrompt(
     isReady: Bool,
     text: String,
