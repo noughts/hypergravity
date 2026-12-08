@@ -17,7 +17,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "4FA8CE5330C7E6C900E4E34F"
                BuildableName = "Short Shift.app"
-               ReferencedContainer = "container:Gravity.xcodeproj">
+               ReferencedContainer = "container:ShortShift.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -35,8 +35,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "4FA8CE6C30C7E6CA00E4E34F"
-               BuildableName = "GravityUITests.xctest"
-               ReferencedContainer = "container:Gravity.xcodeproj">
+               BuildableName = "ShortShiftUITests.xctest"
+               ReferencedContainer = "container:ShortShift.xcodeproj">
             </BuildableReference>
          </TestableReference>
          <TestableReference
@@ -45,8 +45,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "4FA8CE6230C7E6CA00E4E34F"
-               BuildableName = "GravityTests.xctest"
-               ReferencedContainer = "container:Gravity.xcodeproj">
+               BuildableName = "ShortShiftTests.xctest"
+               ReferencedContainer = "container:ShortShift.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -68,7 +68,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "4FA8CE5330C7E6C900E4E34F"
             BuildableName = "Short Shift.app"
-            ReferencedContainer = "container:Gravity.xcodeproj">
+            ReferencedContainer = "container:ShortShift.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -84,7 +84,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "4FA8CE5330C7E6C900E4E34F"
             BuildableName = "Short Shift.app"
-            ReferencedContainer = "container:Gravity.xcodeproj">
+            ReferencedContainer = "container:ShortShift.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

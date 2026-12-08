@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
-    @Bindable var store: GravityStore
+    @Bindable var store: ShortShiftStore
     @FocusState private var isComposerFocused: Bool
 
     var body: some View {

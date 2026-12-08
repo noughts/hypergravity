@@ -1,8 +1,8 @@
 import SwiftUI
 
 @main
-struct GravityApp: App {
-    @State private var store = GravityStore()
+struct ShortShiftApp: App {
+    @State private var store = ShortShiftStore()
 
     var body: some Scene {
         WindowGroup("Short Shift") {

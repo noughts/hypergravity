@@ -1,8 +1,8 @@
 import Foundation
 import Testing
-@testable import Gravity
+@testable import ShortShift
 
-struct GravityTests {
+struct ShortShiftTests {
     @Test func parseResponseWithIntID() throws {
         let json = """
         {"jsonrpc":"2.0","id":1,"result":{"sessionId":"abc-123"}}

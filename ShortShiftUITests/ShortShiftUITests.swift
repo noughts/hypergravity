@@ -1,13 +1,13 @@
 //
-//  GravityUITests.swift
-//  GravityUITests
+//  ShortShiftUITests.swift
+//  ShortShiftUITests
 //
 //  Created by Koichi Yamamoto on 2026/12/08.
 //
 
 import XCTest
 
-final class GravityUITests: XCTestCase {
+final class ShortShiftUITests: XCTestCase {
 
     override func setUpWithError() throws {
         // Put setup code here. This method is called before the invocation of each test method in the class.

@@ -10,7 +10,7 @@ enum ConnectionState: Equatable {
 
 @MainActor
 @Observable
-final class GravityStore {
+final class ShortShiftStore {
     var connectionState: ConnectionState = .connecting
     var sessions: [ACPSessionSummary] = []
     var activeSession: SessionState?
@@ -27,7 +27,7 @@ final class GravityStore {
     private var pendingConfigOverrides: [String: String] = [:]
 
     init() {
-        let savedPath = UserDefaults.standard.string(forKey: "Gravity.selectedWorkspacePath")
+        let savedPath = UserDefaults.standard.string(forKey: "ShortShift.selectedWorkspacePath")
         if let savedPath, FileManager.default.fileExists(atPath: savedPath) {
             self.selectedWorkspacePath = savedPath
         } else {
@@ -117,7 +117,7 @@ final class GravityStore {
         activeSession = nil
         pendingConfigOverrides = [:]
         if let latestCwd = sessions.first?.cwd, !latestCwd.isEmpty,
-           UserDefaults.standard.string(forKey: "Gravity.selectedWorkspacePath") == nil {
+           UserDefaults.standard.string(forKey: "ShortShift.selectedWorkspacePath") == nil {
             selectedWorkspacePath = latestCwd
         }
         Task { await refreshSessions() }
@@ -125,7 +125,7 @@ final class GravityStore {
 
     func selectWorkspaceDirectory(_ path: String) {
         selectedWorkspacePath = path
-        UserDefaults.standard.set(path, forKey: "Gravity.selectedWorkspacePath")
+        UserDefaults.standard.set(path, forKey: "ShortShift.selectedWorkspacePath")
     }
 
     func createNewSession(cwd: String? = nil) async {
