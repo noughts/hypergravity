@@ -16,7 +16,10 @@ struct ContentView: View {
             detail
         }
         .task {
-            await store.connect()
+            // Xcode のユニットテストホストとして起動されたときは agy を起動しない
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                await store.connect()
+            }
             isComposerFocused = true
         }
         .onAppear {
