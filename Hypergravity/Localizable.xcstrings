@@ -1015,6 +1015,40 @@
         }
       }
     },
+    "Show Original" : {
+      "comment" : "Button that shows the untranslated thinking text",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Original"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原文を表示"
+          }
+        }
+      }
+    },
+    "Show Translation" : {
+      "comment" : "Button that shows the on-device translation of thinking text",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Translation"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻訳を表示"
+          }
+        }
+      }
+    },
     "Starting Antigravity CLI..." : {
       "localizations" : {
         "en" : {

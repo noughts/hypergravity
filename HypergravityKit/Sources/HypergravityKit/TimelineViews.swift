@@ -241,18 +241,35 @@ private struct ThoughtDisclosureView: View {
     let text: String
     let timestamp: Date?
     @State private var isExpanded = false
+    /// 段落の原文 → オンデバイスモデルによる訳文。
+    @State private var translations: [String: String] = [:]
+    @State private var showsOriginal = false
+
+    private var hasTranslation: Bool { !translations.isEmpty }
 
     var body: some View {
+        let displayText = hasTranslation && !showsOriginal
+            ? translatedThought(thoughtParagraphs(text), translations: translations)
+            : text
         DisclosureGroup(isExpanded: $isExpanded) {
-            Text(text)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(displayText)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if hasTranslation {
+                    Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
+                        showsOriginal.toggle()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                }
+            }
+            .padding(.top, 4)
         } label: {
             HStack(spacing: 8) {
-                Label(thoughtHeadline(text) ?? String(localized: "Thinking"), systemImage: "brain")
+                Label(thoughtHeadline(displayText) ?? String(localized: "Thinking"), systemImage: "brain")
                     .font(.callout.weight(.regular))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -264,6 +281,22 @@ private struct ThoughtDisclosureView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task(id: text) { await translateIfNeeded() }
+    }
+
+    /// システム言語でない Thinking をオンデバイスモデルで段落ごとに翻訳する。
+    /// ストリーミング中はテキストが落ち着くまで待ち、翻訳済みの段落は再翻訳しない。
+    private func translateIfNeeded() async {
+        do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+        let language = systemLanguage()
+        guard thoughtNeedsTranslation(text, into: language),
+              canTranslateWithSystemModel(into: language) else { return }
+        for paragraph in thoughtParagraphs(text) where translations[paragraph] == nil {
+            guard !Task.isCancelled else { return }
+            if let translated = try? await translateWithSystemModel(paragraph, into: language) {
+                translations[paragraph] = translated
+            }
+        }
     }
 }
 

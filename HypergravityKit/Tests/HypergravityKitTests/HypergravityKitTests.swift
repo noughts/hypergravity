@@ -805,6 +805,26 @@ struct HypergravityKitTests {
         #expect(thoughtHeadline(" \n\t\n") == nil)
     }
 
+    @Test func thoughtNeedsTranslationComparesDetectedLanguageWithTarget() {
+        let japanese = Locale.Language(identifier: "ja-JP")
+        let english = "I need to inspect the reducer before changing how thought chunks are merged."
+        #expect(thoughtNeedsTranslation(english, into: japanese))
+        #expect(!thoughtNeedsTranslation(english, into: Locale.Language(identifier: "en-US")))
+        #expect(!thoughtNeedsTranslation("思考チャンクの結合方法を変える前にリデューサーを確認する。", into: japanese))
+        #expect(!thoughtNeedsTranslation("", into: japanese))
+    }
+
+    @Test func thoughtParagraphsSplitOnBlankLinesAndDropEmptyOnes() {
+        #expect(thoughtParagraphs("First line\nsame paragraph\n\n\n  Second  \n\n") == ["First line\nsame paragraph", "Second"])
+        #expect(thoughtParagraphs(" \n\n ") == [])
+    }
+
+    @Test func translatedThoughtKeepsUntranslatedParagraphs() {
+        let paragraphs = ["Planning", "Reading files"]
+        #expect(translatedThought(paragraphs, translations: ["Planning": "計画中"]) == "計画中\n\nReading files")
+        #expect(translatedThought(paragraphs, translations: [:]) == "Planning\n\nReading files")
+    }
+
     @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {
         let calls = [
             ToolCallState(
