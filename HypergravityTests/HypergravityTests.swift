@@ -433,6 +433,14 @@ struct HypergravityTests {
         #expect(updated[1].currentValue == "auto")
     }
 
+    @Test func configValuesMapsIdToCurrentValue() {
+        let values = configValues(of: [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "m1", options: []),
+            ACPConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: "medium", options: [])
+        ])
+        #expect(values == ["model": "m1", "thought_level": "medium"])
+    }
+
     @Test func parsePromptCapabilitiesDefaultsAndValues() {
         #expect(parsePromptCapabilities(from: nil) == ACPPromptCapabilities())
 
@@ -885,6 +893,62 @@ struct HypergravityTests {
         #expect(sawTimestamp == true)
 
         try await client.deleteConversation(sessionId: created.sessionId)
+    }
+
+    @Test @MainActor func loadSessionRestoresConfigOptionsAfterReconnect() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        // 1. thought_level=low でセッションを作り、プロンプトを 1 回送ってから切断する（アプリ終了相当）
+        let first = HypergravityStore()
+        await first.connect()
+        guard case .ready = first.connectionState else {
+            Issue.record("Failed to connect to agy")
+            return
+        }
+        first.startNewSessionDraft()
+        first.setConfigOption(configId: "thought_level", value: "low")
+        guard let sessionId = await first.createNewSession(cwd: "/tmp") else {
+            Issue.record("Expected session to be created")
+            return
+        }
+        first.composerText = "reply with just OK"
+        first.sendCurrentPrompt()
+        let isTurnFinished = {
+            let session = first.loadedSessions[sessionId]
+            let hasReply = session?.timeline.contains { if case .agentMessage = $0 { true } else { false } } ?? false
+            return hasReply && session?.isRunning == false
+        }
+        var waited = 0
+        while !isTurnFinished() && waited < 600 {
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        first.disconnect()
+
+        // 2. 新しいプロセスで再接続し、同じセッションを開く（アプリ再起動相当）
+        let second = HypergravityStore()
+        defer { second.disconnect() }
+        await second.connect()
+        await second.refreshSessions()
+        guard let summary = second.sessions.first(where: { $0.sessionId == sessionId }) else {
+            Issue.record("Expected session to be listed after reconnect")
+            return
+        }
+        if second.loadedSessions[sessionId] == nil {
+            await second.selectSession(summary)
+        }
+        let values = configValues(of: second.loadedSessions[sessionId]?.configOptions ?? [])
+        #expect(values["thought_level"] == "low")
+
+        await second.deleteSession(summary)
     }
 
     @Test @MainActor func newSessionAppliesDraftConfigOptionsIncludingInheritedAndModelDependentValues() async throws {

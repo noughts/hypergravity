@@ -224,20 +224,13 @@ final class HypergravityStore {
             }
 
             let created = try await client.newSession(cwd: targetCwd)
-            var configOptions = created.configOptions
-
-            for update in orderedConfigOptionUpdates(from: desiredConfigOptions) {
-                guard shouldApplyConfigOptionUpdate(update, to: configOptions) else {
-                    continue
-                }
-                if let updated = try? await client.setConfigOption(
-                    sessionId: created.sessionId,
-                    configId: update.configId,
-                    value: update.value
-                ), !updated.isEmpty {
-                    configOptions = updated
-                }
-            }
+            let configOptions = await applyConfigOptions(
+                desiredConfigOptions,
+                to: created.configOptions,
+                sessionId: created.sessionId,
+                client: client
+            )
+            saveSessionConfigValues(configOptions, for: created.sessionId)
 
             pendingConfigOverrides = [:]
             if !configOptions.isEmpty {
@@ -293,13 +286,22 @@ final class HypergravityStore {
 
         do {
             let loaded = try await client.loadSession(sessionId: summary.sessionId, cwd: targetCwd)
+            // Workaround: agy が session/load で設定値を復元しないため、保存済みの値を送り直す
+            // https://github.com/google-antigravity/antigravity-cli/issues/1460
+            let configOptions = await applyConfigOptions(
+                applyConfigOverrides(loaded.configOptions, overrides: savedSessionConfigValues(for: summary.sessionId)),
+                to: loaded.configOptions,
+                sessionId: loaded.sessionId,
+                client: client
+            )
+            minConfigEventSequence[loaded.sessionId] = await client.currentEventSequence()
             let gitInfo = await gitInspectionTask
-            if !loaded.configOptions.isEmpty {
-                cachedConfigOptions = loaded.configOptions
+            if !configOptions.isEmpty {
+                cachedConfigOptions = configOptions
             }
             if let current = loadedSessions[summary.sessionId] {
                 let updated = current.updating(
-                    configOptions: loaded.configOptions.isEmpty ? current.configOptions : loaded.configOptions,
+                    configOptions: configOptions.isEmpty ? current.configOptions : configOptions,
                     errorMessage: .some(nil),
                     gitBranch: .some(gitInfo.currentBranch),
                     isWorktree: gitInfo.isLinkedWorktree
@@ -340,6 +342,7 @@ final class HypergravityStore {
             loadedSessions.removeValue(forKey: summary.sessionId)
             loadingSessionIds.remove(summary.sessionId)
             minConfigEventSequence.removeValue(forKey: summary.sessionId)
+            removeSessionConfigValues(for: summary.sessionId)
             sessions.removeAll { $0.sessionId == summary.sessionId }
             if activeSessionId == summary.sessionId {
                 startNewSessionDraft()
@@ -447,6 +450,7 @@ final class HypergravityStore {
                 minConfigEventSequence[sessionId] = await client.currentEventSequence()
                 if !updated.isEmpty {
                     cachedConfigOptions = updated
+                    saveSessionConfigValues(updated, for: sessionId)
                 }
                 if !updated.isEmpty, let current = loadedSessions[sessionId] {
                     loadedSessions[sessionId] = applySessionUpdate(.configOptionUpdate(updated), to: current)
@@ -541,6 +545,48 @@ final class HypergravityStore {
     }
 
     // MARK: - Event Handling
+
+    /// desired の値と異なるものだけ session/set_config_option で送り、Agent が返した最終的な設定を返す
+    private func applyConfigOptions(
+        _ desired: [ACPConfigOption],
+        to current: [ACPConfigOption],
+        sessionId: String,
+        client: ACPProcessClient
+    ) async -> [ACPConfigOption] {
+        var configOptions = current
+        for update in orderedConfigOptionUpdates(from: desired) {
+            guard shouldApplyConfigOptionUpdate(update, to: configOptions) else {
+                continue
+            }
+            if let updated = try? await client.setConfigOption(
+                sessionId: sessionId,
+                configId: update.configId,
+                value: update.value
+            ), !updated.isEmpty {
+                configOptions = updated
+            }
+        }
+        return configOptions
+    }
+
+    // MARK: - Session config persistence (UserDefaults 副作用)
+
+    private static func sessionConfigValuesKey(_ sessionId: String) -> String {
+        "Hypergravity.sessionConfigValues.\(sessionId)"
+    }
+
+    private func savedSessionConfigValues(for sessionId: String) -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: Self.sessionConfigValuesKey(sessionId)) as? [String: String] ?? [:]
+    }
+
+    private func saveSessionConfigValues(_ options: [ACPConfigOption], for sessionId: String) {
+        guard !options.isEmpty else { return }
+        UserDefaults.standard.set(configValues(of: options), forKey: Self.sessionConfigValuesKey(sessionId))
+    }
+
+    private func removeSessionConfigValues(for sessionId: String) {
+        UserDefaults.standard.removeObject(forKey: Self.sessionConfigValuesKey(sessionId))
+    }
 
     private func startEventLoop(for client: ACPProcessClient) {
         eventLoopTask?.cancel()
