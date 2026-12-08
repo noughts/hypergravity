@@ -14,7 +14,9 @@ enum ConnectionState: Equatable {
 final class ShortShiftStore {
     var connectionState: ConnectionState = .connecting
     var sessions: [ACPSessionSummary] = []
-    var activeSession: SessionState?
+    var loadedSessions: [String: SessionState] = [:]
+    var activeSessionId: String?
+    var loadingSessionIds: Set<String> = []
     var selectedWorkspacePath: String
     var useWorktreeForNewSession: Bool {
         didSet {
@@ -24,12 +26,12 @@ final class ShortShiftStore {
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var composerText: String = ""
     var composerImages: [ACPImageContent] = []
-    var isLoadingSession: Bool = false
     var draftErrorMessage: String?
 
+    private var isCreatingSession: Bool = false
     private var client: ACPProcessClient?
     private var eventLoopTask: Task<Void, Never>?
-    private var activePromptTask: Task<Void, Never>?
+    private var activePromptTasks: [String: Task<Void, Never>] = [:]
     private var workspaceInspectionTask: Task<Void, Never>?
     private var terminationObserver: NSObjectProtocol?
     private var cachedSlashCommands: [ACPSlashCommand] = []
@@ -37,6 +39,17 @@ final class ShortShiftStore {
     private var pendingConfigOverrides: [String: String] = [:]
     private var resolvedWorkspaceRoots: [String: String] = [:]
     private var minConfigEventSequence: [String: UInt64] = [:]
+
+    var activeSession: SessionState? {
+        activeSessionId.flatMap { loadedSessions[$0] }
+    }
+
+    var isLoadingSession: Bool {
+        if let activeSessionId {
+            return loadingSessionIds.contains(activeSessionId)
+        }
+        return isCreatingSession
+    }
 
     init() {
         let savedPath = UserDefaults.standard.string(forKey: "ShortShift.selectedWorkspacePath")
@@ -125,12 +138,18 @@ final class ShortShiftStore {
     }
 
     func disconnect() {
-        activePromptTask?.cancel()
-        activePromptTask = nil
+        for task in activePromptTasks.values {
+            task.cancel()
+        }
+        activePromptTasks.removeAll()
         eventLoopTask?.cancel()
         eventLoopTask = nil
         workspaceInspectionTask?.cancel()
         workspaceInspectionTask = nil
+        loadedSessions.removeAll()
+        loadingSessionIds.removeAll()
+        activeSessionId = nil
+        isCreatingSession = false
         minConfigEventSequence.removeAll()
         if let existing = client {
             Task { await existing.stop() }
@@ -149,7 +168,7 @@ final class ShortShiftStore {
     }
 
     func startNewSessionDraft() {
-        activeSession = nil
+        activeSessionId = nil
         draftErrorMessage = nil
         pendingConfigOverrides = [:]
         if let latestCwd = sessions.first?.cwd, !latestCwd.isEmpty,
@@ -167,13 +186,14 @@ final class ShortShiftStore {
         refreshSelectedWorkspaceGitInfo()
     }
 
-    func createNewSession(cwd: String? = nil) async {
-        guard let client else { return }
+    @discardableResult
+    func createNewSession(cwd: String? = nil) async -> String? {
+        guard let client else { return nil }
         let baseCwd = cwd ?? selectedWorkspacePath
         let desiredConfigOptions = draftConfigOptions
         draftErrorMessage = nil
-        isLoadingSession = true
-        defer { isLoadingSession = false }
+        isCreatingSession = true
+        defer { isCreatingSession = false }
 
         do {
             let targetCwd: String
@@ -215,7 +235,7 @@ final class ShortShiftStore {
             }
             minConfigEventSequence[created.sessionId] = await client.currentEventSequence()
 
-            activeSession = SessionState(
+            loadedSessions[created.sessionId] = SessionState(
                 sessionId: created.sessionId,
                 cwd: targetCwd,
                 title: "New Conversation",
@@ -224,24 +244,35 @@ final class ShortShiftStore {
                 gitBranch: gitBranch,
                 isWorktree: isWorktree
             )
+            activeSessionId = created.sessionId
             await refreshSessions()
+            return created.sessionId
         } catch {
             draftErrorMessage = error.localizedDescription
-            if activeSession != nil {
-                setSessionError(error.localizedDescription)
+            if let activeSessionId {
+                setSessionError(error.localizedDescription, for: activeSessionId)
             }
+            return nil
         }
     }
 
     func selectSession(_ summary: ACPSessionSummary) async {
         guard let client else { return }
-        if activeSession?.sessionId == summary.sessionId { return }
+        activeSessionId = summary.sessionId
 
-        isLoadingSession = true
-        defer { isLoadingSession = false }
+        guard shouldLoadSession(
+            sessionId: summary.sessionId,
+            loadedSessions: loadedSessions,
+            loadingSessionIds: loadingSessionIds
+        ) else {
+            return
+        }
+
+        loadingSessionIds.insert(summary.sessionId)
+        defer { loadingSessionIds.remove(summary.sessionId) }
 
         let targetCwd = summary.cwd.isEmpty ? selectedWorkspacePath : summary.cwd
-        activeSession = SessionState(
+        loadedSessions[summary.sessionId] = SessionState(
             sessionId: summary.sessionId,
             cwd: targetCwd,
             title: summary.displayTitle,
@@ -256,24 +287,38 @@ final class ShortShiftStore {
             if !loaded.configOptions.isEmpty {
                 cachedConfigOptions = loaded.configOptions
             }
-            if let current = activeSession, current.sessionId == summary.sessionId {
-                activeSession = SessionState(
-                    sessionId: loaded.sessionId,
-                    cwd: current.cwd,
-                    title: current.title,
-                    timeline: current.timeline,
+            if let current = loadedSessions[summary.sessionId] {
+                let updated = current.updating(
                     configOptions: loaded.configOptions.isEmpty ? current.configOptions : loaded.configOptions,
-                    availableCommands: current.availableCommands,
-                    usage: current.usage,
-                    pendingPermissions: current.pendingPermissions,
-                    isRunning: false,
-                    errorMessage: nil,
-                    gitBranch: gitInfo.currentBranch,
+                    errorMessage: .some(nil),
+                    gitBranch: .some(gitInfo.currentBranch),
                     isWorktree: gitInfo.isLinkedWorktree
                 )
+                if loaded.sessionId != summary.sessionId {
+                    loadedSessions.removeValue(forKey: summary.sessionId)
+                    loadedSessions[loaded.sessionId] = SessionState(
+                        sessionId: loaded.sessionId,
+                        cwd: updated.cwd,
+                        title: updated.title,
+                        timeline: updated.timeline,
+                        configOptions: updated.configOptions,
+                        availableCommands: updated.availableCommands,
+                        usage: updated.usage,
+                        pendingPermissions: updated.pendingPermissions,
+                        isRunning: updated.isRunning,
+                        errorMessage: updated.errorMessage,
+                        gitBranch: updated.gitBranch,
+                        isWorktree: updated.isWorktree
+                    )
+                    if activeSessionId == summary.sessionId {
+                        activeSessionId = loaded.sessionId
+                    }
+                } else {
+                    loadedSessions[summary.sessionId] = updated
+                }
             }
         } catch {
-            setSessionError(error.localizedDescription)
+            setSessionError(error.localizedDescription, for: summary.sessionId)
         }
     }
 
@@ -281,15 +326,19 @@ final class ShortShiftStore {
         guard let client else { return }
         do {
             try await client.deleteConversation(sessionId: summary.sessionId)
+            activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
+            loadedSessions.removeValue(forKey: summary.sessionId)
+            loadingSessionIds.remove(summary.sessionId)
+            minConfigEventSequence.removeValue(forKey: summary.sessionId)
             sessions.removeAll { $0.sessionId == summary.sessionId }
-            if activeSession?.sessionId == summary.sessionId {
+            if activeSessionId == summary.sessionId {
                 startNewSessionDraft()
             }
             if !summary.cwd.isEmpty {
                 Task { await removeGitWorktreeIfClean(at: summary.cwd) }
             }
         } catch {
-            setSessionError(error.localizedDescription)
+            setSessionError(error.localizedDescription, for: summary.sessionId)
         }
     }
 
@@ -297,15 +346,24 @@ final class ShortShiftStore {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         let imagesToSend = supportsImagePrompt ? composerImages : []
         guard (!trimmed.isEmpty || !imagesToSend.isEmpty), let client else { return }
+        if activeSession?.isRunning == true { return }
         composerText = ""
         composerImages = []
 
-        activePromptTask = Task { [weak self] in
+        let initialSessionId = activeSessionId
+
+        let task = Task { [weak self] in
             guard let self else { return }
-            if self.activeSession == nil {
-                await self.createNewSession()
+            let sessionId: String?
+            if let initialSessionId {
+                sessionId = initialSessionId
+            } else {
+                sessionId = await self.createNewSession()
             }
-            guard let session = self.activeSession else {
+
+            guard let sessionId,
+                  let session = self.loadedSessions[sessionId],
+                  !session.isRunning else {
                 if self.composerText.isEmpty {
                     self.composerText = trimmed
                 }
@@ -315,65 +373,55 @@ final class ShortShiftStore {
                 return
             }
 
-            let userItem = TimelineItem.userMessage(
-                id: "user-\(UUID().uuidString)",
-                text: trimmed,
-                images: imagesToSend
-            )
-            self.activeSession = SessionState(
-                sessionId: session.sessionId,
-                cwd: session.cwd,
-                title: session.title,
-                timeline: session.timeline + [userItem],
-                configOptions: session.configOptions,
-                availableCommands: session.availableCommands,
-                usage: session.usage,
-                pendingPermissions: session.pendingPermissions,
-                isRunning: true,
-                errorMessage: nil,
-                gitBranch: session.gitBranch,
-                isWorktree: session.isWorktree
-            )
+            let promptTask = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.activePromptTasks.removeValue(forKey: sessionId)
+                }
 
-            do {
-                try await client.sendPrompt(
-                    sessionId: session.sessionId,
+                let userItem = TimelineItem.userMessage(
+                    id: "user-\(UUID().uuidString)",
                     text: trimmed,
                     images: imagesToSend
                 )
-            } catch {
-                self.appendError(error.localizedDescription)
-            }
-
-            if let current = self.activeSession, current.sessionId == session.sessionId {
-                self.activeSession = SessionState(
-                    sessionId: current.sessionId,
-                    cwd: current.cwd,
-                    title: current.title,
-                    timeline: current.timeline,
-                    configOptions: current.configOptions,
-                    availableCommands: current.availableCommands,
-                    usage: current.usage,
-                    pendingPermissions: [],
-                    isRunning: false,
-                    errorMessage: current.errorMessage,
-                    gitBranch: current.gitBranch,
-                    isWorktree: current.isWorktree
+                self.loadedSessions[sessionId] = session.updating(
+                    timeline: session.timeline + [userItem],
+                    isRunning: true,
+                    errorMessage: .some(nil)
                 )
+
+                do {
+                    try await client.sendPrompt(
+                        sessionId: sessionId,
+                        text: trimmed,
+                        images: imagesToSend
+                    )
+                } catch {
+                    self.appendError(error.localizedDescription, for: sessionId)
+                }
+
+                if let current = self.loadedSessions[sessionId] {
+                    self.loadedSessions[sessionId] = current.updating(
+                        pendingPermissions: [],
+                        isRunning: false
+                    )
+                }
+                await self.refreshSessions()
             }
-            await self.refreshSessions()
+            self.activePromptTasks[sessionId] = promptTask
         }
+        _ = task
     }
 
     func cancelActiveTurn() {
-        guard let client, let sessionId = activeSession?.sessionId else { return }
+        guard let client, let sessionId = activeSessionId else { return }
         Task {
             try? await client.cancelSession(sessionId: sessionId)
         }
     }
 
     func setConfigOption(configId: String, value: String) {
-        guard let sessionId = activeSession?.sessionId else {
+        guard let sessionId = activeSessionId else {
             pendingConfigOverrides[configId] = value
             return
         }
@@ -389,39 +437,25 @@ final class ShortShiftStore {
                 if !updated.isEmpty {
                     cachedConfigOptions = updated
                 }
-                if !updated.isEmpty, let current = activeSession, current.sessionId == sessionId {
-                    activeSession = applySessionUpdate(.configOptionUpdate(updated), to: current)
+                if !updated.isEmpty, let current = loadedSessions[sessionId] {
+                    loadedSessions[sessionId] = applySessionUpdate(.configOptionUpdate(updated), to: current)
                 }
             } catch {
-                setSessionError(error.localizedDescription)
+                setSessionError(error.localizedDescription, for: sessionId)
             }
         }
     }
 
     func respondToPermission(_ request: ACPPermissionRequest, optionId: String) {
         guard let client else { return }
-        if let current = activeSession {
-            let remaining = current.pendingPermissions.filter { $0.id != request.id }
-            activeSession = SessionState(
-                sessionId: current.sessionId,
-                cwd: current.cwd,
-                title: current.title,
-                timeline: current.timeline,
-                configOptions: current.configOptions,
-                availableCommands: current.availableCommands,
-                usage: current.usage,
-                pendingPermissions: remaining,
-                isRunning: current.isRunning,
-                errorMessage: current.errorMessage,
-                gitBranch: current.gitBranch,
-                isWorktree: current.isWorktree
-            )
+        if let current = loadedSessions[request.sessionId] {
+            loadedSessions[request.sessionId] = removePermissionRequest(id: request.id, from: current)
         }
         Task {
             do {
                 try await client.respondToPermission(requestID: request.requestID, optionId: optionId)
             } catch {
-                setSessionError(error.localizedDescription)
+                setSessionError(error.localizedDescription, for: request.sessionId)
             }
         }
     }
@@ -513,18 +547,19 @@ final class ShortShiftStore {
             if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
                 cachedSlashCommands = commands
             }
-            guard let current = activeSession, current.sessionId == sessionId else { return }
-            if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
-                switch update {
-                case .configOptionUpdate, .currentModeUpdate:
-                    return
-                default:
-                    break
+            if let current = loadedSessions[sessionId] {
+                if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
+                    switch update {
+                    case .configOptionUpdate, .currentModeUpdate:
+                        return
+                    default:
+                        break
+                    }
                 }
-            }
-            activeSession = applySessionUpdate(update, to: current)
-            if case .configOptionUpdate(let options) = update, !options.isEmpty {
-                cachedConfigOptions = options
+                loadedSessions[sessionId] = applySessionUpdate(update, to: current)
+                if case .configOptionUpdate(let options) = update, !options.isEmpty {
+                    cachedConfigOptions = options
+                }
             }
 
             if case .sessionInfoUpdate(let newTitle) = update,
@@ -540,39 +575,17 @@ final class ShortShiftStore {
             }
 
         case .permissionRequest(let request):
-            guard let current = activeSession, current.sessionId == request.sessionId else { return }
-            activeSession = SessionState(
-                sessionId: current.sessionId,
-                cwd: current.cwd,
-                title: current.title,
-                timeline: current.timeline,
-                configOptions: current.configOptions,
-                availableCommands: current.availableCommands,
-                usage: current.usage,
-                pendingPermissions: current.pendingPermissions + [request],
-                isRunning: current.isRunning,
-                errorMessage: current.errorMessage,
-                gitBranch: current.gitBranch,
-                isWorktree: current.isWorktree
-            )
+            guard let current = loadedSessions[request.sessionId] else { return }
+            loadedSessions[request.sessionId] = appendPermissionRequest(request, to: current)
 
         case .terminated(let code, let stderr):
             let message = ACPClientError.processTerminated(code: code, stderr: stderr).localizedDescription
             connectionState = .failed(message)
-            if let current = activeSession {
-                activeSession = SessionState(
-                    sessionId: current.sessionId,
-                    cwd: current.cwd,
-                    title: current.title,
-                    timeline: current.timeline,
-                    configOptions: current.configOptions,
-                    availableCommands: current.availableCommands,
-                    usage: current.usage,
+            for (sessionId, current) in loadedSessions {
+                loadedSessions[sessionId] = current.updating(
                     pendingPermissions: [],
                     isRunning: false,
-                    errorMessage: message,
-                    gitBranch: current.gitBranch,
-                    isWorktree: current.isWorktree
+                    errorMessage: .some(message)
                 )
             }
         }
@@ -610,43 +623,21 @@ final class ShortShiftStore {
         }
     }
 
-    private func appendError(_ message: String) {
-        guard let current = activeSession else { return }
+    private func appendError(_ message: String, for sessionId: String) {
+        guard let current = loadedSessions[sessionId] else { return }
         let errorItem = TimelineItem.error(id: "err-\(UUID().uuidString)", text: message)
-        activeSession = SessionState(
-            sessionId: current.sessionId,
-            cwd: current.cwd,
-            title: current.title,
+        loadedSessions[sessionId] = current.updating(
             timeline: current.timeline + [errorItem],
-            configOptions: current.configOptions,
-            availableCommands: current.availableCommands,
-            usage: current.usage,
-            pendingPermissions: current.pendingPermissions,
             isRunning: false,
-            errorMessage: message,
-            gitBranch: current.gitBranch,
-            isWorktree: current.isWorktree
+            errorMessage: .some(message)
         )
     }
 
-    private func setSessionError(_ message: String) {
-        guard let current = activeSession else {
+    private func setSessionError(_ message: String, for sessionId: String) {
+        guard let current = loadedSessions[sessionId] else {
             connectionState = .failed(message)
             return
         }
-        activeSession = SessionState(
-            sessionId: current.sessionId,
-            cwd: current.cwd,
-            title: current.title,
-            timeline: current.timeline,
-            configOptions: current.configOptions,
-            availableCommands: current.availableCommands,
-            usage: current.usage,
-            pendingPermissions: current.pendingPermissions,
-            isRunning: current.isRunning,
-            errorMessage: message,
-            gitBranch: current.gitBranch,
-            isWorktree: current.isWorktree
-        )
+        loadedSessions[sessionId] = current.updating(errorMessage: .some(message))
     }
 }

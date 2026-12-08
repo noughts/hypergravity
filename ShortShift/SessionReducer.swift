@@ -61,6 +61,59 @@ nonisolated struct SessionState: Equatable, Sendable {
         self.gitBranch = gitBranch
         self.isWorktree = isWorktree
     }
+
+    func updating(
+        title: String? = nil,
+        timeline: [TimelineItem]? = nil,
+        configOptions: [ACPConfigOption]? = nil,
+        availableCommands: [ACPSlashCommand]? = nil,
+        usage: ACPUsage?? = nil,
+        pendingPermissions: [ACPPermissionRequest]? = nil,
+        isRunning: Bool? = nil,
+        errorMessage: String?? = nil,
+        gitBranch: String?? = nil,
+        isWorktree: Bool? = nil
+    ) -> SessionState {
+        SessionState(
+            sessionId: sessionId,
+            cwd: cwd,
+            title: title ?? self.title,
+            timeline: timeline ?? self.timeline,
+            configOptions: configOptions ?? self.configOptions,
+            availableCommands: availableCommands ?? self.availableCommands,
+            usage: usage ?? self.usage,
+            pendingPermissions: pendingPermissions ?? self.pendingPermissions,
+            isRunning: isRunning ?? self.isRunning,
+            errorMessage: errorMessage ?? self.errorMessage,
+            gitBranch: gitBranch ?? self.gitBranch,
+            isWorktree: isWorktree ?? self.isWorktree
+        )
+    }
+}
+
+nonisolated func shouldLoadSession(
+    sessionId: String,
+    loadedSessions: [String: SessionState],
+    loadingSessionIds: Set<String>
+) -> Bool {
+    loadedSessions[sessionId] == nil && !loadingSessionIds.contains(sessionId)
+}
+
+nonisolated func appendPermissionRequest(
+    _ request: ACPPermissionRequest,
+    to state: SessionState
+) -> SessionState {
+    if state.pendingPermissions.contains(where: { $0.id == request.id }) {
+        return state
+    }
+    return state.updating(pendingPermissions: state.pendingPermissions + [request])
+}
+
+nonisolated func removePermissionRequest(
+    id: String,
+    from state: SessionState
+) -> SessionState {
+    state.updating(pendingPermissions: state.pendingPermissions.filter { $0.id != id })
 }
 
 nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: SessionState) -> SessionState {
