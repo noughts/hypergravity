@@ -1,21 +1,33 @@
 import Foundation
 
 nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
-    case userMessage(id: String, text: String)
-    case agentMessage(id: String, text: String)
-    case agentThought(id: String, text: String)
-    case toolCall(ToolCallState)
-    case plan(id: String, entries: [PlanEntry])
-    case error(id: String, text: String)
+    case userMessage(id: String, text: String, timestamp: Date? = nil)
+    case agentMessage(id: String, text: String, timestamp: Date? = nil)
+    case agentThought(id: String, text: String, timestamp: Date? = nil)
+    case toolCall(ToolCallState, timestamp: Date? = nil)
+    case plan(id: String, entries: [PlanEntry], timestamp: Date? = nil)
+    case error(id: String, text: String, timestamp: Date? = nil)
 
     var id: String {
         switch self {
-        case .userMessage(let id, _): return id
-        case .agentMessage(let id, _): return id
-        case .agentThought(let id, _): return id
-        case .toolCall(let state): return "tool-\(state.toolCallId)"
-        case .plan(let id, _): return id
-        case .error(let id, _): return id
+        case .userMessage(let id, _, _): return id
+        case .agentMessage(let id, _, _): return id
+        case .agentThought(let id, _, _): return id
+        case .toolCall(let state, _): return "tool-\(state.toolCallId)"
+        case .plan(let id, _, _): return id
+        case .error(let id, _, _): return id
+        }
+    }
+
+    var timestamp: Date? {
+        switch self {
+        case .userMessage(_, _, let timestamp),
+             .agentMessage(_, _, let timestamp),
+             .agentThought(_, _, let timestamp),
+             .toolCall(_, let timestamp),
+             .plan(_, _, let timestamp),
+             .error(_, _, let timestamp):
+            return timestamp
         }
     }
 }
@@ -63,7 +75,11 @@ nonisolated struct SessionState: Equatable, Sendable {
     }
 }
 
-nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: SessionState) -> SessionState {
+nonisolated func applySessionUpdate(
+    _ update: ACPSessionUpdate,
+    to state: SessionState,
+    receivedAt: Date? = nil
+) -> SessionState {
     var timeline = state.timeline
     var title = state.title
     var configOptions = state.configOptions
@@ -73,36 +89,36 @@ nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: Sessio
     switch update {
     case .userMessageChunk(let chunk):
         guard !chunk.isEmpty else { return state }
-        if case .userMessage(let id, let existing) = timeline.last {
-            timeline[timeline.count - 1] = .userMessage(id: id, text: existing + chunk)
+        if case .userMessage(let id, let existing, let timestamp) = timeline.last {
+            timeline[timeline.count - 1] = .userMessage(id: id, text: existing + chunk, timestamp: timestamp)
         } else {
-            timeline.append(.userMessage(id: "user-\(timeline.count)", text: chunk))
+            timeline.append(.userMessage(id: "user-\(timeline.count)", text: chunk, timestamp: receivedAt))
         }
 
     case .agentMessageChunk(let chunk):
         guard !chunk.isEmpty else { return state }
-        if case .agentMessage(let id, let existing) = timeline.last {
-            timeline[timeline.count - 1] = .agentMessage(id: id, text: existing + chunk)
+        if case .agentMessage(let id, let existing, let timestamp) = timeline.last {
+            timeline[timeline.count - 1] = .agentMessage(id: id, text: existing + chunk, timestamp: timestamp)
         } else {
-            timeline.append(.agentMessage(id: "agent-\(timeline.count)", text: chunk))
+            timeline.append(.agentMessage(id: "agent-\(timeline.count)", text: chunk, timestamp: receivedAt))
         }
 
     case .agentThoughtChunk(let chunk):
         guard !chunk.isEmpty else { return state }
-        if case .agentThought(let id, let existing) = timeline.last {
-            timeline[timeline.count - 1] = .agentThought(id: id, text: existing + chunk)
+        if case .agentThought(let id, let existing, let timestamp) = timeline.last {
+            timeline[timeline.count - 1] = .agentThought(id: id, text: existing + chunk, timestamp: timestamp)
         } else {
-            timeline.append(.agentThought(id: "thought-\(timeline.count)", text: chunk))
+            timeline.append(.agentThought(id: "thought-\(timeline.count)", text: chunk, timestamp: receivedAt))
         }
 
     case .toolCall(let incoming), .toolCallUpdate(let incoming):
         if let index = timeline.firstIndex(where: { item in
-            if case .toolCall(let existing) = item {
+            if case .toolCall(let existing, _) = item {
                 return existing.toolCallId == incoming.toolCallId
             }
             return false
         }) {
-            if case .toolCall(let existing) = timeline[index] {
+            if case .toolCall(let existing, let existingTimestamp) = timeline[index] {
                 let merged = ToolCallState(
                     toolCallId: incoming.toolCallId,
                     name: incoming.name.isEmpty ? existing.name : incoming.name,
@@ -112,10 +128,10 @@ nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: Sessio
                     inputText: incoming.inputText ?? existing.inputText,
                     outputText: incoming.outputText ?? existing.outputText
                 )
-                timeline[index] = .toolCall(merged)
+                timeline[index] = .toolCall(merged, timestamp: existingTimestamp ?? receivedAt)
             }
         } else {
-            timeline.append(.toolCall(incoming))
+            timeline.append(.toolCall(incoming, timestamp: receivedAt))
         }
 
     case .configOptionUpdate(let options):
@@ -153,9 +169,10 @@ nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: Sessio
             if case .plan = $0 { return true }
             return false
         }) {
-            timeline[index] = .plan(id: timeline[index].id, entries: entries)
+            let existingTimestamp = timeline[index].timestamp
+            timeline[index] = .plan(id: timeline[index].id, entries: entries, timestamp: existingTimestamp ?? receivedAt)
         } else {
-            timeline.append(.plan(id: "plan-\(timeline.count)", entries: entries))
+            timeline.append(.plan(id: "plan-\(timeline.count)", entries: entries, timestamp: receivedAt))
         }
 
     case .ignored:
@@ -176,6 +193,17 @@ nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: Sessio
         gitBranch: state.gitBranch,
         isWorktree: state.isWorktree
     )
+}
+
+nonisolated func formatTimelineTimestamp(
+    _ date: Date,
+    calendar: Calendar = .current
+) -> String {
+    let components = calendar.dateComponents([.hour, .minute, .second], from: date)
+    let hour = components.hour ?? 0
+    let minute = components.minute ?? 0
+    let second = components.second ?? 0
+    return String(format: "%02d:%02d:%02d", hour, minute, second)
 }
 
 nonisolated func resolveAgyExecutablePath(

@@ -298,7 +298,8 @@ final class ShortShiftStore {
 
             let userItem = TimelineItem.userMessage(
                 id: "user-\(UUID().uuidString)",
-                text: trimmed
+                text: trimmed,
+                timestamp: Date()
             )
             self.activeSession = SessionState(
                 sessionId: session.sessionId,
@@ -435,12 +436,12 @@ final class ShortShiftStore {
 
     private func handleEvent(_ event: ACPEvent) {
         switch event {
-        case .sessionUpdate(let sessionId, let update):
+        case .sessionUpdate(let sessionId, let update, let receivedAt):
             if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
                 cachedSlashCommands = commands
             }
             guard let current = activeSession, current.sessionId == sessionId else { return }
-            activeSession = applySessionUpdate(update, to: current)
+            activeSession = applySessionUpdate(update, to: current, receivedAt: receivedAt)
 
             if case .sessionInfoUpdate(let newTitle) = update,
                let newTitle,
@@ -527,7 +528,7 @@ final class ShortShiftStore {
 
     private func appendError(_ message: String) {
         guard let current = activeSession else { return }
-        let errorItem = TimelineItem.error(id: "err-\(UUID().uuidString)", text: message)
+        let errorItem = TimelineItem.error(id: "err-\(UUID().uuidString)", text: message, timestamp: Date())
         activeSession = SessionState(
             sessionId: current.sessionId,
             cwd: current.cwd,
