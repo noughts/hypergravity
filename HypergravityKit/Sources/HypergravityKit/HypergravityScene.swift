@@ -8,6 +8,9 @@ public struct HypergravityScene: Scene {
     public var body: some Scene {
         WindowGroup("Hypergravity") {
             ContentView(store: store)
+                // macOS では Dynamic Type のサイズ変更が効かないため、
+                // 既定の本文を body より一段大きい title3 にして全体をひと回り大きくする
+                .font(.title3)
                 .frame(minWidth: 760, minHeight: 520)
         }
         .defaultSize(width: 1080, height: 740)
