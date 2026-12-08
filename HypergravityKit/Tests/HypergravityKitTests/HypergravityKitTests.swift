@@ -1682,3 +1682,116 @@ struct GlobalRulesTests {
         #expect(try String(contentsOf: shared, encoding: .utf8) == "new")
     }
 }
+
+struct MCPConfigTests {
+    private func makeTempHome() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hg-mcp-config-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test func fileURLPointsToGeminiMCPConfigInHome() {
+        #expect(
+            mcpConfigFileURL(homeDirectory: "/Users/me").path
+                == "/Users/me/.gemini/config/mcp_config.json"
+        )
+    }
+
+    @Test func parseMCPConfigHandlesStdioHttpLegacyServerUrlDisabledAndSorting() throws {
+        let json = """
+        {
+          "mcpServers": {
+            "xcode": {
+              "command": "xcrun",
+              "args": ["mcpbridge"],
+              "env": {"FOO": "bar"},
+              "disabled": false
+            },
+            "context7": {
+              "url": "https://mcp.context7.com/mcp",
+              "headers": {"Authorization": "Bearer token"},
+              "disabled": true
+            },
+            "legacy-remote": {
+              "serverUrl": "https://legacy.example.com/mcp"
+            }
+          }
+        }
+        """
+
+        let servers = try parseMCPConfig(data: Data(json.utf8))
+        #expect(servers.map(\.name) == ["context7", "legacy-remote", "xcode"])
+
+        let context7 = servers[0]
+        #expect(context7.isLocal == false)
+        #expect(context7.isEnabled == false)
+        #expect(context7.summaryText == "https://mcp.context7.com/mcp")
+        #expect(context7.extraKeyCount == 1)
+
+        let legacy = servers[1]
+        #expect(legacy.isLocal == false)
+        #expect(legacy.isEnabled == true)
+        #expect(legacy.summaryText == "https://legacy.example.com/mcp")
+
+        let xcode = servers[2]
+        #expect(xcode.isLocal == true)
+        #expect(xcode.isEnabled == true)
+        #expect(xcode.summaryText == "xcrun mcpbridge")
+        #expect(xcode.extraKeyCount == 1)
+    }
+
+    @Test func parseMCPConfigTreatsEmptyDataAndMissingServersAsEmpty() throws {
+        #expect(try parseMCPConfig(data: Data()).isEmpty)
+        #expect(try parseMCPConfig(data: Data("  \n\t ".utf8)).isEmpty)
+        #expect(try parseMCPConfig(data: Data("{}".utf8)).isEmpty)
+    }
+
+    @Test func loadMCPServersReturnsEmptyWhenFileMissingAndReadsValidFile() throws {
+        let home = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = mcpConfigFileURL(homeDirectory: home.path)
+
+        #expect(try loadMCPServers(at: url).isEmpty)
+
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let json = """
+        {
+          "mcpServers": {
+            "xcode": { "command": "xcrun", "args": ["mcpbridge"] }
+          }
+        }
+        """
+        try json.write(to: url, atomically: true, encoding: .utf8)
+
+        let servers = try loadMCPServers(at: url)
+        #expect(servers.count == 1)
+        #expect(servers[0].name == "xcode")
+        #expect(servers[0].summaryText == "xcrun mcpbridge")
+    }
+
+    @Test func filterMCPServersFiltersByTransportAndQuery() {
+        let servers = [
+            MCPServerEntry(
+                id: "xcode",
+                transport: .stdio(command: "xcrun", args: ["mcpbridge"], env: [:]),
+                isDisabled: false
+            ),
+            MCPServerEntry(
+                id: "context7",
+                transport: .http(url: "https://mcp.context7.com/mcp", headers: [:]),
+                isDisabled: false
+            ),
+        ]
+
+        #expect(filterMCPServers(servers, filter: .all, query: "").map(\.name) == ["xcode", "context7"])
+        #expect(filterMCPServers(servers, filter: .local, query: "").map(\.name) == ["xcode"])
+        #expect(filterMCPServers(servers, filter: .remote, query: "").map(\.name) == ["context7"])
+        #expect(filterMCPServers(servers, filter: .all, query: "BRIDGE").map(\.name) == ["xcode"])
+        #expect(filterMCPServers(servers, filter: .all, query: "context7").map(\.name) == ["context7"])
+        #expect(filterMCPServers(servers, filter: .local, query: "context7").isEmpty)
+    }
+}

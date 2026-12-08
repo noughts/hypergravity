@@ -3,9 +3,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
+    nonisolated private enum SidebarSelection: Hashable {
+        case mcpServers
+        case session(String)
+    }
+
     @Bindable var store: HypergravityStore
     @FocusState private var isComposerFocused: Bool
     @State private var isImageDropTargeted = false
+    @State private var isShowingMCPServers = false
     @State private var keyDownMonitor: Any?
 
     var body: some View {
@@ -32,10 +38,41 @@ struct ContentView: View {
 
     // MARK: - Sidebar
 
+    private var sidebarSelection: Binding<SidebarSelection?> {
+        Binding(
+            get: {
+                if isShowingMCPServers {
+                    return .mcpServers
+                }
+                if let sessionId = store.activeSession?.sessionId {
+                    return .session(sessionId)
+                }
+                return nil
+            },
+            set: { selection in
+                switch selection {
+                case .mcpServers:
+                    isShowingMCPServers = true
+                case .session(let selectedId):
+                    isShowingMCPServers = false
+                    guard let summary = store.sessions.first(where: { $0.sessionId == selectedId }) else {
+                        return
+                    }
+                    if store.activeSessionId != selectedId {
+                        Task { await store.selectSession(summary) }
+                    }
+                case nil:
+                    break
+                }
+            }
+        )
+    }
+
     private var sidebar: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
+                    isShowingMCPServers = false
                     store.startNewSessionDraft()
                     isComposerFocused = true
                 } label: {
@@ -50,16 +87,12 @@ struct ContentView: View {
 
             Divider()
 
-            List(selection: Binding(
-                get: { store.activeSession?.sessionId },
-                set: { selectedId in
-                    guard let selectedId,
-                          let summary = store.sessions.first(where: { $0.sessionId == selectedId }) else {
-                        return
-                    }
-                    Task { await store.selectSession(summary) }
-                }
-            )) {
+            List(selection: sidebarSelection) {
+                Label("MCP Servers", systemImage: "powerplug")
+                    .font(.body)
+                    .padding(.vertical, 2)
+                    .tag(SidebarSelection.mcpServers)
+
                 Section("Conversations") {
                     ForEach(store.sessions) { session in
                         let loadedState = store.loadedSessions[session.sessionId]
@@ -95,7 +128,7 @@ struct ContentView: View {
                             }
                         }
                         .padding(.vertical, 2)
-                        .tag(session.sessionId)
+                        .tag(SidebarSelection.session(session.sessionId))
                         .contextMenu {
                             Button(role: .destructive) {
                                 Task { await store.deleteSession(session) }
@@ -186,7 +219,9 @@ struct ContentView: View {
 
     private var detail: some View {
         VStack(spacing: 0) {
-            if case .failed(let message) = store.connectionState {
+            if isShowingMCPServers {
+                MCPServersView()
+            } else if case .failed(let message) = store.connectionState {
                 connectionErrorView(message: message)
             } else if case .connecting = store.connectionState {
                 ProgressView("Starting Antigravity CLI...")
