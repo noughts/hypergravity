@@ -31,6 +31,7 @@ nonisolated enum ACPClientError: LocalizedError, Sendable {
 nonisolated struct ACPInitializeResult: Sendable {
     let serverName: String
     let serverVersion: String
+    let promptCapabilities: ACPPromptCapabilities
 }
 
 nonisolated struct ACPSessionCreatedResult: Sendable {
@@ -196,9 +197,12 @@ actor ACPProcessClient {
         ])
         let result = try await sendRequest(method: "initialize", params: params)
         let agentInfo = result?.objectValue?["agentInfo"]?.objectValue
+        let agentCapabilities = result?.objectValue?["agentCapabilities"]?.objectValue
+        let promptCapabilities = parsePromptCapabilities(from: agentCapabilities?["promptCapabilities"])
         return ACPInitializeResult(
             serverName: agentInfo?["name"]?.stringValue ?? "Antigravity ACP",
-            serverVersion: agentInfo?["version"]?.stringValue ?? ""
+            serverVersion: agentInfo?["version"]?.stringValue ?? "",
+            promptCapabilities: promptCapabilities
         )
     }
 
@@ -248,15 +252,12 @@ actor ACPProcessClient {
         return ACPSessionCreatedResult(sessionId: resolvedId, configOptions: configOptions)
     }
 
-    func sendPrompt(sessionId: String, text: String) async throws {
+    func sendPrompt(sessionId: String, text: String, images: [ACPImageContent] = []) async throws {
+        let contentBlocks = buildPromptContentBlocks(text: text, images: images)
+        guard !contentBlocks.isEmpty else { return }
         let params: JSONValue = .object([
             "sessionId": .string(sessionId),
-            "prompt": .array([
-                .object([
-                    "type": .string("text"),
-                    "text": .string(text)
-                ])
-            ])
+            "prompt": .array(contentBlocks.map(encodeContentBlock))
         ])
         _ = try await sendRequest(method: "session/prompt", params: params)
     }

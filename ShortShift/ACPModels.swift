@@ -96,6 +96,11 @@ nonisolated enum JSONValue: Equatable, Sendable, Codable {
         return nil
     }
 
+    var boolValue: Bool? {
+        if case .bool(let value) = self { return value }
+        return nil
+    }
+
     var objectValue: [String: JSONValue]? {
         if case .object(let value) = self { return value }
         return nil
@@ -258,8 +263,47 @@ nonisolated struct PlanEntry: Identifiable, Equatable, Sendable {
     let status: String
 }
 
+nonisolated struct ACPPromptCapabilities: Equatable, Sendable {
+    let image: Bool
+    let audio: Bool
+    let embeddedContext: Bool
+
+    init(image: Bool = false, audio: Bool = false, embeddedContext: Bool = false) {
+        self.image = image
+        self.audio = audio
+        self.embeddedContext = embeddedContext
+    }
+}
+
+nonisolated struct ACPImageContent: Identifiable, Equatable, Sendable {
+    let id: String
+    let data: Data
+    let mimeType: String
+    let uri: String?
+    let filename: String?
+
+    init(
+        id: String = UUID().uuidString,
+        data: Data,
+        mimeType: String,
+        uri: String? = nil,
+        filename: String? = nil
+    ) {
+        self.id = id
+        self.data = data
+        self.mimeType = mimeType
+        self.uri = uri
+        self.filename = filename
+    }
+}
+
+nonisolated enum ACPContentBlock: Equatable, Sendable {
+    case text(String)
+    case image(ACPImageContent)
+}
+
 nonisolated enum ACPSessionUpdate: Equatable, Sendable {
-    case userMessageChunk(String)
+    case userMessageChunk(ACPContentBlock)
     case agentMessageChunk(String)
     case agentThoughtChunk(String)
     case toolCall(ToolCallState)
@@ -322,6 +366,75 @@ nonisolated func parseACPMessage(from data: Data) -> ACPIncomingMessage? {
     }
 
     return .unknown
+}
+
+nonisolated func parsePromptCapabilities(from value: JSONValue?) -> ACPPromptCapabilities {
+    let obj = value?.objectValue
+    return ACPPromptCapabilities(
+        image: obj?["image"]?.boolValue ?? false,
+        audio: obj?["audio"]?.boolValue ?? false,
+        embeddedContext: obj?["embeddedContext"]?.boolValue ?? false
+    )
+}
+
+nonisolated func buildPromptContentBlocks(
+    text: String,
+    images: [ACPImageContent]
+) -> [ACPContentBlock] {
+    var blocks: [ACPContentBlock] = images.map { .image($0) }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmed.isEmpty {
+        blocks.append(.text(trimmed))
+    }
+    return blocks
+}
+
+nonisolated func encodeContentBlock(_ block: ACPContentBlock) -> JSONValue {
+    switch block {
+    case .text(let text):
+        return .object([
+            "type": .string("text"),
+            "text": .string(text)
+        ])
+    case .image(let image):
+        var fields: [String: JSONValue] = [
+            "type": .string("image"),
+            "data": .string(image.data.base64EncodedString()),
+            "mimeType": .string(image.mimeType)
+        ]
+        if let uri = image.uri, !uri.isEmpty {
+            fields["uri"] = .string(uri)
+        }
+        return .object(fields)
+    }
+}
+
+nonisolated func parseContentBlock(from value: JSONValue?) -> ACPContentBlock? {
+    guard let obj = value?.objectValue else {
+        if let text = value?.stringValue, !text.isEmpty {
+            return .text(text)
+        }
+        return nil
+    }
+
+    if let nested = obj["content"], nested.objectValue != nil {
+        return parseContentBlock(from: nested)
+    }
+
+    if obj["type"]?.stringValue == "image",
+       let dataString = obj["data"]?.stringValue,
+       let data = Data(base64Encoded: dataString),
+       let mimeType = obj["mimeType"]?.stringValue, !mimeType.isEmpty {
+        let uri = obj["uri"]?.stringValue
+        let filename = uri.flatMap { URL(string: $0)?.lastPathComponent }
+        return .image(ACPImageContent(data: data, mimeType: mimeType, uri: uri, filename: filename))
+    }
+
+    if let text = obj["text"]?.stringValue {
+        return .text(text)
+    }
+
+    return nil
 }
 
 nonisolated func parseConfigOptions(from value: JSONValue?) -> [ACPConfigOption] {
@@ -397,8 +510,10 @@ private nonisolated func parseSessionUpdate(_ obj: [String: JSONValue]) -> ACPSe
     let kind = obj["sessionUpdate"]?.stringValue ?? ""
     switch kind {
     case "user_message_chunk":
-        let text = extractTextContent(from: obj["content"])
-        return .userMessageChunk(text)
+        guard let block = parseContentBlock(from: obj["content"]) else {
+            return .ignored("user_message_chunk")
+        }
+        return .userMessageChunk(block)
 
     case "agent_message_chunk":
         let text = extractTextContent(from: obj["content"])

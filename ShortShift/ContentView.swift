@@ -1,8 +1,12 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Bindable var store: ShortShiftStore
     @FocusState private var isComposerFocused: Bool
+    @State private var isImageDropTargeted = false
+    @State private var keyDownMonitor: Any?
 
     var body: some View {
         NavigationSplitView {
@@ -14,6 +18,12 @@ struct ContentView: View {
         .task {
             await store.connect()
             isComposerFocused = true
+        }
+        .onAppear {
+            installPasteMonitor()
+        }
+        .onDisappear {
+            removePasteMonitor()
         }
     }
 
@@ -102,7 +112,7 @@ struct ContentView: View {
                 Text("Connecting to agy...")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            case .ready(_, let version):
+            case .ready(_, let version, _):
                 Circle()
                     .fill(.green)
                     .frame(width: 7, height: 7)
@@ -417,8 +427,33 @@ struct ContentView: View {
                 }
             }
 
+            if !store.composerImages.isEmpty {
+                composerImagesStrip
+            }
+
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Ask anything... (⏎ to send, ⇧⏎ for newline)", text: $store.composerText, axis: .vertical)
+                if store.supportsImagePrompt {
+                    Button {
+                        store.chooseImages()
+                    } label: {
+                        Image(systemName: "photo.badge.plus")
+                            .font(.system(size: 18))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .disabled(isRunning)
+                    .accessibilityLabel("Attach Images")
+                    .help("Attach Images (or paste / drag & drop)")
+                }
+
+                TextField(
+                    store.supportsImagePrompt
+                        ? "Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)"
+                        : "Ask anything... (⏎ to send, ⇧⏎ for newline)",
+                    text: $store.composerText,
+                    axis: .vertical
+                )
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
                     .focused($isComposerFocused)
@@ -426,10 +461,15 @@ struct ContentView: View {
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                            .strokeBorder(
+                                isImageDropTargeted && store.supportsImagePrompt
+                                    ? Color.accentColor
+                                    : Color.primary.opacity(0.12),
+                                lineWidth: isImageDropTargeted && store.supportsImagePrompt ? 2 : 1
+                            )
                     )
                     .onSubmit {
-                        if !isRunning {
+                        if !isRunning && canSend {
                             store.sendCurrentPrompt()
                         }
                     }
@@ -503,6 +543,76 @@ struct ContentView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        .background(
+            isImageDropTargeted && store.supportsImagePrompt
+                ? Color.accentColor.opacity(0.06)
+                : Color.clear
+        )
+        .onDrop(of: [.fileURL, .image], isTargeted: $isImageDropTargeted) { providers in
+            store.handleDroppedImageProviders(providers)
+        }
+    }
+
+    private var composerImagesStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(store.composerImages) { image in
+                    ZStack(alignment: .topTrailing) {
+                        if let nsImage = NSImage(data: image.data) {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                                )
+                        }
+
+                        Button {
+                            store.removeComposerImage(id: image.id)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, .black.opacity(0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: 4, y: -4)
+                        .accessibilityLabel("Remove Image")
+                        .help("Remove Image")
+                    }
+                    .padding(.top, 4)
+                    .padding(.trailing, 4)
+                    .help(image.filename ?? "Attached Image")
+                }
+            }
+        }
+    }
+
+    private func installPasteMonitor() {
+        removePasteMonitor()
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "v",
+                  isComposerFocused,
+                  store.supportsImagePrompt else {
+                return event
+            }
+            if store.pasteImagesFromPasteboard() {
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removePasteMonitor() {
+        if let monitor = keyDownMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyDownMonitor = nil
+        }
     }
 
     private func abbreviateHomePath(_ path: String) -> String {
@@ -520,7 +630,11 @@ struct ContentView: View {
     }
 
     private var canSend: Bool {
-        isReady && !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canSendPrompt(
+            isReady: isReady,
+            text: store.composerText,
+            images: store.supportsImagePrompt ? store.composerImages : []
+        )
     }
 
     private func currentOptionLabel(_ option: ACPConfigOption) -> String {
