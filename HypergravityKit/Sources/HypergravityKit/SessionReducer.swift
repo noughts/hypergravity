@@ -41,6 +41,7 @@ nonisolated struct SessionState: Equatable, Sendable {
     let availableCommands: [ACPSlashCommand]
     let usage: ACPUsage?
     let pendingPermissions: [ACPPermissionRequest]
+    let pendingElicitations: [ACPElicitationRequest]
     let isRunning: Bool
     let errorMessage: String?
     let gitBranch: String?
@@ -55,6 +56,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         availableCommands: [ACPSlashCommand] = [],
         usage: ACPUsage? = nil,
         pendingPermissions: [ACPPermissionRequest] = [],
+        pendingElicitations: [ACPElicitationRequest] = [],
         isRunning: Bool = false,
         errorMessage: String? = nil,
         gitBranch: String? = nil,
@@ -68,6 +70,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         self.availableCommands = availableCommands
         self.usage = usage
         self.pendingPermissions = pendingPermissions
+        self.pendingElicitations = pendingElicitations
         self.isRunning = isRunning
         self.errorMessage = errorMessage
         self.gitBranch = gitBranch
@@ -81,6 +84,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         availableCommands: [ACPSlashCommand]? = nil,
         usage: ACPUsage?? = nil,
         pendingPermissions: [ACPPermissionRequest]? = nil,
+        pendingElicitations: [ACPElicitationRequest]? = nil,
         isRunning: Bool? = nil,
         errorMessage: String?? = nil,
         gitBranch: String?? = nil,
@@ -95,6 +99,7 @@ nonisolated struct SessionState: Equatable, Sendable {
             availableCommands: availableCommands ?? self.availableCommands,
             usage: usage ?? self.usage,
             pendingPermissions: pendingPermissions ?? self.pendingPermissions,
+            pendingElicitations: pendingElicitations ?? self.pendingElicitations,
             isRunning: isRunning ?? self.isRunning,
             errorMessage: errorMessage ?? self.errorMessage,
             gitBranch: gitBranch ?? self.gitBranch,
@@ -261,6 +266,7 @@ nonisolated func applySessionUpdate(
         availableCommands: availableCommands,
         usage: usage,
         pendingPermissions: state.pendingPermissions,
+        pendingElicitations: state.pendingElicitations,
         isRunning: state.isRunning,
         errorMessage: state.errorMessage,
         gitBranch: state.gitBranch,
