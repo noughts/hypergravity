@@ -16,17 +16,27 @@ final class ShortShiftStore {
     var sessions: [ACPSessionSummary] = []
     var activeSession: SessionState?
     var selectedWorkspacePath: String
+    var useWorktreeForNewSession: Bool {
+        didSet {
+            UserDefaults.standard.set(useWorktreeForNewSession, forKey: "ShortShift.useWorktreeForNewSession")
+        }
+    }
+    var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var composerText: String = ""
     var composerImages: [ACPImageContent] = []
     var isLoadingSession: Bool = false
+    var draftErrorMessage: String?
 
     private var client: ACPProcessClient?
     private var eventLoopTask: Task<Void, Never>?
     private var activePromptTask: Task<Void, Never>?
+    private var workspaceInspectionTask: Task<Void, Never>?
     private var terminationObserver: NSObjectProtocol?
     private var cachedSlashCommands: [ACPSlashCommand] = []
     private var cachedConfigOptions: [ACPConfigOption] = []
     private var pendingConfigOverrides: [String: String] = [:]
+    private var resolvedWorkspaceRoots: [String: String] = [:]
+    private var minConfigEventSequence: [String: UInt64] = [:]
 
     init() {
         let savedPath = UserDefaults.standard.string(forKey: "ShortShift.selectedWorkspacePath")
@@ -35,6 +45,7 @@ final class ShortShiftStore {
         } else {
             self.selectedWorkspacePath = FileManager.default.homeDirectoryForCurrentUser.path
         }
+        self.useWorktreeForNewSession = UserDefaults.standard.bool(forKey: "ShortShift.useWorktreeForNewSession")
 
         self.terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
@@ -45,6 +56,8 @@ final class ShortShiftStore {
                 self?.disconnect()
             }
         }
+
+        refreshSelectedWorkspaceGitInfo()
     }
 
     var filteredSlashCommands: [ACPSlashCommand] {
@@ -53,7 +66,15 @@ final class ShortShiftStore {
     }
 
     var recentWorkspaces: [String] {
-        recentWorkspaceDirectories(from: sessions, selectedPath: selectedWorkspacePath)
+        recentWorkspaceDirectories(
+            from: sessions,
+            selectedPath: selectedWorkspacePath,
+            resolvedRoots: resolvedWorkspaceRoots
+        )
+    }
+
+    var canCreateWorktreeForSelectedWorkspace: Bool {
+        selectedWorkspaceGitInfo.isGitRepository
     }
 
     var draftConfigOptions: [ACPConfigOption] {
@@ -108,6 +129,9 @@ final class ShortShiftStore {
         activePromptTask = nil
         eventLoopTask?.cancel()
         eventLoopTask = nil
+        workspaceInspectionTask?.cancel()
+        workspaceInspectionTask = nil
+        minConfigEventSequence.removeAll()
         if let existing = client {
             Task { await existing.stop() }
         }
@@ -118,6 +142,7 @@ final class ShortShiftStore {
         guard let client else { return }
         do {
             sessions = try await client.listSessions()
+            await resolveSessionWorkspaceRoots(for: sessions)
         } catch {
             // Keep existing sessions if refresh transiently fails
         }
@@ -125,57 +150,86 @@ final class ShortShiftStore {
 
     func startNewSessionDraft() {
         activeSession = nil
+        draftErrorMessage = nil
         pendingConfigOverrides = [:]
         if let latestCwd = sessions.first?.cwd, !latestCwd.isEmpty,
            UserDefaults.standard.string(forKey: "ShortShift.selectedWorkspacePath") == nil {
-            selectedWorkspacePath = latestCwd
+            selectedWorkspacePath = resolvedWorkspaceRoots[latestCwd] ?? latestCwd
         }
+        refreshSelectedWorkspaceGitInfo()
         Task { await refreshSessions() }
     }
 
     func selectWorkspaceDirectory(_ path: String) {
         selectedWorkspacePath = path
+        draftErrorMessage = nil
         UserDefaults.standard.set(path, forKey: "ShortShift.selectedWorkspacePath")
+        refreshSelectedWorkspaceGitInfo()
     }
 
     func createNewSession(cwd: String? = nil) async {
         guard let client else { return }
-        let targetCwd = cwd ?? selectedWorkspacePath
+        let baseCwd = cwd ?? selectedWorkspacePath
+        let desiredConfigOptions = draftConfigOptions
+        draftErrorMessage = nil
         isLoadingSession = true
         defer { isLoadingSession = false }
 
         do {
+            let targetCwd: String
+            let gitBranch: String?
+            let isWorktree: Bool
+
+            let baseInspection = await inspectGitWorkspace(at: baseCwd)
+            if cwd == nil && useWorktreeForNewSession && baseInspection.isGitRepository {
+                let worktree = try await createGitWorktree(for: baseCwd, inspection: baseInspection)
+                targetCwd = worktree.worktreePath
+                gitBranch = worktree.branchName
+                isWorktree = true
+                resolvedWorkspaceRoots[worktree.worktreePath] = worktree.repositoryRoot
+            } else {
+                targetCwd = baseCwd
+                gitBranch = baseInspection.currentBranch
+                isWorktree = baseInspection.isLinkedWorktree
+            }
+
             let created = try await client.newSession(cwd: targetCwd)
             var configOptions = created.configOptions
+
+            for update in orderedConfigOptionUpdates(from: desiredConfigOptions) {
+                guard shouldApplyConfigOptionUpdate(update, to: configOptions) else {
+                    continue
+                }
+                if let updated = try? await client.setConfigOption(
+                    sessionId: created.sessionId,
+                    configId: update.configId,
+                    value: update.value
+                ), !updated.isEmpty {
+                    configOptions = updated
+                }
+            }
+
+            pendingConfigOverrides = [:]
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
             }
-
-            if !pendingConfigOverrides.isEmpty {
-                let overrides = pendingConfigOverrides
-                pendingConfigOverrides = [:]
-                for (configId, value) in overrides {
-                    if let updated = try? await client.setConfigOption(
-                        sessionId: created.sessionId,
-                        configId: configId,
-                        value: value
-                    ), !updated.isEmpty {
-                        configOptions = updated
-                        cachedConfigOptions = updated
-                    }
-                }
-            }
+            minConfigEventSequence[created.sessionId] = await client.currentEventSequence()
 
             activeSession = SessionState(
                 sessionId: created.sessionId,
                 cwd: targetCwd,
                 title: "New Conversation",
                 configOptions: configOptions,
-                availableCommands: cachedSlashCommands
+                availableCommands: cachedSlashCommands,
+                gitBranch: gitBranch,
+                isWorktree: isWorktree
             )
             await refreshSessions()
         } catch {
-            setSessionError(error.localizedDescription)
+            draftErrorMessage = error.localizedDescription
+            if activeSession != nil {
+                setSessionError(error.localizedDescription)
+            }
         }
     }
 
@@ -194,8 +248,11 @@ final class ShortShiftStore {
             availableCommands: cachedSlashCommands
         )
 
+        async let gitInspectionTask = inspectGitWorkspace(at: targetCwd)
+
         do {
             let loaded = try await client.loadSession(sessionId: summary.sessionId, cwd: targetCwd)
+            let gitInfo = await gitInspectionTask
             if !loaded.configOptions.isEmpty {
                 cachedConfigOptions = loaded.configOptions
             }
@@ -210,7 +267,9 @@ final class ShortShiftStore {
                     usage: current.usage,
                     pendingPermissions: current.pendingPermissions,
                     isRunning: false,
-                    errorMessage: nil
+                    errorMessage: nil,
+                    gitBranch: gitInfo.currentBranch,
+                    isWorktree: gitInfo.isLinkedWorktree
                 )
             }
         } catch {
@@ -225,6 +284,9 @@ final class ShortShiftStore {
             sessions.removeAll { $0.sessionId == summary.sessionId }
             if activeSession?.sessionId == summary.sessionId {
                 startNewSessionDraft()
+            }
+            if !summary.cwd.isEmpty {
+                Task { await removeGitWorktreeIfClean(at: summary.cwd) }
             }
         } catch {
             setSessionError(error.localizedDescription)
@@ -243,7 +305,15 @@ final class ShortShiftStore {
             if self.activeSession == nil {
                 await self.createNewSession()
             }
-            guard let session = self.activeSession else { return }
+            guard let session = self.activeSession else {
+                if self.composerText.isEmpty {
+                    self.composerText = trimmed
+                }
+                if self.composerImages.isEmpty {
+                    self.composerImages = imagesToSend
+                }
+                return
+            }
 
             let userItem = TimelineItem.userMessage(
                 id: "user-\(UUID().uuidString)",
@@ -260,7 +330,9 @@ final class ShortShiftStore {
                 usage: session.usage,
                 pendingPermissions: session.pendingPermissions,
                 isRunning: true,
-                errorMessage: nil
+                errorMessage: nil,
+                gitBranch: session.gitBranch,
+                isWorktree: session.isWorktree
             )
 
             do {
@@ -284,7 +356,9 @@ final class ShortShiftStore {
                     usage: current.usage,
                     pendingPermissions: [],
                     isRunning: false,
-                    errorMessage: current.errorMessage
+                    errorMessage: current.errorMessage,
+                    gitBranch: current.gitBranch,
+                    isWorktree: current.isWorktree
                 )
             }
             await self.refreshSessions()
@@ -311,6 +385,7 @@ final class ShortShiftStore {
                     configId: configId,
                     value: value
                 )
+                minConfigEventSequence[sessionId] = await client.currentEventSequence()
                 if !updated.isEmpty {
                     cachedConfigOptions = updated
                 }
@@ -337,7 +412,9 @@ final class ShortShiftStore {
                 usage: current.usage,
                 pendingPermissions: remaining,
                 isRunning: current.isRunning,
-                errorMessage: current.errorMessage
+                errorMessage: current.errorMessage,
+                gitBranch: current.gitBranch,
+                isWorktree: current.isWorktree
             )
         }
         Task {
@@ -423,21 +500,32 @@ final class ShortShiftStore {
     private func startEventLoop(for client: ACPProcessClient) {
         eventLoopTask?.cancel()
         eventLoopTask = Task { [weak self] in
-            for await event in client.events {
+            for await envelope in client.events {
                 guard let self else { return }
-                self.handleEvent(event)
+                self.handleEvent(envelope)
             }
         }
     }
 
-    private func handleEvent(_ event: ACPEvent) {
-        switch event {
+    private func handleEvent(_ envelope: ACPEventEnvelope) {
+        switch envelope.event {
         case .sessionUpdate(let sessionId, let update):
             if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
                 cachedSlashCommands = commands
             }
             guard let current = activeSession, current.sessionId == sessionId else { return }
+            if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
+                switch update {
+                case .configOptionUpdate, .currentModeUpdate:
+                    return
+                default:
+                    break
+                }
+            }
             activeSession = applySessionUpdate(update, to: current)
+            if case .configOptionUpdate(let options) = update, !options.isEmpty {
+                cachedConfigOptions = options
+            }
 
             if case .sessionInfoUpdate(let newTitle) = update,
                let newTitle,
@@ -463,7 +551,9 @@ final class ShortShiftStore {
                 usage: current.usage,
                 pendingPermissions: current.pendingPermissions + [request],
                 isRunning: current.isRunning,
-                errorMessage: current.errorMessage
+                errorMessage: current.errorMessage,
+                gitBranch: current.gitBranch,
+                isWorktree: current.isWorktree
             )
 
         case .terminated(let code, let stderr):
@@ -480,8 +570,42 @@ final class ShortShiftStore {
                     usage: current.usage,
                     pendingPermissions: [],
                     isRunning: false,
-                    errorMessage: message
+                    errorMessage: message,
+                    gitBranch: current.gitBranch,
+                    isWorktree: current.isWorktree
                 )
+            }
+        }
+    }
+
+    private func refreshSelectedWorkspaceGitInfo() {
+        let targetPath = selectedWorkspacePath
+        workspaceInspectionTask?.cancel()
+        workspaceInspectionTask = Task { [weak self] in
+            let info = await inspectGitWorkspace(at: targetPath)
+            guard !Task.isCancelled, let self, self.selectedWorkspacePath == targetPath else { return }
+            self.selectedWorkspaceGitInfo = info
+        }
+    }
+
+    private func resolveSessionWorkspaceRoots(for sessions: [ACPSessionSummary]) async {
+        let unresolvedPaths = Array(Set(
+            sessions
+                .map { $0.cwd.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && resolvedWorkspaceRoots[$0] == nil }
+        ))
+        guard !unresolvedPaths.isEmpty else { return }
+
+        await withTaskGroup(of: (String, String?).self) { group in
+            for path in unresolvedPaths {
+                group.addTask {
+                    let info = await inspectGitWorkspace(at: path)
+                    let root = info.isLinkedWorktree ? info.mainRepositoryRoot : nil
+                    return (path, root)
+                }
+            }
+            for await (path, root) in group {
+                resolvedWorkspaceRoots[path] = root ?? path
             }
         }
     }
@@ -499,7 +623,9 @@ final class ShortShiftStore {
             usage: current.usage,
             pendingPermissions: current.pendingPermissions,
             isRunning: false,
-            errorMessage: message
+            errorMessage: message,
+            gitBranch: current.gitBranch,
+            isWorktree: current.isWorktree
         )
     }
 
@@ -518,7 +644,9 @@ final class ShortShiftStore {
             usage: current.usage,
             pendingPermissions: current.pendingPermissions,
             isRunning: current.isRunning,
-            errorMessage: message
+            errorMessage: message,
+            gitBranch: current.gitBranch,
+            isWorktree: current.isWorktree
         )
     }
 }

@@ -31,6 +31,8 @@ nonisolated struct SessionState: Equatable, Sendable {
     let pendingPermissions: [ACPPermissionRequest]
     let isRunning: Bool
     let errorMessage: String?
+    let gitBranch: String?
+    let isWorktree: Bool
 
     init(
         sessionId: String,
@@ -42,7 +44,9 @@ nonisolated struct SessionState: Equatable, Sendable {
         usage: ACPUsage? = nil,
         pendingPermissions: [ACPPermissionRequest] = [],
         isRunning: Bool = false,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        gitBranch: String? = nil,
+        isWorktree: Bool = false
     ) {
         self.sessionId = sessionId
         self.cwd = cwd
@@ -54,6 +58,8 @@ nonisolated struct SessionState: Equatable, Sendable {
         self.pendingPermissions = pendingPermissions
         self.isRunning = isRunning
         self.errorMessage = errorMessage
+        self.gitBranch = gitBranch
+        self.isWorktree = isWorktree
     }
 }
 
@@ -183,7 +189,9 @@ nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: Sessio
         usage: usage,
         pendingPermissions: state.pendingPermissions,
         isRunning: state.isRunning,
-        errorMessage: state.errorMessage
+        errorMessage: state.errorMessage,
+        gitBranch: state.gitBranch,
+        isWorktree: state.isWorktree
     )
 }
 
@@ -253,13 +261,16 @@ private nonisolated func formatCompactCount(_ count: Int) -> String {
 
 nonisolated func recentWorkspaceDirectories(
     from sessions: [ACPSessionSummary],
-    selectedPath: String
+    selectedPath: String,
+    resolvedRoots: [String: String] = [:]
 ) -> [String] {
     var result: [String] = []
     var seen = Set<String>()
 
     for session in sessions {
-        let path = session.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawPath = session.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawPath.isEmpty else { continue }
+        let path = resolvedRoots[rawPath] ?? rawPath
         if !path.isEmpty && seen.insert(path).inserted {
             result.append(path)
         }
@@ -298,4 +309,35 @@ nonisolated func canSendPrompt(
 ) -> Bool {
     guard isReady else { return false }
     return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty
+}
+
+nonisolated struct ConfigOptionUpdate: Equatable, Sendable {
+    let configId: String
+    let value: String
+}
+
+nonisolated func orderedConfigOptionUpdates(
+    from desired: [ACPConfigOption]
+) -> [ConfigOptionUpdate] {
+    let modelOptions = desired.filter { $0.category == "model" || $0.id == "model" }
+    let otherOptions = desired.filter { $0.category != "model" && $0.id != "model" }
+    return (modelOptions + otherOptions).map {
+        ConfigOptionUpdate(configId: $0.id, value: $0.currentValue)
+    }
+}
+
+nonisolated func shouldApplyConfigOptionUpdate(
+    _ update: ConfigOptionUpdate,
+    to current: [ACPConfigOption]
+) -> Bool {
+    guard let option = current.first(where: { $0.id == update.configId }) else {
+        return false
+    }
+    if option.currentValue == update.value {
+        return false
+    }
+    if !option.options.isEmpty && !option.options.contains(where: { $0.value == update.value }) {
+        return false
+    }
+    return true
 }
