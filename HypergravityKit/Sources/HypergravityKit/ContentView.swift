@@ -107,7 +107,9 @@ struct ContentView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 connectionFooter
-                skipPermissionsToggle
+                if store.skipPermissionPrompts {
+                    skipPermissionsBadge
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -125,15 +127,14 @@ struct ContentView: View {
         }
     }
 
-    private var skipPermissionsToggle: some View {
-        Toggle(isOn: $store.skipPermissionPrompts) {
-            Text("Skip Permission Prompts")
+    private var skipPermissionsBadge: some View {
+        SettingsLink {
+            Label("Permissions Skipped", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout)
-                .foregroundStyle(store.skipPermissionPrompts ? .orange : .secondary)
+                .foregroundStyle(.orange)
         }
-        .toggleStyle(.checkbox)
-        .disabled(store.hasRunningTurn)
-        .help("Restart agy with --dangerously-skip-permissions to auto-approve all tool calls")
+        .buttonStyle(.plain)
+        .help("Open Settings to change permission prompt behavior")
     }
 
     private var connectionFooter: some View {
@@ -563,7 +564,12 @@ struct ContentView: View {
                 }
             }
 
-            if showWorkspacePicker || !configOptions.isEmpty {
+            let displayedConfigOptions = visibleConfigOptions(
+                configOptions,
+                skipPermissionPrompts: store.skipPermissionPrompts
+            )
+
+            if showWorkspacePicker || !displayedConfigOptions.isEmpty {
                 HStack(spacing: 12) {
                     if showWorkspacePicker {
                         Button {
@@ -595,7 +601,7 @@ struct ContentView: View {
                         Spacer()
                     }
 
-                    ForEach(configOptions) { option in
+                    ForEach(displayedConfigOptions) { option in
                         Menu {
                             ForEach(option.options) { choice in
                                 Button {
