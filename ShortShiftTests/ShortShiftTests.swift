@@ -615,7 +615,7 @@ struct ShortShiftTests {
 
         var state = SessionState(sessionId: "s-1", cwd: "/repo")
         state = applySessionUpdate(createUpdate, to: state)
-        if case .toolCall(let created) = state.timeline.first {
+        if case .toolCall(let created, _) = state.timeline.first {
             #expect(created.locations == ["/repo/ShortShift/ShortShiftStore.swift"])
         } else {
             Issue.record("Expected toolCall item")
@@ -641,7 +641,7 @@ struct ShortShiftTests {
         }
 
         state = applySessionUpdate(completedUpdate, to: state)
-        if case .toolCall(let merged) = state.timeline.first {
+        if case .toolCall(let merged, _) = state.timeline.first {
             #expect(merged.status == .completed)
             #expect(merged.locations == ["/repo/ShortShift/ShortShiftStore.swift"])
         } else {

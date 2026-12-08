@@ -34,16 +34,6 @@
             parallelizable = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "4FA8CE6C30C7E6CA00E4E34F"
-               BuildableName = "ShortShiftUITests.xctest"
-               ReferencedContainer = "container:ShortShift.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
                BlueprintIdentifier = "4FA8CE6230C7E6CA00E4E34F"
                BuildableName = "ShortShiftTests.xctest"
                ReferencedContainer = "container:ShortShift.xcodeproj">

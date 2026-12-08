@@ -250,7 +250,7 @@ struct ToolCallGroupView: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(toolCalls) { toolCall in
-                        ToolCallCardView(toolCall: toolCall)
+                        ToolCallCardView(toolCall: toolCall, timestamp: nil)
                     }
                 }
                 .padding(.leading, 8)

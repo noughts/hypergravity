@@ -14,19 +14,11 @@
 			remoteGlobalIDString = 4FA8CE5330C7E6C900E4E34F;
 			remoteInfo = ShortShift;
 		};
-		4FA8CE6E30C7E6CA00E4E34F /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 4FA8CE4C30C7E6C900E4E34F /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 4FA8CE5330C7E6C900E4E34F;
-			remoteInfo = ShortShift;
-		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		4FA8CE5430C7E6C900E4E34F /* Short Shift.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Short Shift.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		4FA8CE6330C7E6CA00E4E34F /* ShortShiftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShortShiftTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		4FA8CE6D30C7E6CA00E4E34F /* ShortShiftUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShortShiftUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -38,11 +30,6 @@
 		4FA8CE6630C7E6CA00E4E34F /* ShortShiftTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = ShortShiftTests;
-			sourceTree = "<group>";
-		};
-		4FA8CE7030C7E6CA00E4E34F /* ShortShiftUITests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = ShortShiftUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -58,11 +45,6 @@
 			files = (
 			);
 		};
-		4FA8CE6A30C7E6CA00E4E34F /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			files = (
-			);
-		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -71,7 +53,6 @@
 			children = (
 				4FA8CE5630C7E6C900E4E34F /* ShortShift */,
 				4FA8CE6630C7E6CA00E4E34F /* ShortShiftTests */,
-				4FA8CE7030C7E6CA00E4E34F /* ShortShiftUITests */,
 				4FA8CE5530C7E6C900E4E34F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -81,7 +62,6 @@
 			children = (
 				4FA8CE5430C7E6C900E4E34F /* Short Shift.app */,
 				4FA8CE6330C7E6CA00E4E34F /* ShortShiftTests.xctest */,
-				4FA8CE6D30C7E6CA00E4E34F /* ShortShiftUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -128,27 +108,6 @@
 			productReference = 4FA8CE6330C7E6CA00E4E34F /* ShortShiftTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		4FA8CE6C30C7E6CA00E4E34F /* ShortShiftUITests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 4FA8CE7B30C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "ShortShiftUITests" */;
-			buildPhases = (
-				4FA8CE6930C7E6CA00E4E34F /* Sources */,
-				4FA8CE6A30C7E6CA00E4E34F /* Frameworks */,
-				4FA8CE6B30C7E6CA00E4E34F /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				4FA8CE6F30C7E6CA00E4E34F /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				4FA8CE7030C7E6CA00E4E34F /* ShortShiftUITests */,
-			);
-			name = ShortShiftUITests;
-			productName = ShortShiftUITests;
-			productReference = 4FA8CE6D30C7E6CA00E4E34F /* ShortShiftUITests.xctest */;
-			productType = "com.apple.product-type.bundle.ui-testing";
-		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -163,10 +122,6 @@
 						CreatedOnToolsVersion = 27.0;
 					};
 					4FA8CE6230C7E6CA00E4E34F = {
-						CreatedOnToolsVersion = 27.0;
-						TestTargetID = 4FA8CE5330C7E6C900E4E34F;
-					};
-					4FA8CE6C30C7E6CA00E4E34F = {
 						CreatedOnToolsVersion = 27.0;
 						TestTargetID = 4FA8CE5330C7E6C900E4E34F;
 					};
@@ -188,7 +143,6 @@
 			targets = (
 				4FA8CE5330C7E6C900E4E34F /* ShortShift */,
 				4FA8CE6230C7E6CA00E4E34F /* ShortShiftTests */,
-				4FA8CE6C30C7E6CA00E4E34F /* ShortShiftUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -200,11 +154,6 @@
 			);
 		};
 		4FA8CE6130C7E6CA00E4E34F /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			files = (
-			);
-		};
-		4FA8CE6B30C7E6CA00E4E34F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -222,11 +171,6 @@
 			files = (
 			);
 		};
-		4FA8CE6930C7E6CA00E4E34F /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			files = (
-			);
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -234,11 +178,6 @@
 			isa = PBXTargetDependency;
 			target = 4FA8CE5330C7E6C900E4E34F /* ShortShift */;
 			targetProxy = 4FA8CE6430C7E6CA00E4E34F /* PBXContainerItemProxy */;
-		};
-		4FA8CE6F30C7E6CA00E4E34F /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 4FA8CE5330C7E6C900E4E34F /* ShortShift */;
-			targetProxy = 4FA8CE6E30C7E6CA00E4E34F /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -473,44 +412,6 @@
 			};
 			name = Release;
 		};
-		4FA8CE7C30C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "ShortShiftUITests" */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = EAVZ9K262B;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.ShortShiftUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TEST_TARGET_NAME = ShortShift;
-			};
-			name = Debug;
-		};
-		4FA8CE7D30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "ShortShiftUITests" */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = EAVZ9K262B;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.ShortShiftUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TEST_TARGET_NAME = ShortShift;
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -535,14 +436,6 @@
 			buildConfigurations = (
 				4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "ShortShiftTests" */,
 				4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "ShortShiftTests" */,
-			);
-			defaultConfigurationName = Release;
-		};
-		4FA8CE7B30C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "ShortShiftUITests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				4FA8CE7C30C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "ShortShiftUITests" */,
-				4FA8CE7D30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "ShortShiftUITests" */,
 			);
 			defaultConfigurationName = Release;
 		};
