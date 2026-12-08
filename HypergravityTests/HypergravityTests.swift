@@ -20,6 +20,25 @@ struct HypergravityTests {
         #expect(result?.objectValue?["sessionId"]?.stringValue == "abc-123")
     }
 
+    @Test func toolCallStatusTreatsNonZeroExitCodeAsFailed() {
+        #expect(ToolCallStatus(raw: "completed", exitCode: 127) == .failed)
+        #expect(ToolCallStatus(raw: "completed", exitCode: 0) == .completed)
+        #expect(ToolCallStatus(raw: "completed", exitCode: nil) == .completed)
+        #expect(ToolCallStatus(raw: "in_progress", exitCode: 1) == .inProgress)
+    }
+
+    @Test func parseCompletedToolCallUpdateWithNonZeroExitCodeAsFailed() {
+        // Captured from `agy acp`: status is "completed" even though the command failed.
+        let json = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_1","name":"run_command","status":"completed","kind":"execute","title":"nonexistent_cmd_xyz","rawOutput":{"output":"Command exited with code 127.\\n","exit_code":127},"content":[{"type":"content","content":{"type":"text","text":"Command exited with code 127.\\n"}}]}}}
+        """
+        guard case .sessionUpdate(_, .toolCallUpdate(let tool)) = parseACPMessage(from: Data(json.utf8)) else {
+            Issue.record("Expected toolCallUpdate")
+            return
+        }
+        #expect(tool.status == .failed)
+    }
+
     @Test func parsePermissionRequestWithStringID() throws {
         let json = """
         {
