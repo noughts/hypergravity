@@ -5,7 +5,12 @@ import UniformTypeIdentifiers
 
 enum ConnectionState: Equatable {
     case connecting
-    case ready(serverName: String, serverVersion: String, promptCapabilities: ACPPromptCapabilities)
+    case ready(
+        serverName: String,
+        serverVersion: String,
+        promptCapabilities: ACPPromptCapabilities,
+        sessionCapabilities: ACPSessionCapabilities = ACPSessionCapabilities()
+    )
     case failed(String)
 }
 
@@ -105,8 +110,15 @@ final class HypergravityStore {
     }
 
     var supportsImagePrompt: Bool {
-        if case .ready(_, _, let promptCapabilities) = connectionState {
+        if case .ready(_, _, let promptCapabilities, _) = connectionState {
             return promptCapabilities.image
+        }
+        return false
+    }
+
+    var supportsCloseSession: Bool {
+        if case .ready(_, _, _, let sessionCapabilities) = connectionState {
+            return sessionCapabilities.close
         }
         return false
     }
@@ -136,7 +148,8 @@ final class HypergravityStore {
             connectionState = .ready(
                 serverName: initResult.serverName,
                 serverVersion: initResult.serverVersion,
-                promptCapabilities: initResult.promptCapabilities
+                promptCapabilities: initResult.promptCapabilities,
+                sessionCapabilities: initResult.sessionCapabilities
             )
             await refreshSessions()
             if activeSession == nil, let latest = sessions.first {
@@ -337,6 +350,9 @@ final class HypergravityStore {
     func deleteSession(_ summary: ACPSessionSummary) async {
         guard let client else { return }
         do {
+            if supportsCloseSession {
+                try? await client.closeSession(sessionId: summary.sessionId)
+            }
             try await client.deleteConversation(sessionId: summary.sessionId)
             activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
             loadedSessions.removeValue(forKey: summary.sessionId)
@@ -690,11 +706,16 @@ final class HypergravityStore {
         )
     }
 
-    private func setSessionError(_ message: String, for sessionId: String) {
-        guard let current = loadedSessions[sessionId] else {
-            connectionState = .failed(message)
-            return
+    func setSessionError(_ message: String, for sessionId: String) {
+        if let current = loadedSessions[sessionId] {
+            loadedSessions[sessionId] = current.updating(errorMessage: .some(message))
         }
-        loadedSessions[sessionId] = current.updating(errorMessage: .some(message))
+        if sessionId != activeSessionId || loadedSessions[sessionId] == nil {
+            if let activeSessionId, let active = loadedSessions[activeSessionId] {
+                loadedSessions[activeSessionId] = active.updating(errorMessage: .some(message))
+            } else {
+                draftErrorMessage = message
+            }
+        }
     }
 }

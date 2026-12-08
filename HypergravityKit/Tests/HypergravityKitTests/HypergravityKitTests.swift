@@ -454,6 +454,49 @@ struct HypergravityKitTests {
         #expect(caps.embeddedContext == true)
     }
 
+    @Test func parseSessionCapabilitiesDetectsCloseSupport() {
+        #expect(parseSessionCapabilities(from: nil) == ACPSessionCapabilities(close: false))
+        #expect(parseSessionCapabilities(from: .object([:])) == ACPSessionCapabilities(close: false))
+        #expect(parseSessionCapabilities(from: .object(["close": .null])) == ACPSessionCapabilities(close: false))
+        #expect(parseSessionCapabilities(from: .object(["close": .object([:])])) == ACPSessionCapabilities(close: true))
+    }
+
+    @Test func isIgnorableCloseSessionErrorTreatsNotFoundAsSuccess() {
+        let notFound = ACPClientError.rpcError(ACPRPCError(code: -32002, message: "Session not found"))
+        let otherRPC = ACPClientError.rpcError(ACPRPCError(code: -32603, message: "Internal error"))
+        let processError = ACPClientError.processNotRunning
+
+        #expect(isIgnorableCloseSessionError(notFound) == true)
+        #expect(isIgnorableCloseSessionError(otherRPC) == false)
+        #expect(isIgnorableCloseSessionError(processError) == false)
+    }
+
+    @Test @MainActor func setSessionErrorForUnloadedSessionPreservesReadyConnection() {
+        let store = HypergravityStore()
+        let readyState = ConnectionState.ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.26",
+            promptCapabilities: ACPPromptCapabilities(),
+            sessionCapabilities: ACPSessionCapabilities(close: true)
+        )
+        store.connectionState = readyState
+        #expect(store.supportsCloseSession == true)
+
+        // When on draft (no active session), error surfaces on draftErrorMessage without disconnecting
+        store.setSessionError("Delete failed", for: "unloaded-session")
+        #expect(store.connectionState == readyState)
+        #expect(store.draftErrorMessage == "Delete failed")
+
+        // When viewing another active session, error surfaces on the active session without disconnecting
+        store.draftErrorMessage = nil
+        store.loadedSessions["active-session"] = SessionState(sessionId: "active-session", cwd: "/tmp")
+        store.activeSessionId = "active-session"
+        store.setSessionError("Delete failed again", for: "unloaded-session")
+        #expect(store.connectionState == readyState)
+        #expect(store.loadedSessions["active-session"]?.errorMessage == "Delete failed again")
+        #expect(store.draftErrorMessage == nil)
+    }
+
     @Test func buildAndEncodePromptContentBlocksWithImages() {
         let pngBytes = Data([0x89, 0x50, 0x4E, 0x47])
         let image = ACPImageContent(
