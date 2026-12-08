@@ -24,7 +24,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		4FA8CE5430C7E6C900E4E34F /* Gravity.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Gravity.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FA8CE5430C7E6C900E4E34F /* Short Shift.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Short Shift.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		4FA8CE6330C7E6CA00E4E34F /* GravityTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GravityTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4FA8CE6D30C7E6CA00E4E34F /* GravityUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GravityUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -79,7 +79,7 @@
 		4FA8CE5530C7E6C900E4E34F /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				4FA8CE5430C7E6C900E4E34F /* Gravity.app */,
+				4FA8CE5430C7E6C900E4E34F /* Short Shift.app */,
 				4FA8CE6330C7E6CA00E4E34F /* GravityTests.xctest */,
 				4FA8CE6D30C7E6CA00E4E34F /* GravityUITests.xctest */,
 			);
@@ -104,7 +104,7 @@
 			);
 			name = Gravity;
 			productName = Gravity;
-			productReference = 4FA8CE5430C7E6C900E4E34F /* Gravity.app */;
+			productReference = 4FA8CE5430C7E6C900E4E34F /* Short Shift.app */;
 			productType = "com.apple.product-type.application";
 		};
 		4FA8CE6230C7E6CA00E4E34F /* GravityTests */ = {
@@ -377,14 +377,16 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Short Shift";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.Gravity;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.ShortShift;
+				PRODUCT_MODULE_NAME = Gravity;
+				PRODUCT_NAME = "Short Shift";
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -409,14 +411,16 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Short Shift";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.Gravity;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.ShortShift;
+				PRODUCT_MODULE_NAME = Gravity;
+				PRODUCT_NAME = "Short Shift";
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -444,7 +448,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Gravity.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Gravity";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Short Shift.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Short Shift";
 			};
 			name = Debug;
 		};
@@ -465,7 +469,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Gravity.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Gravity";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Short Shift.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Short Shift";
 			};
 			name = Release;
 		};

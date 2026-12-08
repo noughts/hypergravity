@@ -361,7 +361,7 @@ struct ContentView: View {
             Image(systemName: "sparkles")
                 .font(.system(size: 32))
                 .foregroundStyle(.secondary)
-            Text("Antigravity CLI")
+            Text("Short Shift")
                 .font(.title3.weight(.semibold))
             Text("Working directory: \(cwd)")
                 .font(.caption.monospaced())
@@ -418,7 +418,7 @@ struct ContentView: View {
             }
 
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Ask Antigravity... (⏎ to send, ⇧⏎ for newline)", text: $store.composerText, axis: .vertical)
+                TextField("Ask anything... (⏎ to send, ⇧⏎ for newline)", text: $store.composerText, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
                     .focused($isComposerFocused)

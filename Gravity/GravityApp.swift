@@ -5,7 +5,7 @@ struct GravityApp: App {
     @State private var store = GravityStore()
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup("Short Shift") {
             ContentView(store: store)
                 .frame(minWidth: 760, minHeight: 520)
         }

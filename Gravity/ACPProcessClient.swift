@@ -190,7 +190,7 @@ actor ACPProcessClient {
             "protocolVersion": .number(1),
             "clientCapabilities": .object([:]),
             "clientInfo": .object([
-                "name": .string("Gravity"),
+                "name": .string("Short Shift"),
                 "version": .string("1.0")
             ])
         ])
