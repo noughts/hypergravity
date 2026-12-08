@@ -25,20 +25,40 @@ final class HypergravityStore {
     var selectedWorkspacePath: String
     var useWorktreeForNewSession: Bool {
         didSet {
-            UserDefaults.standard.set(useWorktreeForNewSession, forKey: "Hypergravity.useWorktreeForNewSession")
+            userDefaults.set(useWorktreeForNewSession, forKey: "Hypergravity.useWorktreeForNewSession")
         }
     }
     var groupToolCalls: Bool {
         didSet {
-            UserDefaults.standard.set(groupToolCalls, forKey: "Hypergravity.groupToolCalls")
+            userDefaults.set(groupToolCalls, forKey: "Hypergravity.groupToolCalls")
         }
     }
     /// agy を --dangerously-skip-permissions 付きで起動する。起動フラグなので変更時は agy を再起動する
     var skipPermissionPrompts: Bool {
         didSet {
             guard skipPermissionPrompts != oldValue else { return }
-            UserDefaults.standard.set(skipPermissionPrompts, forKey: "Hypergravity.skipPermissionPrompts")
+            userDefaults.set(skipPermissionPrompts, forKey: "Hypergravity.skipPermissionPrompts")
             Task { await connect() }
+        }
+    }
+    var defaultModel: String? {
+        didSet {
+            guard defaultModel != oldValue else { return }
+            if let defaultModel, !defaultModel.isEmpty {
+                userDefaults.set(defaultModel, forKey: "Hypergravity.defaultModel")
+            } else {
+                userDefaults.removeObject(forKey: "Hypergravity.defaultModel")
+            }
+        }
+    }
+    var defaultThoughtLevel: String? {
+        didSet {
+            guard defaultThoughtLevel != oldValue else { return }
+            if let defaultThoughtLevel, !defaultThoughtLevel.isEmpty {
+                userDefaults.set(defaultThoughtLevel, forKey: "Hypergravity.defaultThoughtLevel")
+            } else {
+                userDefaults.removeObject(forKey: "Hypergravity.defaultThoughtLevel")
+            }
         }
     }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
@@ -46,6 +66,7 @@ final class HypergravityStore {
     var composerImages: [ACPImageContent] = []
     var draftErrorMessage: String?
 
+    private let userDefaults: UserDefaults
     private var isCreatingSession: Bool = false
     private var client: ACPProcessClient?
     private var eventLoopTask: Task<Void, Never>?
@@ -72,20 +93,25 @@ final class HypergravityStore {
         return isCreatingSession
     }
 
-    init() {
-        let savedPath = UserDefaults.standard.string(forKey: "Hypergravity.selectedWorkspacePath")
+    init(userDefaults: UserDefaults = .standard) {
+        self.userDefaults = userDefaults
+        let savedPath = userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath")
         if let savedPath, FileManager.default.fileExists(atPath: savedPath) {
             self.selectedWorkspacePath = savedPath
         } else {
             self.selectedWorkspacePath = FileManager.default.homeDirectoryForCurrentUser.path
         }
-        self.useWorktreeForNewSession = UserDefaults.standard.bool(forKey: "Hypergravity.useWorktreeForNewSession")
-        if let savedGroupToolCalls = UserDefaults.standard.object(forKey: "Hypergravity.groupToolCalls") as? Bool {
+        self.useWorktreeForNewSession = userDefaults.bool(forKey: "Hypergravity.useWorktreeForNewSession")
+        if let savedGroupToolCalls = userDefaults.object(forKey: "Hypergravity.groupToolCalls") as? Bool {
             self.groupToolCalls = savedGroupToolCalls
         } else {
             self.groupToolCalls = true
         }
-        self.skipPermissionPrompts = UserDefaults.standard.bool(forKey: "Hypergravity.skipPermissionPrompts")
+        self.skipPermissionPrompts = userDefaults.bool(forKey: "Hypergravity.skipPermissionPrompts")
+        let savedDefaultModel = userDefaults.string(forKey: "Hypergravity.defaultModel")
+        self.defaultModel = (savedDefaultModel?.isEmpty == false) ? savedDefaultModel : nil
+        let savedDefaultThoughtLevel = userDefaults.string(forKey: "Hypergravity.defaultThoughtLevel")
+        self.defaultThoughtLevel = (savedDefaultThoughtLevel?.isEmpty == false) ? savedDefaultThoughtLevel : nil
 
         self.terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
@@ -117,8 +143,28 @@ final class HypergravityStore {
         selectedWorkspaceGitInfo.isGitRepository
     }
 
+    private var referenceConfigOptions: [ACPConfigOption] {
+        if let activeOptions = activeSession?.configOptions, !activeOptions.isEmpty {
+            return activeOptions
+        }
+        return cachedConfigOptions
+    }
+
+    var availableModelConfigOption: ACPConfigOption? {
+        configOption(matchingCategory: "model", in: referenceConfigOptions)
+    }
+
+    var availableThoughtLevelConfigOption: ACPConfigOption? {
+        configOption(matchingCategory: "thought_level", in: referenceConfigOptions)
+    }
+
     var draftConfigOptions: [ACPConfigOption] {
-        applyConfigOverrides(cachedConfigOptions, overrides: pendingConfigOverrides)
+        resolvedDraftConfigOptions(
+            cachedConfigOptions,
+            defaultModel: defaultModel,
+            defaultThoughtLevel: defaultThoughtLevel,
+            pendingOverrides: pendingConfigOverrides
+        )
     }
 
     var supportsImagePrompt: Bool {
@@ -218,7 +264,7 @@ final class HypergravityStore {
         draftErrorMessage = nil
         pendingConfigOverrides = [:]
         if let latestCwd = sessions.first?.cwd, !latestCwd.isEmpty,
-           UserDefaults.standard.string(forKey: "Hypergravity.selectedWorkspacePath") == nil {
+           userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") == nil {
             selectedWorkspacePath = resolvedWorkspaceRoots[latestCwd] ?? latestCwd
         }
         refreshSelectedWorkspaceGitInfo()
@@ -228,7 +274,7 @@ final class HypergravityStore {
     func selectWorkspaceDirectory(_ path: String) {
         selectedWorkspacePath = path
         draftErrorMessage = nil
-        UserDefaults.standard.set(path, forKey: "Hypergravity.selectedWorkspacePath")
+        userDefaults.set(path, forKey: "Hypergravity.selectedWorkspacePath")
         refreshSelectedWorkspaceGitInfo()
     }
 
@@ -236,7 +282,8 @@ final class HypergravityStore {
     func createNewSession(cwd: String? = nil) async -> String? {
         guard let client else { return nil }
         let baseCwd = cwd ?? selectedWorkspacePath
-        let desiredConfigOptions = draftConfigOptions
+        let initialDesiredConfigOptions = draftConfigOptions
+        let pendingOverridesSnapshot = pendingConfigOverrides
         draftErrorMessage = nil
         isCreatingSession = true
         defer { isCreatingSession = false }
@@ -260,6 +307,14 @@ final class HypergravityStore {
             }
 
             let created = try await client.newSession(cwd: targetCwd)
+            let desiredConfigOptions = initialDesiredConfigOptions.isEmpty
+                ? resolvedDraftConfigOptions(
+                    created.configOptions,
+                    defaultModel: defaultModel,
+                    defaultThoughtLevel: defaultThoughtLevel,
+                    pendingOverrides: pendingOverridesSnapshot
+                )
+                : initialDesiredConfigOptions
             let configOptions = await applyConfigOptions(
                 desiredConfigOptions,
                 to: created.configOptions,
@@ -635,16 +690,16 @@ final class HypergravityStore {
     }
 
     private func savedSessionConfigValues(for sessionId: String) -> [String: String] {
-        UserDefaults.standard.dictionary(forKey: Self.sessionConfigValuesKey(sessionId)) as? [String: String] ?? [:]
+        userDefaults.dictionary(forKey: Self.sessionConfigValuesKey(sessionId)) as? [String: String] ?? [:]
     }
 
     private func saveSessionConfigValues(_ options: [ACPConfigOption], for sessionId: String) {
         guard !options.isEmpty else { return }
-        UserDefaults.standard.set(configValues(of: options), forKey: Self.sessionConfigValuesKey(sessionId))
+        userDefaults.set(configValues(of: options), forKey: Self.sessionConfigValuesKey(sessionId))
     }
 
     private func removeSessionConfigValues(for sessionId: String) {
-        UserDefaults.standard.removeObject(forKey: Self.sessionConfigValuesKey(sessionId))
+        userDefaults.removeObject(forKey: Self.sessionConfigValuesKey(sessionId))
     }
 
     private func startEventLoop(for client: ACPProcessClient) {
