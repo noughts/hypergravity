@@ -5,8 +5,8 @@ struct TimelineItemView: View {
 
     var body: some View {
         switch item {
-        case .userMessage(_, let text, let timestamp):
-            UserMessageBubble(text: text, timestamp: timestamp)
+        case .userMessage(_, let text, let images, let timestamp):
+            UserMessageBubble(text: text, images: images, timestamp: timestamp)
         case .agentMessage(_, let text, let timestamp):
             AgentMessageView(text: text, timestamp: timestamp)
         case .agentThought(_, let text, let timestamp):
@@ -36,21 +36,45 @@ private struct TimelineTimestampText: View {
 
 private struct UserMessageBubble: View {
     let text: String
+    let images: [ACPImageContent]
     let timestamp: Date?
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             Spacer(minLength: 60)
             TimelineTimestampText(timestamp: timestamp)
-            Text(text)
-                .textSelection(.enabled)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
-                )
+            VStack(alignment: .leading, spacing: 8) {
+                if !images.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(images) { image in
+                            if let nsImage = NSImage(data: image.data) {
+                                Image(nsImage: nsImage)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(maxWidth: 220, maxHeight: 160)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                    )
+                                    .help(image.filename ?? "Image")
+                            }
+                        }
+                    }
+                }
+
+                if !text.isEmpty {
+                    Text(text)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
+            )
         }
     }
 }

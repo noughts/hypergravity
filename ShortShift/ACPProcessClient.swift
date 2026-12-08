@@ -31,6 +31,7 @@ nonisolated enum ACPClientError: LocalizedError, Sendable {
 nonisolated struct ACPInitializeResult: Sendable {
     let serverName: String
     let serverVersion: String
+    let promptCapabilities: ACPPromptCapabilities
 }
 
 nonisolated struct ACPSessionCreatedResult: Sendable {
@@ -44,6 +45,11 @@ nonisolated enum ACPEvent: Sendable {
     case terminated(code: Int32, stderr: String)
 }
 
+nonisolated struct ACPEventEnvelope: Sendable {
+    let sequence: UInt64
+    let event: ACPEvent
+}
+
 actor ACPProcessClient {
     private let executablePath: String
     private var process: Process?
@@ -53,18 +59,23 @@ actor ACPProcessClient {
     private var readerTask: Task<Void, Never>?
 
     private var nextID: Int = 1
+    private var eventSequence: UInt64 = 0
     private var pendingRequests: [JSONRPCID: CheckedContinuation<JSONValue?, Error>] = [:]
     private var loadRequestSessions: [JSONRPCID: String] = [:]
     private let stderrBuffer = OSAllocatedUnfairLock(initialState: Data())
 
-    private let eventContinuation: AsyncStream<ACPEvent>.Continuation
-    nonisolated let events: AsyncStream<ACPEvent>
+    private let eventContinuation: AsyncStream<ACPEventEnvelope>.Continuation
+    nonisolated let events: AsyncStream<ACPEventEnvelope>
 
     init(executablePath: String) {
         self.executablePath = executablePath
-        let (stream, continuation) = AsyncStream.makeStream(of: ACPEvent.self)
+        let (stream, continuation) = AsyncStream.makeStream(of: ACPEventEnvelope.self)
         self.events = stream
         self.eventContinuation = continuation
+    }
+
+    func currentEventSequence() -> UInt64 {
+        eventSequence
     }
 
     func start() throws {
@@ -197,9 +208,12 @@ actor ACPProcessClient {
         ])
         let result = try await sendRequest(method: "initialize", params: params)
         let agentInfo = result?.objectValue?["agentInfo"]?.objectValue
+        let agentCapabilities = result?.objectValue?["agentCapabilities"]?.objectValue
+        let promptCapabilities = parsePromptCapabilities(from: agentCapabilities?["promptCapabilities"])
         return ACPInitializeResult(
             serverName: agentInfo?["name"]?.stringValue ?? "Antigravity ACP",
-            serverVersion: agentInfo?["version"]?.stringValue ?? ""
+            serverVersion: agentInfo?["version"]?.stringValue ?? "",
+            promptCapabilities: promptCapabilities
         )
     }
 
@@ -253,15 +267,12 @@ actor ACPProcessClient {
         return ACPSessionCreatedResult(sessionId: resolvedId, configOptions: configOptions)
     }
 
-    func sendPrompt(sessionId: String, text: String) async throws {
+    func sendPrompt(sessionId: String, text: String, images: [ACPImageContent] = []) async throws {
+        let contentBlocks = buildPromptContentBlocks(text: text, images: images)
+        guard !contentBlocks.isEmpty else { return }
         let params: JSONValue = .object([
             "sessionId": .string(sessionId),
-            "prompt": .array([
-                .object([
-                    "type": .string("text"),
-                    "text": .string(text)
-                ])
-            ])
+            "prompt": .array(contentBlocks.map(encodeContentBlock))
         ])
         _ = try await sendRequest(method: "session/prompt", params: params)
     }
@@ -386,11 +397,11 @@ actor ACPProcessClient {
             }
 
         case .permissionRequest(let request):
-            eventContinuation.yield(.permissionRequest(request))
+            yieldEvent(.permissionRequest(request))
 
         case .sessionUpdate(let sessionId, let update):
             let receivedAt: Date? = loadRequestSessions.values.contains(sessionId) ? nil : Date()
-            eventContinuation.yield(.sessionUpdate(sessionId: sessionId, update: update, receivedAt: receivedAt))
+            yieldEvent(.sessionUpdate(sessionId: sessionId, update: update, receivedAt: receivedAt))
 
         case .unknown:
             break
@@ -401,7 +412,12 @@ actor ACPProcessClient {
         let stderrData = stderrBuffer.withLock { $0 }
         let stderrText = String(data: stderrData, encoding: .utf8) ?? ""
         failAllPending(with: ACPClientError.processTerminated(code: code, stderr: stderrText))
-        eventContinuation.yield(.terminated(code: code, stderr: stderrText))
+        yieldEvent(.terminated(code: code, stderr: stderrText))
+    }
+
+    private func yieldEvent(_ event: ACPEvent) {
+        eventSequence += 1
+        eventContinuation.yield(ACPEventEnvelope(sequence: eventSequence, event: event))
     }
 
     private func failAllPending(with error: Error) {
