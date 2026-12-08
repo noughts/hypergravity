@@ -458,7 +458,7 @@ nonisolated func groupTimelineItems(
     }
 
     for item in items {
-        if case .toolCall(let state) = item {
+        if case .toolCall(let state, _) = item {
             pendingTools.append(state)
         } else {
             flushPendingTools()
