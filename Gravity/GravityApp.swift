@@ -12,8 +12,8 @@ struct GravityApp: App {
         .defaultSize(width: 1080, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Conversation") {
-                    Task { await store.createNewSession() }
+                Button("New Session") {
+                    store.startNewSessionDraft()
                 }
                 .keyboardShortcut("n", modifiers: .command)
 

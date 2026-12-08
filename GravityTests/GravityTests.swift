@@ -165,6 +165,34 @@ struct GravityTests {
         ])
     }
 
+    @Test func recentWorkspaceDirectoriesDeduplicatesAndPreservesOrder() {
+        let sessions = [
+            ACPSessionSummary(sessionId: "1", cwd: "/Users/me/wanderland", title: "A", updatedAt: nil),
+            ACPSessionSummary(sessionId: "2", cwd: "/Users/me/gravity", title: "B", updatedAt: nil),
+            ACPSessionSummary(sessionId: "3", cwd: "/Users/me/wanderland", title: "C", updatedAt: nil),
+            ACPSessionSummary(sessionId: "4", cwd: "", title: "D", updatedAt: nil)
+        ]
+
+        #expect(
+            recentWorkspaceDirectories(from: sessions, selectedPath: "/Users/me/gravity")
+                == ["/Users/me/wanderland", "/Users/me/gravity"]
+        )
+        #expect(
+            recentWorkspaceDirectories(from: sessions, selectedPath: "/Users/me/new-repo")
+                == ["/Users/me/new-repo", "/Users/me/wanderland", "/Users/me/gravity"]
+        )
+    }
+
+    @Test func applyConfigOverridesReplacesOnlyMatchingOption() {
+        let options = [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "m1", options: []),
+            ACPConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [])
+        ]
+        let updated = applyConfigOverrides(options, overrides: ["mode": "auto"])
+        #expect(updated[0].currentValue == "m1")
+        #expect(updated[1].currentValue == "auto")
+    }
+
     @Test func acpProcessClientEndToEndRoundTrip() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path

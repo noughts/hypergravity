@@ -23,36 +23,15 @@ struct ContentView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    Task { await store.createNewSession() }
+                    store.startNewSessionDraft()
+                    isComposerFocused = true
                 } label: {
-                    Label("New Conversation", systemImage: "square.and.pencil")
+                    Label("New Session", systemImage: "plus")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(!isReady)
-
-                Button {
-                    store.chooseWorkspaceFolder()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder")
-                            .foregroundStyle(.secondary)
-                        Text(URL(fileURLWithPath: store.selectedWorkspacePath).lastPathComponent)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.callout)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help(store.selectedWorkspacePath)
             }
             .padding(12)
 
@@ -154,6 +133,9 @@ struct ContentView: View {
         VStack(spacing: 0) {
             if case .failed(let message) = store.connectionState {
                 connectionErrorView(message: message)
+            } else if case .connecting = store.connectionState {
+                ProgressView("Starting Antigravity CLI...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let session = store.activeSession {
                 sessionHeader(session: session)
                 Divider()
@@ -170,11 +152,120 @@ struct ContentView: View {
                     .padding(.top, 8)
                 }
                 Divider()
-                composerArea(session: session)
+                composerArea(
+                    configOptions: session.configOptions,
+                    isRunning: session.isRunning,
+                    errorMessage: session.errorMessage,
+                    showWorkspacePicker: false
+                )
             } else {
-                ProgressView("Starting Antigravity CLI...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                newSessionView
             }
+        }
+    }
+
+    private var newSessionView: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("New Session")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if store.isLoadingSession {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            VStack {
+                Spacer()
+
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(store.recentWorkspaces, id: \.self) { path in
+                        let isSelected = path == store.selectedWorkspacePath
+                        Button {
+                            store.selectWorkspaceDirectory(path)
+                            isComposerFocused = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "folder")
+                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                    .frame(width: 16)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(URL(fileURLWithPath: path).lastPathComponent)
+                                        .font(.callout.weight(isSelected ? .medium : .regular))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(abbreviateHomePath(path))
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer(minLength: 8)
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                isSelected ? Color.primary.opacity(0.08) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(path)
+                    }
+
+                    Divider()
+                        .padding(.vertical, 6)
+
+                    Button {
+                        store.chooseWorkspaceFolder()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder.badge.plus")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16)
+                            Text("Choose Folder...")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(6)
+                .frame(width: 340)
+                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                )
+
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            composerArea(
+                configOptions: store.draftConfigOptions,
+                isRunning: false,
+                errorMessage: nil,
+                showWorkspacePicker: true
+            )
         }
     }
 
@@ -284,9 +375,14 @@ struct ContentView: View {
         .padding(.vertical, 80)
     }
 
-    private func composerArea(session: SessionState) -> some View {
+    private func composerArea(
+        configOptions: [ACPConfigOption],
+        isRunning: Bool,
+        errorMessage: String?,
+        showWorkspacePicker: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let errorMessage = session.errorMessage {
+            if let errorMessage {
                 Text(errorMessage)
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -333,12 +429,12 @@ struct ContentView: View {
                             .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                     )
                     .onSubmit {
-                        if !session.isRunning {
+                        if !isRunning {
                             store.sendCurrentPrompt()
                         }
                     }
 
-                if session.isRunning {
+                if isRunning {
                     Button {
                         store.cancelActiveTurn()
                     } label: {
@@ -364,9 +460,24 @@ struct ContentView: View {
                 }
             }
 
-            if !session.configOptions.isEmpty {
+            if showWorkspacePicker || !configOptions.isEmpty {
                 HStack(spacing: 12) {
-                    ForEach(session.configOptions) { option in
+                    if showWorkspacePicker {
+                        Button {
+                            store.chooseWorkspaceFolder()
+                        } label: {
+                            Label(
+                                URL(fileURLWithPath: store.selectedWorkspacePath).lastPathComponent,
+                                systemImage: "folder"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(store.selectedWorkspacePath)
+                    }
+
+                    ForEach(configOptions) { option in
                         Menu {
                             ForEach(option.options) { choice in
                                 Button {
@@ -392,6 +503,15 @@ struct ContentView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+    }
+
+    private func abbreviateHomePath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
     }
 
     private var isReady: Bool {

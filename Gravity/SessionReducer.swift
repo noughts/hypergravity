@@ -233,3 +233,43 @@ private nonisolated func formatCompactCount(_ count: Int) -> String {
     }
     return "\(count)"
 }
+
+nonisolated func recentWorkspaceDirectories(
+    from sessions: [ACPSessionSummary],
+    selectedPath: String
+) -> [String] {
+    var result: [String] = []
+    var seen = Set<String>()
+
+    for session in sessions {
+        let path = session.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !path.isEmpty && seen.insert(path).inserted {
+            result.append(path)
+        }
+    }
+
+    let trimmedSelected = selectedPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmedSelected.isEmpty && seen.insert(trimmedSelected).inserted {
+        result.insert(trimmedSelected, at: 0)
+    }
+
+    return result
+}
+
+nonisolated func applyConfigOverrides(
+    _ options: [ACPConfigOption],
+    overrides: [String: String]
+) -> [ACPConfigOption] {
+    guard !overrides.isEmpty else { return options }
+    return options.map { option in
+        guard let overrideValue = overrides[option.id] else { return option }
+        return ACPConfigOption(
+            id: option.id,
+            name: option.name,
+            category: option.category,
+            type: option.type,
+            currentValue: overrideValue,
+            options: option.options
+        )
+    }
+}

@@ -23,6 +23,8 @@ final class GravityStore {
     private var activePromptTask: Task<Void, Never>?
     private var terminationObserver: NSObjectProtocol?
     private var cachedSlashCommands: [ACPSlashCommand] = []
+    private var cachedConfigOptions: [ACPConfigOption] = []
+    private var pendingConfigOverrides: [String: String] = [:]
 
     init() {
         let savedPath = UserDefaults.standard.string(forKey: "Gravity.selectedWorkspacePath")
@@ -44,8 +46,16 @@ final class GravityStore {
     }
 
     var filteredSlashCommands: [ACPSlashCommand] {
-        guard let activeSession else { return [] }
-        return filterSlashCommands(activeSession.availableCommands, for: composerText)
+        let commands = activeSession?.availableCommands ?? cachedSlashCommands
+        return filterSlashCommands(commands, for: composerText)
+    }
+
+    var recentWorkspaces: [String] {
+        recentWorkspaceDirectories(from: sessions, selectedPath: selectedWorkspacePath)
+    }
+
+    var draftConfigOptions: [ACPConfigOption] {
+        applyConfigOverrides(cachedConfigOptions, overrides: pendingConfigOverrides)
     }
 
     func connect() async {
@@ -75,12 +85,8 @@ final class GravityStore {
                 serverVersion: initResult.serverVersion
             )
             await refreshSessions()
-            if activeSession == nil {
-                if let latest = sessions.first {
-                    await selectSession(latest)
-                } else {
-                    await createNewSession()
-                }
+            if activeSession == nil, let latest = sessions.first {
+                await selectSession(latest)
             }
         } catch {
             connectionState = .failed(error.localizedDescription)
@@ -107,6 +113,21 @@ final class GravityStore {
         }
     }
 
+    func startNewSessionDraft() {
+        activeSession = nil
+        pendingConfigOverrides = [:]
+        if let latestCwd = sessions.first?.cwd, !latestCwd.isEmpty,
+           UserDefaults.standard.string(forKey: "Gravity.selectedWorkspacePath") == nil {
+            selectedWorkspacePath = latestCwd
+        }
+        Task { await refreshSessions() }
+    }
+
+    func selectWorkspaceDirectory(_ path: String) {
+        selectedWorkspacePath = path
+        UserDefaults.standard.set(path, forKey: "Gravity.selectedWorkspacePath")
+    }
+
     func createNewSession(cwd: String? = nil) async {
         guard let client else { return }
         let targetCwd = cwd ?? selectedWorkspacePath
@@ -115,11 +136,31 @@ final class GravityStore {
 
         do {
             let created = try await client.newSession(cwd: targetCwd)
+            var configOptions = created.configOptions
+            if !configOptions.isEmpty {
+                cachedConfigOptions = configOptions
+            }
+
+            if !pendingConfigOverrides.isEmpty {
+                let overrides = pendingConfigOverrides
+                pendingConfigOverrides = [:]
+                for (configId, value) in overrides {
+                    if let updated = try? await client.setConfigOption(
+                        sessionId: created.sessionId,
+                        configId: configId,
+                        value: value
+                    ), !updated.isEmpty {
+                        configOptions = updated
+                        cachedConfigOptions = updated
+                    }
+                }
+            }
+
             activeSession = SessionState(
                 sessionId: created.sessionId,
                 cwd: targetCwd,
                 title: "New Conversation",
-                configOptions: created.configOptions,
+                configOptions: configOptions,
                 availableCommands: cachedSlashCommands
             )
             await refreshSessions()
@@ -145,6 +186,9 @@ final class GravityStore {
 
         do {
             let loaded = try await client.loadSession(sessionId: summary.sessionId, cwd: targetCwd)
+            if !loaded.configOptions.isEmpty {
+                cachedConfigOptions = loaded.configOptions
+            }
             if let current = activeSession, current.sessionId == summary.sessionId {
                 activeSession = SessionState(
                     sessionId: loaded.sessionId,
@@ -170,8 +214,7 @@ final class GravityStore {
             try await client.deleteConversation(sessionId: summary.sessionId)
             sessions.removeAll { $0.sessionId == summary.sessionId }
             if activeSession?.sessionId == summary.sessionId {
-                activeSession = nil
-                await createNewSession()
+                startNewSessionDraft()
             }
         } catch {
             setSessionError(error.localizedDescription)
@@ -239,7 +282,11 @@ final class GravityStore {
     }
 
     func setConfigOption(configId: String, value: String) {
-        guard let client, let sessionId = activeSession?.sessionId else { return }
+        guard let sessionId = activeSession?.sessionId else {
+            pendingConfigOverrides[configId] = value
+            return
+        }
+        guard let client else { return }
         Task {
             do {
                 let updated = try await client.setConfigOption(
@@ -247,6 +294,9 @@ final class GravityStore {
                     configId: configId,
                     value: value
                 )
+                if !updated.isEmpty {
+                    cachedConfigOptions = updated
+                }
                 if !updated.isEmpty, let current = activeSession, current.sessionId == sessionId {
                     activeSession = applySessionUpdate(.configOptionUpdate(updated), to: current)
                 }
@@ -291,10 +341,9 @@ final class GravityStore {
         panel.directoryURL = URL(fileURLWithPath: selectedWorkspacePath)
 
         if panel.runModal() == .OK, let url = panel.url {
-            selectedWorkspacePath = url.path
-            UserDefaults.standard.set(url.path, forKey: "Gravity.selectedWorkspacePath")
-            Task {
-                await createNewSession(cwd: url.path)
+            selectWorkspaceDirectory(url.path)
+            if activeSession != nil {
+                startNewSessionDraft()
             }
         }
     }
