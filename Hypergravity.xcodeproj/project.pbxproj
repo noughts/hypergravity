@@ -12,24 +12,24 @@
 			containerPortal = 4FA8CE4C30C7E6C900E4E34F /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 4FA8CE5330C7E6C900E4E34F;
-			remoteInfo = ShortShift;
+			remoteInfo = Hypergravity;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		4FA8CE5430C7E6C900E4E34F /* Short Shift.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Short Shift.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		4FA8CE6330C7E6CA00E4E34F /* ShortShiftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShortShiftTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FA8CE5430C7E6C900E4E34F /* Hypergravity.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hypergravity.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FA8CE6330C7E6CA00E4E34F /* HypergravityTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HypergravityTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		4FA8CE5630C7E6C900E4E34F /* ShortShift */ = {
+		4FA8CE5630C7E6C900E4E34F /* Hypergravity */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = ShortShift;
+			path = Hypergravity;
 			sourceTree = "<group>";
 		};
-		4FA8CE6630C7E6CA00E4E34F /* ShortShiftTests */ = {
+		4FA8CE6630C7E6CA00E4E34F /* HypergravityTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = ShortShiftTests;
+			path = HypergravityTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -51,8 +51,8 @@
 		4FA8CE4B30C7E6C900E4E34F = {
 			isa = PBXGroup;
 			children = (
-				4FA8CE5630C7E6C900E4E34F /* ShortShift */,
-				4FA8CE6630C7E6CA00E4E34F /* ShortShiftTests */,
+				4FA8CE5630C7E6C900E4E34F /* Hypergravity */,
+				4FA8CE6630C7E6CA00E4E34F /* HypergravityTests */,
 				4FA8CE5530C7E6C900E4E34F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -60,8 +60,8 @@
 		4FA8CE5530C7E6C900E4E34F /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				4FA8CE5430C7E6C900E4E34F /* Short Shift.app */,
-				4FA8CE6330C7E6CA00E4E34F /* ShortShiftTests.xctest */,
+				4FA8CE5430C7E6C900E4E34F /* Hypergravity.app */,
+				4FA8CE6330C7E6CA00E4E34F /* HypergravityTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -69,9 +69,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		4FA8CE5330C7E6C900E4E34F /* ShortShift */ = {
+		4FA8CE5330C7E6C900E4E34F /* Hypergravity */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 4FA8CE7530C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "ShortShift" */;
+			buildConfigurationList = 4FA8CE7530C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "Hypergravity" */;
 			buildPhases = (
 				4FA8CE5030C7E6C900E4E34F /* Sources */,
 				4FA8CE5130C7E6C900E4E34F /* Frameworks */,
@@ -80,16 +80,16 @@
 			buildRules = (
 			);
 			fileSystemSynchronizedGroups = (
-				4FA8CE5630C7E6C900E4E34F /* ShortShift */,
+				4FA8CE5630C7E6C900E4E34F /* Hypergravity */,
 			);
-			name = ShortShift;
-			productName = ShortShift;
-			productReference = 4FA8CE5430C7E6C900E4E34F /* Short Shift.app */;
+			name = Hypergravity;
+			productName = Hypergravity;
+			productReference = 4FA8CE5430C7E6C900E4E34F /* Hypergravity.app */;
 			productType = "com.apple.product-type.application";
 		};
-		4FA8CE6230C7E6CA00E4E34F /* ShortShiftTests */ = {
+		4FA8CE6230C7E6CA00E4E34F /* HypergravityTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 4FA8CE7830C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "ShortShiftTests" */;
+			buildConfigurationList = 4FA8CE7830C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "HypergravityTests" */;
 			buildPhases = (
 				4FA8CE5F30C7E6CA00E4E34F /* Sources */,
 				4FA8CE6030C7E6CA00E4E34F /* Frameworks */,
@@ -101,11 +101,11 @@
 				4FA8CE6530C7E6CA00E4E34F /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				4FA8CE6630C7E6CA00E4E34F /* ShortShiftTests */,
+				4FA8CE6630C7E6CA00E4E34F /* HypergravityTests */,
 			);
-			name = ShortShiftTests;
-			productName = ShortShiftTests;
-			productReference = 4FA8CE6330C7E6CA00E4E34F /* ShortShiftTests.xctest */;
+			name = HypergravityTests;
+			productName = HypergravityTests;
+			productReference = 4FA8CE6330C7E6CA00E4E34F /* HypergravityTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
@@ -127,7 +127,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 4FA8CE4F30C7E6C900E4E34F /* Build configuration list for PBXProject "ShortShift" */;
+			buildConfigurationList = 4FA8CE4F30C7E6C900E4E34F /* Build configuration list for PBXProject "Hypergravity" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -141,8 +141,8 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				4FA8CE5330C7E6C900E4E34F /* ShortShift */,
-				4FA8CE6230C7E6CA00E4E34F /* ShortShiftTests */,
+				4FA8CE5330C7E6C900E4E34F /* Hypergravity */,
+				4FA8CE6230C7E6CA00E4E34F /* HypergravityTests */,
 			);
 		};
 /* End PBXProject section */
@@ -176,13 +176,13 @@
 /* Begin PBXTargetDependency section */
 		4FA8CE6530C7E6CA00E4E34F /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 4FA8CE5330C7E6C900E4E34F /* ShortShift */;
+			target = 4FA8CE5330C7E6C900E4E34F /* Hypergravity */;
 			targetProxy = 4FA8CE6430C7E6CA00E4E34F /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		4FA8CE7330C7E6CA00E4E34F /* Debug configuration for PBXProject "ShortShift" */ = {
+		4FA8CE7330C7E6CA00E4E34F /* Debug configuration for PBXProject "Hypergravity" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -246,7 +246,7 @@
 			};
 			name = Debug;
 		};
-		4FA8CE7430C7E6CA00E4E34F /* Release configuration for PBXProject "ShortShift" */ = {
+		4FA8CE7430C7E6CA00E4E34F /* Release configuration for PBXProject "Hypergravity" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -302,7 +302,7 @@
 			};
 			name = Release;
 		};
-		4FA8CE7630C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "ShortShift" */ = {
+		4FA8CE7630C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "Hypergravity" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -316,16 +316,16 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Short Shift";
+				INFOPLIST_KEY_CFBundleDisplayName = Hypergravity;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.ShortShift;
-				PRODUCT_MODULE_NAME = ShortShift;
-				PRODUCT_NAME = "Short Shift";
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.Hypergravity;
+				PRODUCT_MODULE_NAME = Hypergravity;
+				PRODUCT_NAME = Hypergravity;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -336,7 +336,7 @@
 			};
 			name = Debug;
 		};
-		4FA8CE7730C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "ShortShift" */ = {
+		4FA8CE7730C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "Hypergravity" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -350,16 +350,16 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Short Shift";
+				INFOPLIST_KEY_CFBundleDisplayName = Hypergravity;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.ShortShift;
-				PRODUCT_MODULE_NAME = ShortShift;
-				PRODUCT_NAME = "Short Shift";
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.Hypergravity;
+				PRODUCT_MODULE_NAME = Hypergravity;
+				PRODUCT_NAME = Hypergravity;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -370,7 +370,7 @@
 			};
 			name = Release;
 		};
-		4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "ShortShiftTests" */ = {
+		4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "HypergravityTests" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
@@ -380,18 +380,18 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.7;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.ShortShiftTests;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.HypergravityTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Short Shift.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Short Shift";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Hypergravity.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Hypergravity";
 			};
 			name = Debug;
 		};
-		4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "ShortShiftTests" */ = {
+		4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "HypergravityTests" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
@@ -401,41 +401,41 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.7;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.ShortShiftTests;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.HypergravityTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Short Shift.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Short Shift";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Hypergravity.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Hypergravity";
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		4FA8CE4F30C7E6C900E4E34F /* Build configuration list for PBXProject "ShortShift" */ = {
+		4FA8CE4F30C7E6C900E4E34F /* Build configuration list for PBXProject "Hypergravity" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				4FA8CE7330C7E6CA00E4E34F /* Debug configuration for PBXProject "ShortShift" */,
-				4FA8CE7430C7E6CA00E4E34F /* Release configuration for PBXProject "ShortShift" */,
+				4FA8CE7330C7E6CA00E4E34F /* Debug configuration for PBXProject "Hypergravity" */,
+				4FA8CE7430C7E6CA00E4E34F /* Release configuration for PBXProject "Hypergravity" */,
 			);
 			defaultConfigurationName = Release;
 		};
-		4FA8CE7530C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "ShortShift" */ = {
+		4FA8CE7530C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "Hypergravity" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				4FA8CE7630C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "ShortShift" */,
-				4FA8CE7730C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "ShortShift" */,
+				4FA8CE7630C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "Hypergravity" */,
+				4FA8CE7730C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "Hypergravity" */,
 			);
 			defaultConfigurationName = Release;
 		};
-		4FA8CE7830C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "ShortShiftTests" */ = {
+		4FA8CE7830C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "HypergravityTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "ShortShiftTests" */,
-				4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "ShortShiftTests" */,
+				4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "HypergravityTests" */,
+				4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "HypergravityTests" */,
 			);
 			defaultConfigurationName = Release;
 		};

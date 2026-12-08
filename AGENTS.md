@@ -1,4 +1,4 @@
-# Short Shift - Agent Guidelines
+# Hypergravity - Agent Guidelines
 
 ## 最重要原則: ACP の可能な限り薄いラッパーであること
 
@@ -40,4 +40,4 @@
 
 ## テスト方針
 
-- **UITest は書かないし実行しない**: macOS の UITest（XCUITest）はテスト実行時にアプリを前面起動し、ユーザーの開発操作をブロックしてしまうため、UITest ターゲットは追加せず、UITest も書かない・実行しない。テストは `ShortShiftTests`（ユニットテスト／統合テスト）で行う。
+- **UITest は書かないし実行しない**: macOS の UITest（XCUITest）はテスト実行時にアプリを前面起動し、ユーザーの開発操作をブロックしてしまうため、UITest ターゲットは追加せず、UITest も書かない・実行しない。テストは `HypergravityTests`（ユニットテスト／統合テスト）で行う。

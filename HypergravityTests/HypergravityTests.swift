@@ -2,10 +2,10 @@ import AppKit
 import Foundation
 import Testing
 import UniformTypeIdentifiers
-@testable import ShortShift
+@testable import Hypergravity
 
 @Suite(.serialized)
-struct ShortShiftTests {
+struct HypergravityTests {
     @Test func parseResponseWithIntID() throws {
         let json = """
         {"jsonrpc":"2.0","id":1,"result":{"sessionId":"abc-123"}}
@@ -231,11 +231,11 @@ struct ShortShiftTests {
 
     @Test func recentWorkspaceDirectoriesNormalizesWorktreesToMainRepository() {
         let sessions = [
-            ACPSessionSummary(sessionId: "1", cwd: "/Users/me/.short-shift/worktrees/wanderland/amber-brook-0001", title: "A", updatedAt: nil),
+            ACPSessionSummary(sessionId: "1", cwd: "/Users/me/.hypergravity/worktrees/wanderland/amber-brook-0001", title: "A", updatedAt: nil),
             ACPSessionSummary(sessionId: "2", cwd: "/Users/me/wanderland", title: "B", updatedAt: nil)
         ]
         let roots = [
-            "/Users/me/.short-shift/worktrees/wanderland/amber-brook-0001": "/Users/me/wanderland"
+            "/Users/me/.hypergravity/worktrees/wanderland/amber-brook-0001": "/Users/me/wanderland"
         ]
 
         #expect(
@@ -250,19 +250,19 @@ struct ShortShiftTests {
     @Test func worktreePureHelpersFormatNamesPathsAndManagedCheck() {
         let name = makeWorktreeName(seed: 0x0012_3456)
         #expect(name == "gold-grove-1234")
-        #expect(makeWorktreeBranchName(worktreeName: name) == "short-shift/gold-grove-1234")
+        #expect(makeWorktreeBranchName(worktreeName: name) == "hypergravity/gold-grove-1234")
         #expect(sanitizeWorktreeSlug("My Cool Repo!") == "My-Cool-Repo")
         #expect(sanitizeWorktreeSlug("   ") == "repo")
 
         let path = makeWorktreeDirectoryPath(
-            baseDirectory: "/Users/me/.short-shift/worktrees",
-            repositoryRoot: "/Users/me/Short Shift",
+            baseDirectory: "/Users/me/.hypergravity/worktrees",
+            repositoryRoot: "/Users/me/Hyper Gravity",
             worktreeName: name
         )
-        #expect(path == "/Users/me/.short-shift/worktrees/Short-Shift/gold-grove-1234")
-        #expect(isManagedWorktreePath(path, baseDirectory: "/Users/me/.short-shift/worktrees") == true)
-        #expect(isManagedWorktreePath("/Users/me/.short-shift/worktrees-other/foo", baseDirectory: "/Users/me/.short-shift/worktrees") == false)
-        #expect(isManagedWorktreePath("/Users/me/Short Shift", baseDirectory: "/Users/me/.short-shift/worktrees") == false)
+        #expect(path == "/Users/me/.hypergravity/worktrees/Hyper-Gravity/gold-grove-1234")
+        #expect(isManagedWorktreePath(path, baseDirectory: "/Users/me/.hypergravity/worktrees") == true)
+        #expect(isManagedWorktreePath("/Users/me/.hypergravity/worktrees-other/foo", baseDirectory: "/Users/me/.hypergravity/worktrees") == false)
+        #expect(isManagedWorktreePath("/Users/me/Hyper Gravity", baseDirectory: "/Users/me/.hypergravity/worktrees") == false)
     }
 
     @Test func parseGitWorkspaceInspectionDistinguishesMainCheckoutAndLinkedWorktree() {
@@ -278,15 +278,15 @@ struct ShortShiftTests {
         #expect(mainCheckout.currentBranch == "main")
 
         let linked = parseGitWorkspaceInspection(
-            toplevel: "/Users/me/.short-shift/worktrees/repo/swift-falcon-abcd",
+            toplevel: "/Users/me/.hypergravity/worktrees/repo/swift-falcon-abcd",
             gitDir: "/Users/me/repo/.git/worktrees/swift-falcon-abcd",
             gitCommonDir: "/Users/me/repo/.git",
-            branch: "short-shift/swift-falcon-abcd"
+            branch: "hypergravity/swift-falcon-abcd"
         )
         #expect(linked.isGitRepository == true)
         #expect(linked.isLinkedWorktree == true)
         #expect(linked.mainRepositoryRoot == "/Users/me/repo")
-        #expect(linked.currentBranch == "short-shift/swift-falcon-abcd")
+        #expect(linked.currentBranch == "hypergravity/swift-falcon-abcd")
 
         let detached = parseGitWorkspaceInspection(
             toplevel: "/Users/me/repo",
@@ -299,7 +299,7 @@ struct ShortShiftTests {
 
     @Test func gitWorktreeEndToEndCreateInspectAndSafeCleanup() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("short-shift-worktree-test-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("hypergravity-worktree-test-\(UUID().uuidString)", isDirectory: true)
         let repoDir = tempRoot.appendingPathComponent("sample-repo", isDirectory: true)
         let nonGitDir = tempRoot.appendingPathComponent("plain-dir", isDirectory: true)
         let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
@@ -342,7 +342,7 @@ struct ShortShiftTests {
         // Create worktree
         let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
         #expect(FileManager.default.fileExists(atPath: worktree.worktreePath))
-        #expect(worktree.branchName.hasPrefix("short-shift/"))
+        #expect(worktree.branchName.hasPrefix("hypergravity/"))
 
         let wtInfo = await inspectGitWorkspace(at: worktree.worktreePath)
         #expect(wtInfo.isGitRepository == true)
@@ -602,7 +602,7 @@ struct ShortShiftTests {
               "kind": "edit",
               "status": "in_progress",
               "locations": [
-                {"path": "/repo/ShortShift/ShortShiftStore.swift", "line": 12}
+                {"path": "/repo/Hypergravity/HypergravityStore.swift", "line": 12}
               ]
             }
           }
@@ -616,7 +616,7 @@ struct ShortShiftTests {
         var state = SessionState(sessionId: "s-1", cwd: "/repo")
         state = applySessionUpdate(createUpdate, to: state)
         if case .toolCall(let created, _) = state.timeline.first {
-            #expect(created.locations == ["/repo/ShortShift/ShortShiftStore.swift"])
+            #expect(created.locations == ["/repo/Hypergravity/HypergravityStore.swift"])
         } else {
             Issue.record("Expected toolCall item")
         }
@@ -643,7 +643,7 @@ struct ShortShiftTests {
         state = applySessionUpdate(completedUpdate, to: state)
         if case .toolCall(let merged, _) = state.timeline.first {
             #expect(merged.status == .completed)
-            #expect(merged.locations == ["/repo/ShortShift/ShortShiftStore.swift"])
+            #expect(merged.locations == ["/repo/Hypergravity/HypergravityStore.swift"])
         } else {
             Issue.record("Expected merged toolCall item")
         }
@@ -702,7 +702,7 @@ struct ShortShiftTests {
                 title: "Edit store",
                 kind: "edit",
                 status: .inProgress,
-                locations: ["/repo/ShortShiftStore.swift"],
+                locations: ["/repo/HypergravityStore.swift"],
                 inputText: nil,
                 outputText: nil
             ),
@@ -737,7 +737,7 @@ struct ShortShiftTests {
 
         let segments = summarizeToolCallGroup(calls)
         #expect(segments.map(\.text) == [
-            "Editing ShortShiftStore.swift",
+            "Editing HypergravityStore.swift",
             "Explored 2 files",
             "2 tools",
             "Ran 1 command"
@@ -843,7 +843,7 @@ struct ShortShiftTests {
             return
         }
 
-        let store = ShortShiftStore()
+        let store = HypergravityStore()
         defer { store.disconnect() }
 
         await store.connect()

@@ -1,11 +1,11 @@
 import SwiftUI
 
 @main
-struct ShortShiftApp: App {
-    @State private var store = ShortShiftStore()
+struct HypergravityApp: App {
+    @State private var store = HypergravityStore()
 
     var body: some Scene {
-        WindowGroup("Short Shift") {
+        WindowGroup("Hypergravity") {
             ContentView(store: store)
                 .frame(minWidth: 760, minHeight: 520)
         }

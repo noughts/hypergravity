@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @Bindable var store: ShortShiftStore
+    @Bindable var store: HypergravityStore
     @FocusState private var isComposerFocused: Bool
     @State private var isImageDropTargeted = false
     @State private var keyDownMonitor: Any?
@@ -407,7 +407,7 @@ struct ContentView: View {
             Image(systemName: "sparkles")
                 .font(.system(size: 32))
                 .foregroundStyle(.secondary)
-            Text("Short Shift")
+            Text("Hypergravity")
                 .font(.title3.weight(.semibold))
             Text("Working directory: \(cwd)")
                 .font(.caption.monospaced())
