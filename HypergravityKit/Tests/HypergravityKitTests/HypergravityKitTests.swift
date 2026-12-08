@@ -777,6 +777,36 @@ struct HypergravityKitTests {
         #expect(isIgnorableCloseSessionError(processError) == false)
     }
 
+    @Test func isIgnorableDeleteConversationErrorTreatsConversationNotFoundAsSuccess() {
+        let notFound = ACPClientError.processTerminated(
+            code: 1,
+            stderr: "Error: conversation \"d4d58fc3-31f3-4e6b-9ded-960629e2a153\" not found\n"
+        )
+        let permissionDenied = ACPClientError.processTerminated(code: 1, stderr: "Error: permission denied\n")
+        let otherNotFound = ACPClientError.processTerminated(code: 1, stderr: "Error: file not found\n")
+        let processError = ACPClientError.processNotRunning
+
+        #expect(isIgnorableDeleteConversationError(notFound) == true)
+        #expect(isIgnorableDeleteConversationError(permissionDenied) == false)
+        #expect(isIgnorableDeleteConversationError(otherNotFound) == false)
+        #expect(isIgnorableDeleteConversationError(processError) == false)
+    }
+
+    @Test func deleteConversationSucceedsWhenConversationAlreadyDeleted() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard let agyPath = resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) else {
+            return
+        }
+
+        let client = ACPProcessClient(executablePath: agyPath, arguments: agyACPArguments(skipPermissions: false))
+        try await client.deleteConversation(sessionId: "00000000-0000-0000-0000-000000000000")
+    }
+
     @Test @MainActor func setSessionErrorForUnloadedSessionPreservesReadyConnection() {
         let store = HypergravityStore()
         let readyState = ConnectionState.ready(

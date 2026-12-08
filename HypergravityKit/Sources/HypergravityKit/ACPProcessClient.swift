@@ -42,6 +42,14 @@ nonisolated func isIgnorableCloseSessionError(_ error: Error) -> Bool {
     return false
 }
 
+nonisolated func isIgnorableDeleteConversationError(_ error: Error) -> Bool {
+    if case ACPClientError.processTerminated(_, let stderr) = error {
+        let normalized = stderr.lowercased()
+        return normalized.contains("conversation") && normalized.contains("not found")
+    }
+    return false
+}
+
 nonisolated struct ACPSessionCreatedResult: Sendable {
     let sessionId: String
     let configOptions: [ACPConfigOption]
@@ -345,7 +353,10 @@ actor ACPProcessClient {
             if proc.terminationStatus != 0 {
                 let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
                 let errText = String(data: errData, encoding: .utf8) ?? ""
-                throw ACPClientError.processTerminated(code: proc.terminationStatus, stderr: errText)
+                let error = ACPClientError.processTerminated(code: proc.terminationStatus, stderr: errText)
+                if !isIgnorableDeleteConversationError(error) {
+                    throw error
+                }
             }
         }.value
     }
