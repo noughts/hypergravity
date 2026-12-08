@@ -105,9 +105,12 @@ struct ContentView: View {
 
             Divider()
 
-            connectionFooter
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+            VStack(alignment: .leading, spacing: 6) {
+                connectionFooter
+                skipPermissionsToggle
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
         .toolbar {
             ToolbarItem(placement: .automatic) {
@@ -120,6 +123,17 @@ struct ContentView: View {
                 .disabled(!isReady)
             }
         }
+    }
+
+    private var skipPermissionsToggle: some View {
+        Toggle(isOn: $store.skipPermissionPrompts) {
+            Text("Skip Permission Prompts")
+                .font(.callout)
+                .foregroundStyle(store.skipPermissionPrompts ? .orange : .secondary)
+        }
+        .toggleStyle(.checkbox)
+        .disabled(store.hasRunningTurn)
+        .help("Restart agy with --dangerously-skip-permissions to auto-approve all tool calls")
     }
 
     private var connectionFooter: some View {

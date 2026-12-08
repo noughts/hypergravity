@@ -171,6 +171,11 @@ struct HypergravityKitTests {
         #expect(formatTimelineTimestamp(lateNight, calendar: calendar) == "23:59:59")
     }
 
+    @Test func agyACPArgumentsAddsSkipPermissionsFlagOnlyWhenEnabled() {
+        #expect(agyACPArguments(skipPermissions: false) == ["acp"])
+        #expect(agyACPArguments(skipPermissions: true) == ["acp", "--dangerously-skip-permissions"])
+    }
+
     @Test func resolveAgyExecutablePathPrecedence() {
         let customPath = resolveAgyExecutablePath(
             environment: ["AGY_PATH": "/custom/agy", "PATH": "/usr/bin"],
@@ -950,7 +955,7 @@ struct HypergravityKitTests {
         let pngData = try #require(bitmap.representation(using: .png, properties: [:]))
         let redImage = ACPImageContent(data: pngData, mimeType: "image/png", filename: "red.png")
 
-        let client = ACPProcessClient(executablePath: agyPath)
+        let client = ACPProcessClient(executablePath: agyPath, arguments: agyACPArguments(skipPermissions: false))
         try await client.start()
 
         let initResult = try await client.initialize()
@@ -1085,7 +1090,7 @@ struct HypergravityKitTests {
                 homeDirectory: home,
                 isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
             ) {
-                let cleanupClient = ACPProcessClient(executablePath: agyPath)
+                let cleanupClient = ACPProcessClient(executablePath: agyPath, arguments: agyACPArguments(skipPermissions: false))
                 Task {
                     for sid in ids {
                         try? await cleanupClient.deleteConversation(sessionId: sid)

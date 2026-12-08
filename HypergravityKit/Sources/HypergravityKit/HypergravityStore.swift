@@ -33,6 +33,14 @@ final class HypergravityStore {
             UserDefaults.standard.set(groupToolCalls, forKey: "Hypergravity.groupToolCalls")
         }
     }
+    /// agy を --dangerously-skip-permissions 付きで起動する。起動フラグなので変更時は agy を再起動する
+    var skipPermissionPrompts: Bool {
+        didSet {
+            guard skipPermissionPrompts != oldValue else { return }
+            UserDefaults.standard.set(skipPermissionPrompts, forKey: "Hypergravity.skipPermissionPrompts")
+            Task { await connect() }
+        }
+    }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var composerText: String = ""
     var composerImages: [ACPImageContent] = []
@@ -74,6 +82,7 @@ final class HypergravityStore {
         } else {
             self.groupToolCalls = true
         }
+        self.skipPermissionPrompts = UserDefaults.standard.bool(forKey: "Hypergravity.skipPermissionPrompts")
 
         self.terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
@@ -123,7 +132,13 @@ final class HypergravityStore {
         return false
     }
 
+    var hasRunningTurn: Bool {
+        !activePromptTasks.isEmpty
+    }
+
     func connect() async {
+        // 再接続後も開いていたセッションを開き直す
+        let previousSessionId = activeSessionId
         disconnect()
         connectionState = .connecting
 
@@ -138,7 +153,10 @@ final class HypergravityStore {
             return
         }
 
-        let newClient = ACPProcessClient(executablePath: agyPath)
+        let newClient = ACPProcessClient(
+            executablePath: agyPath,
+            arguments: agyACPArguments(skipPermissions: skipPermissionPrompts)
+        )
         self.client = newClient
 
         do {
@@ -152,8 +170,9 @@ final class HypergravityStore {
                 sessionCapabilities: initResult.sessionCapabilities
             )
             await refreshSessions()
-            if activeSession == nil, let latest = sessions.first {
-                await selectSession(latest)
+            if activeSession == nil,
+               let target = sessions.first(where: { $0.sessionId == previousSessionId }) ?? sessions.first {
+                await selectSession(target)
             }
         } catch {
             connectionState = .failed(error.localizedDescription)

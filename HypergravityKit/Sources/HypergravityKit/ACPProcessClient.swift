@@ -60,6 +60,7 @@ nonisolated struct ACPEventEnvelope: Sendable {
 
 actor ACPProcessClient {
     private let executablePath: String
+    private let arguments: [String]
     private var process: Process?
     private var stdinHandle: FileHandle?
     private var stdoutHandle: FileHandle?
@@ -75,8 +76,9 @@ actor ACPProcessClient {
     private let eventContinuation: AsyncStream<ACPEventEnvelope>.Continuation
     nonisolated let events: AsyncStream<ACPEventEnvelope>
 
-    init(executablePath: String) {
+    init(executablePath: String, arguments: [String]) {
         self.executablePath = executablePath
+        self.arguments = arguments
         let (stream, continuation) = AsyncStream.makeStream(of: ACPEventEnvelope.self)
         self.events = stream
         self.eventContinuation = continuation
@@ -102,7 +104,7 @@ actor ACPProcessClient {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executablePath)
-        proc.arguments = ["acp"]
+        proc.arguments = arguments
         proc.environment = env
 
         let stdinPipe = Pipe()

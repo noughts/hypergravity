@@ -307,6 +307,11 @@ nonisolated func resolveAgyExecutablePath(
     return nil
 }
 
+/// agy の ACP サーバー起動引数。権限確認のスキップは ACP のモードに無く、起動フラグでしか指定できない
+nonisolated func agyACPArguments(skipPermissions: Bool) -> [String] {
+    skipPermissions ? ["acp", "--dangerously-skip-permissions"] : ["acp"]
+}
+
 nonisolated func filterSlashCommands(
     _ commands: [ACPSlashCommand],
     for input: String
