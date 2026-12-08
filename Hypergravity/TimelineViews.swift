@@ -57,7 +57,7 @@ private struct UserMessageBubble: View {
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                                             .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                                     )
-                                    .help(image.filename ?? "Image")
+                                    .help(image.filename ?? String(localized: "Image"))
                             }
                         }
                     }
@@ -171,7 +171,7 @@ private struct ThoughtDisclosureView: View {
                 .padding(.top, 4)
         } label: {
             HStack(spacing: 8) {
-                Label(thoughtHeadline(text) ?? "Thinking", systemImage: "brain")
+                Label(thoughtHeadline(text) ?? String(localized: "Thinking"), systemImage: "brain")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -188,10 +188,11 @@ private struct ThoughtDisclosureView: View {
 
 struct ToolCallGroupView: View {
     let toolCalls: [ToolCallState]
+    @Environment(\.locale) private var locale
     @State private var isExpanded = false
 
     private var segments: [ToolCallSummarySegment] {
-        summarizeToolCallGroup(toolCalls)
+        summarizeToolCallGroup(toolCalls, locale: locale)
     }
 
     private var hasActiveTool: Bool {
@@ -275,7 +276,7 @@ private struct ToolCallCardView: View {
                     statusIcon
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(toolCall.name.isEmpty ? "Tool" : toolCall.name)
+                            Text(toolCall.name.isEmpty ? String(localized: "Tool") : toolCall.name)
                                 .font(.caption.monospaced().weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Text(toolCall.status.label)

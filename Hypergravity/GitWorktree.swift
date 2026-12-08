@@ -8,16 +8,16 @@ nonisolated enum GitWorktreeError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .notAGitRepository(let path):
-            return "選択中のフォルダは Git リポジトリではありません: \(path)"
+            return String(localized: "The selected folder is not a Git repository: \(path)")
         case .noCommitsInRepository:
-            return "ワークツリーを作成するには、リポジトリに少なくとも 1 つのコミットが必要です。"
+            return String(localized: "The repository must have at least one commit to create a worktree.")
         case .gitCommandFailed(let arguments, let status, let stderr):
             let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             let command = (["git"] + arguments).joined(separator: " ")
             if detail.isEmpty {
-                return "`\(command)` が失敗しました (exit code: \(status))。"
+                return String(localized: "`\(command)` failed (exit code: \(status)).")
             }
-            return "`\(command)` が失敗しました: \(detail)"
+            return String(localized: "`\(command)` failed: \(detail)")
         }
     }
 }

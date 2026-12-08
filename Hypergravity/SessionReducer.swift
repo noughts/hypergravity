@@ -49,7 +49,7 @@ nonisolated struct SessionState: Equatable, Sendable {
     init(
         sessionId: String,
         cwd: String,
-        title: String = "New Conversation",
+        title: String = String(localized: "New Conversation"),
         timeline: [TimelineItem] = [],
         configOptions: [ACPConfigOption] = [],
         availableCommands: [ACPSlashCommand] = [],
@@ -500,7 +500,10 @@ nonisolated func toolCallSummaryCategory(for kind: String?) -> ToolCallSummaryCa
     }
 }
 
-nonisolated func summarizeToolCallGroup(_ toolCalls: [ToolCallState]) -> [ToolCallSummarySegment] {
+nonisolated func summarizeToolCallGroup(
+    _ toolCalls: [ToolCallState],
+    locale: Locale = .autoupdatingCurrent
+) -> [ToolCallSummarySegment] {
     guard !toolCalls.isEmpty else { return [] }
 
     var grouped: [ToolCallSummaryCategory: [ToolCallState]] = [:]
@@ -512,7 +515,7 @@ nonisolated func summarizeToolCallGroup(_ toolCalls: [ToolCallState]) -> [ToolCa
     let segments: [ToolCallSummarySegment] = ToolCallSummaryCategory.allCases.compactMap { category in
         guard let calls = grouped[category], !calls.isEmpty else { return nil }
         let isActive = calls.contains { $0.status == .inProgress || $0.status == .pending }
-        let text = formatSummaryText(category: category, calls: calls, isActive: isActive)
+        let text = formatSummaryText(category: category, calls: calls, isActive: isActive, locale: locale)
         return ToolCallSummarySegment(
             id: "\(category)",
             category: category,
@@ -526,38 +529,52 @@ nonisolated func summarizeToolCallGroup(_ toolCalls: [ToolCallState]) -> [ToolCa
     return active + inactive
 }
 
+private nonisolated func localized(_ resource: LocalizedStringResource, locale: Locale) -> String {
+    var resource = resource
+    resource.locale = locale
+    return String(localized: resource)
+}
+
 private nonisolated func formatSummaryText(
     category: ToolCallSummaryCategory,
     calls: [ToolCallState],
-    isActive: Bool
+    isActive: Bool,
+    locale: Locale
 ) -> String {
     let count = calls.count
     switch category {
     case .edit:
-        let verb = isActive ? "Editing" : "Edited"
         let fileNames = uniqueFileNames(from: calls)
         if fileNames.count == 1 || fileNames.count == 2 {
-            return "\(verb) \(fileNames.joined(separator: ", "))"
+            let joined = fileNames.joined(separator: ", ")
+            return isActive
+                ? localized("Editing \(joined)", locale: locale)
+                : localized("Edited \(joined)", locale: locale)
         }
         let targetCount = fileNames.isEmpty ? count : fileNames.count
-        return "\(verb) \(targetCount) \(targetCount == 1 ? "file" : "files")"
+        return isActive
+            ? localized("Editing \(targetCount) files", locale: locale)
+            : localized("Edited \(targetCount) files", locale: locale)
 
     case .explore:
-        let verb = isActive ? "Exploring" : "Explored"
         let fileNames = uniqueFileNames(from: calls)
         let targetCount = fileNames.isEmpty ? count : max(fileNames.count, count)
-        return "\(verb) \(targetCount) \(targetCount == 1 ? "file" : "files")"
+        return isActive
+            ? localized("Exploring \(targetCount) files", locale: locale)
+            : localized("Explored \(targetCount) files", locale: locale)
 
     case .fetch:
-        let verb = isActive ? "Fetching" : "Fetched"
-        return "\(verb) \(count) \(count == 1 ? "source" : "sources")"
+        return isActive
+            ? localized("Fetching \(count) sources", locale: locale)
+            : localized("Fetched \(count) sources", locale: locale)
 
     case .other:
-        return "\(count) \(count == 1 ? "tool" : "tools")"
+        return localized("\(count) tools", locale: locale)
 
     case .execute:
-        let verb = isActive ? "Running" : "Ran"
-        return "\(verb) \(count) \(count == 1 ? "command" : "commands")"
+        return isActive
+            ? localized("Running \(count) commands", locale: locale)
+            : localized("Ran \(count) commands", locale: locale)
     }
 }
 

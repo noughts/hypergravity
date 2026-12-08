@@ -11,17 +11,17 @@ nonisolated enum ACPClientError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .executableNotFound:
-            return "Antigravity CLI (agy) が見つかりませんでした。~/.local/bin/agy にインストールされているか確認してください。"
+            return String(localized: "Antigravity CLI (agy) was not found. Make sure it is installed at ~/.local/bin/agy.")
         case .processNotRunning:
-            return "Antigravity CLI プロセスが起動していません。"
+            return String(localized: "Antigravity CLI process is not running.")
         case .processTerminated(let code, let stderr):
             let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             if detail.isEmpty {
-                return "Antigravity CLI が終了しました (exit code: \(code))。"
+                return String(localized: "Antigravity CLI exited (exit code: \(code)).")
             }
-            return "Antigravity CLI が終了しました (exit code: \(code)): \(detail)"
+            return String(localized: "Antigravity CLI exited (exit code: \(code)): \(detail)")
         case .invalidResponse(let detail):
-            return "Antigravity CLI からの応答を解釈できませんでした: \(detail)"
+            return String(localized: "Could not parse response from Antigravity CLI: \(detail)")
         case .rpcError(let error):
             return error.errorDescription
         }

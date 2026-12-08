@@ -135,9 +135,15 @@ struct ContentView: View {
                 Circle()
                     .fill(.green)
                     .frame(width: 7, height: 7)
-                Text(version.isEmpty ? "agy connected" : "agy \(version)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if version.isEmpty {
+                    Text("agy connected")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(verbatim: "agy \(version)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             case .failed:
                 Circle()
                     .fill(.red)
@@ -330,7 +336,11 @@ struct ContentView: View {
                                 in: Capsule()
                             )
                             .lineLimit(1)
-                            .help(session.isWorktree ? "Git worktree branch: \(branch)" : "Git branch: \(branch)")
+                            .help(
+                                session.isWorktree
+                                    ? LocalizedStringKey("Git worktree branch: \(branch)")
+                                    : LocalizedStringKey("Git branch: \(branch)")
+                            )
                     }
                 }
                 Text(abbreviateHomePath(session.cwd))
@@ -488,8 +498,8 @@ struct ContentView: View {
 
                 TextField(
                     store.supportsImagePrompt
-                        ? "Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)"
-                        : "Ask anything... (⏎ to send, ⇧⏎ for newline)",
+                        ? LocalizedStringKey("Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)")
+                        : LocalizedStringKey("Ask anything... (⏎ to send, ⇧⏎ for newline)"),
                     text: $store.composerText,
                     axis: .vertical
                 )
@@ -565,8 +575,8 @@ struct ContentView: View {
                         .disabled(!store.canCreateWorktreeForSelectedWorkspace)
                         .help(
                             store.canCreateWorktreeForSelectedWorkspace
-                                ? "Create an isolated Git worktree for this session"
-                                : "Select a Git repository to create a worktree"
+                                ? LocalizedStringKey("Create an isolated Git worktree for this session")
+                                : LocalizedStringKey("Select a Git repository to create a worktree")
                         )
 
                         Spacer()
@@ -643,7 +653,7 @@ struct ContentView: View {
                     }
                     .padding(.top, 4)
                     .padding(.trailing, 4)
-                    .help(image.filename ?? "Attached Image")
+                    .help(image.filename ?? String(localized: "Attached Image"))
                 }
             }
         }

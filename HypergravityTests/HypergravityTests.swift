@@ -761,15 +761,52 @@ struct HypergravityTests {
             )
         ]
 
-        let segments = summarizeToolCallGroup(calls)
-        #expect(segments.map(\.text) == [
+        let englishSegments = summarizeToolCallGroup(calls, locale: Locale(identifier: "en"))
+        #expect(englishSegments.map(\.text) == [
             "Editing HypergravityStore.swift",
             "Explored 2 files",
             "2 tools",
             "Ran 1 command"
         ])
-        #expect(segments[0].isActive == true)
-        #expect(segments[1].isActive == false)
+        #expect(englishSegments[0].isActive == true)
+        #expect(englishSegments[1].isActive == false)
+
+        let japaneseSegments = summarizeToolCallGroup(calls, locale: Locale(identifier: "ja"))
+        #expect(japaneseSegments.map(\.text) == [
+            "HypergravityStore.swift を編集中",
+            "2 件のファイルを探索",
+            "2 件のツール",
+            "1 件のコマンドを実行"
+        ])
+        #expect(japaneseSegments[0].isActive == true)
+        #expect(japaneseSegments[1].isActive == false)
+    }
+
+    @Test func japaneseLocalizationResolvesStringsAndFormats() {
+        func resolve(_ resource: LocalizedStringResource, locale: Locale) -> String {
+            var localized = resource
+            localized.locale = locale
+            return String(localized: localized)
+        }
+
+        let en = Locale(identifier: "en")
+        let ja = Locale(identifier: "ja")
+
+        #expect(resolve("New Session", locale: en) == "New Session")
+        #expect(resolve("New Session", locale: ja) == "新規セッション")
+        #expect(resolve("Conversations", locale: ja) == "会話")
+        #expect(resolve("Group Tool Calls", locale: ja) == "ツール呼び出しをグループ化")
+        #expect(resolve("Permission Required: \("run_command")", locale: ja) == "許可が必要: run_command")
+        #expect(resolve("ACP Error (\(42)): \("boom")", locale: en) == "ACP Error (42): boom")
+        #expect(resolve("ACP Error (\(42)): \("boom")", locale: ja) == "ACP エラー (42): boom")
+        #expect(
+            resolve("Antigravity CLI exited (exit code: \(Int32(1))): \("oops")", locale: ja)
+                == "Antigravity CLI が終了しました (exit code: 1): oops"
+        )
+        #expect(
+            resolve("`\("git status")` failed (exit code: \(Int32(128))).", locale: ja)
+                == "`git status` が失敗しました (exit code: 128)。"
+        )
     }
 
     @Test func mergeSearchPathsPreservesLoginShellOrderAndIncludesMacPortsFallback() {
