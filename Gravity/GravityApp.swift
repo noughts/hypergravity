@@ -1,32 +1,27 @@
-//
-//  GravityApp.swift
-//  Gravity
-//
-//  Created by Koichi Yamamoto on 2026/12/08.
-//
-
 import SwiftUI
-import SwiftData
 
 @main
 struct GravityApp: App {
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Item.self,
-        ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
-
-        do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
-        } catch {
-            fatalError("Could not create ModelContainer: \(error)")
-        }
-    }()
+    @State private var store = GravityStore()
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(store: store)
+                .frame(minWidth: 760, minHeight: 520)
         }
-        .modelContainer(sharedModelContainer)
+        .defaultSize(width: 1080, height: 740)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Conversation") {
+                    Task { await store.createNewSession() }
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Button("Open Workspace Folder...") {
+                    store.chooseWorkspaceFolder()
+                }
+                .keyboardShortcut("o", modifiers: .command)
+            }
+        }
     }
 }

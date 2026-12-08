@@ -1,0 +1,406 @@
+import Foundation
+import os
+
+nonisolated enum ACPClientError: LocalizedError, Sendable {
+    case executableNotFound
+    case processNotRunning
+    case processTerminated(code: Int32, stderr: String)
+    case invalidResponse(String)
+    case rpcError(ACPRPCError)
+
+    var errorDescription: String? {
+        switch self {
+        case .executableNotFound:
+            return "Antigravity CLI (agy) が見つかりませんでした。~/.local/bin/agy にインストールされているか確認してください。"
+        case .processNotRunning:
+            return "Antigravity CLI プロセスが起動していません。"
+        case .processTerminated(let code, let stderr):
+            let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            if detail.isEmpty {
+                return "Antigravity CLI が終了しました (exit code: \(code))。"
+            }
+            return "Antigravity CLI が終了しました (exit code: \(code)): \(detail)"
+        case .invalidResponse(let detail):
+            return "Antigravity CLI からの応答を解釈できませんでした: \(detail)"
+        case .rpcError(let error):
+            return error.errorDescription
+        }
+    }
+}
+
+nonisolated struct ACPInitializeResult: Sendable {
+    let serverName: String
+    let serverVersion: String
+}
+
+nonisolated struct ACPSessionCreatedResult: Sendable {
+    let sessionId: String
+    let configOptions: [ACPConfigOption]
+}
+
+nonisolated enum ACPEvent: Sendable {
+    case sessionUpdate(sessionId: String, update: ACPSessionUpdate)
+    case permissionRequest(ACPPermissionRequest)
+    case terminated(code: Int32, stderr: String)
+}
+
+actor ACPProcessClient {
+    private let executablePath: String
+    private var process: Process?
+    private var stdinHandle: FileHandle?
+    private var stdoutHandle: FileHandle?
+    private var stderrHandle: FileHandle?
+    private var readerTask: Task<Void, Never>?
+
+    private var nextID: Int = 1
+    private var pendingRequests: [JSONRPCID: CheckedContinuation<JSONValue?, Error>] = [:]
+    private let stderrBuffer = OSAllocatedUnfairLock(initialState: Data())
+
+    private let eventContinuation: AsyncStream<ACPEvent>.Continuation
+    nonisolated let events: AsyncStream<ACPEvent>
+
+    init(executablePath: String) {
+        self.executablePath = executablePath
+        let (stream, continuation) = AsyncStream.makeStream(of: ACPEvent.self)
+        self.events = stream
+        self.eventContinuation = continuation
+    }
+
+    func start() throws {
+        if let process, process.isRunning {
+            return
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executablePath)
+        proc.arguments = ["acp"]
+
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraPaths = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        let currentPath = env["PATH"] ?? ""
+        let mergedPath = (extraPaths + currentPath.split(separator: ":").map(String.init))
+            .reduce(into: [String]()) { acc, dir in
+                if !dir.isEmpty && !acc.contains(dir) {
+                    acc.append(dir)
+                }
+            }
+            .joined(separator: ":")
+        env["PATH"] = mergedPath
+        proc.environment = env
+
+        let stdinPipe = Pipe()
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        proc.standardInput = stdinPipe
+        proc.standardOutput = stdoutPipe
+        proc.standardError = stderrPipe
+
+        let lineBuffer = OSAllocatedUnfairLock(initialState: Data())
+        let (lineStream, lineContinuation) = AsyncStream.makeStream(of: Data.self)
+
+        stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                let trailing = lineBuffer.withLock { buf -> Data in
+                    let data = buf
+                    buf.removeAll(keepingCapacity: false)
+                    return data
+                }
+                if !trailing.isEmpty {
+                    lineContinuation.yield(trailing)
+                }
+                lineContinuation.finish()
+                return
+            }
+
+            let lines = lineBuffer.withLock { buf -> [Data] in
+                buf.append(chunk)
+                var extracted: [Data] = []
+                while let newlineIndex = buf.firstIndex(of: 0x0A) {
+                    let line = Data(buf[buf.startIndex..<newlineIndex])
+                    buf.removeSubrange(buf.startIndex...newlineIndex)
+                    if !line.isEmpty {
+                        extracted.append(line)
+                    }
+                }
+                return extracted
+            }
+            for line in lines {
+                lineContinuation.yield(line)
+            }
+        }
+
+        let stderrLock = self.stderrBuffer
+        stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            stderrLock.withLock { buf in
+                buf.append(chunk)
+                if buf.count > 16_384 {
+                    buf.removeFirst(buf.count - 16_384)
+                }
+            }
+        }
+
+        proc.terminationHandler = { [weak self] terminatedProcess in
+            let status = terminatedProcess.terminationStatus
+            Task { [weak self] in
+                await self?.handleTermination(code: status)
+            }
+        }
+
+        try proc.run()
+
+        self.process = proc
+        self.stdinHandle = stdinPipe.fileHandleForWriting
+        self.stdoutHandle = stdoutPipe.fileHandleForReading
+        self.stderrHandle = stderrPipe.fileHandleForReading
+
+        self.readerTask = Task { [weak self] in
+            for await line in lineStream {
+                await self?.handleIncomingLine(line)
+            }
+        }
+    }
+
+    func stop() {
+        stdoutHandle?.readabilityHandler = nil
+        stderrHandle?.readabilityHandler = nil
+        readerTask?.cancel()
+        readerTask = nil
+        try? stdinHandle?.close()
+        stdinHandle = nil
+        if let proc = process, proc.isRunning {
+            proc.terminate()
+        }
+        process = nil
+        failAllPending(with: ACPClientError.processNotRunning)
+        eventContinuation.finish()
+    }
+
+    // MARK: - ACP Methods
+
+    func initialize() async throws -> ACPInitializeResult {
+        let params: JSONValue = .object([
+            "protocolVersion": .number(1),
+            "clientCapabilities": .object([:]),
+            "clientInfo": .object([
+                "name": .string("Gravity"),
+                "version": .string("1.0")
+            ])
+        ])
+        let result = try await sendRequest(method: "initialize", params: params)
+        let agentInfo = result?.objectValue?["agentInfo"]?.objectValue
+        return ACPInitializeResult(
+            serverName: agentInfo?["name"]?.stringValue ?? "Antigravity ACP",
+            serverVersion: agentInfo?["version"]?.stringValue ?? ""
+        )
+    }
+
+    func listSessions() async throws -> [ACPSessionSummary] {
+        let result = try await sendRequest(method: "session/list", params: .object([:]))
+        guard let sessionsArray = result?.objectValue?["sessions"]?.arrayValue else {
+            return []
+        }
+        return sessionsArray.compactMap { item -> ACPSessionSummary? in
+            guard let obj = item.objectValue,
+                  let sessionId = obj["sessionId"]?.stringValue else {
+                return nil
+            }
+            return ACPSessionSummary(
+                sessionId: sessionId,
+                cwd: obj["cwd"]?.stringValue ?? "",
+                title: obj["title"]?.stringValue ?? "",
+                updatedAt: obj["updatedAt"]?.stringValue
+            )
+        }
+    }
+
+    func newSession(cwd: String) async throws -> ACPSessionCreatedResult {
+        let params: JSONValue = .object([
+            "cwd": .string(cwd),
+            "mcpServers": .array([])
+        ])
+        let result = try await sendRequest(method: "session/new", params: params)
+        guard let obj = result?.objectValue,
+              let sessionId = obj["sessionId"]?.stringValue else {
+            throw ACPClientError.invalidResponse("session/new missing sessionId")
+        }
+        let configOptions = parseConfigOptions(from: obj["configOptions"])
+        return ACPSessionCreatedResult(sessionId: sessionId, configOptions: configOptions)
+    }
+
+    func loadSession(sessionId: String, cwd: String) async throws -> ACPSessionCreatedResult {
+        let params: JSONValue = .object([
+            "sessionId": .string(sessionId),
+            "cwd": .string(cwd),
+            "mcpServers": .array([])
+        ])
+        let result = try await sendRequest(method: "session/load", params: params)
+        let obj = result?.objectValue ?? [:]
+        let resolvedId = obj["sessionId"]?.stringValue ?? sessionId
+        let configOptions = parseConfigOptions(from: obj["configOptions"])
+        return ACPSessionCreatedResult(sessionId: resolvedId, configOptions: configOptions)
+    }
+
+    func sendPrompt(sessionId: String, text: String) async throws {
+        let params: JSONValue = .object([
+            "sessionId": .string(sessionId),
+            "prompt": .array([
+                .object([
+                    "type": .string("text"),
+                    "text": .string(text)
+                ])
+            ])
+        ])
+        _ = try await sendRequest(method: "session/prompt", params: params)
+    }
+
+    func cancelSession(sessionId: String) throws {
+        try sendNotification(
+            method: "session/cancel",
+            params: .object(["sessionId": .string(sessionId)])
+        )
+    }
+
+    func setConfigOption(sessionId: String, configId: String, value: String) async throws -> [ACPConfigOption] {
+        let params: JSONValue = .object([
+            "sessionId": .string(sessionId),
+            "configId": .string(configId),
+            "value": .string(value)
+        ])
+        let result = try await sendRequest(method: "session/set_config_option", params: params)
+        return parseConfigOptions(from: result?.objectValue?["configOptions"])
+    }
+
+    func respondToPermission(requestID: JSONRPCID, optionId: String) throws {
+        let payload: [String: JSONValue] = [
+            "jsonrpc": .string("2.0"),
+            "id": jsonRPCIDValue(requestID),
+            "result": .object([
+                "outcome": .object([
+                    "outcome": .string("selected"),
+                    "optionId": .string(optionId)
+                ])
+            ])
+        ]
+        try writeJSONLine(.object(payload))
+    }
+
+    func deleteConversation(sessionId: String) async throws {
+        let path = executablePath
+        try await Task.detached(priority: .userInitiated) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: path)
+            proc.arguments = ["conversations", "clean", "--yes", sessionId]
+            let errPipe = Pipe()
+            proc.standardOutput = Pipe()
+            proc.standardError = errPipe
+            try proc.run()
+            proc.waitUntilExit()
+            if proc.terminationStatus != 0 {
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let errText = String(data: errData, encoding: .utf8) ?? ""
+                throw ACPClientError.processTerminated(code: proc.terminationStatus, stderr: errText)
+            }
+        }.value
+    }
+
+    // MARK: - Internal Transport
+
+    private func sendRequest(method: String, params: JSONValue) async throws -> JSONValue? {
+        guard process?.isRunning == true, stdinHandle != nil else {
+            throw ACPClientError.processNotRunning
+        }
+
+        let id = JSONRPCID.int(nextID)
+        nextID += 1
+
+        let payload: JSONValue = .object([
+            "jsonrpc": .string("2.0"),
+            "id": jsonRPCIDValue(id),
+            "method": .string(method),
+            "params": params
+        ])
+
+        return try await withCheckedThrowingContinuation { continuation in
+            pendingRequests[id] = continuation
+            do {
+                try writeJSONLine(payload)
+            } catch {
+                pendingRequests.removeValue(forKey: id)
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    private func sendNotification(method: String, params: JSONValue) throws {
+        guard process?.isRunning == true, stdinHandle != nil else {
+            throw ACPClientError.processNotRunning
+        }
+        let payload: JSONValue = .object([
+            "jsonrpc": .string("2.0"),
+            "method": .string(method),
+            "params": params
+        ])
+        try writeJSONLine(payload)
+    }
+
+    private func writeJSONLine(_ value: JSONValue) throws {
+        guard let stdinHandle else {
+            throw ACPClientError.processNotRunning
+        }
+        var data = try JSONEncoder().encode(value)
+        data.append(0x0A)
+        try stdinHandle.write(contentsOf: data)
+    }
+
+    private func handleIncomingLine(_ data: Data) {
+        guard let message = parseACPMessage(from: data) else { return }
+        switch message {
+        case .response(let id, let result, let error):
+            guard let continuation = pendingRequests.removeValue(forKey: id) else { return }
+            if let error {
+                continuation.resume(throwing: ACPClientError.rpcError(error))
+            } else {
+                continuation.resume(returning: result)
+            }
+
+        case .permissionRequest(let request):
+            eventContinuation.yield(.permissionRequest(request))
+
+        case .sessionUpdate(let sessionId, let update):
+            eventContinuation.yield(.sessionUpdate(sessionId: sessionId, update: update))
+
+        case .unknown:
+            break
+        }
+    }
+
+    private func handleTermination(code: Int32) {
+        let stderrData = stderrBuffer.withLock { $0 }
+        let stderrText = String(data: stderrData, encoding: .utf8) ?? ""
+        failAllPending(with: ACPClientError.processTerminated(code: code, stderr: stderrText))
+        eventContinuation.yield(.terminated(code: code, stderr: stderrText))
+    }
+
+    private func failAllPending(with error: Error) {
+        let pending = pendingRequests
+        pendingRequests.removeAll()
+        for (_, continuation) in pending {
+            continuation.resume(throwing: error)
+        }
+    }
+
+    private func jsonRPCIDValue(_ id: JSONRPCID) -> JSONValue {
+        switch id {
+        case .int(let value): return .number(Double(value))
+        case .string(let value): return .string(value)
+        }
+    }
+}

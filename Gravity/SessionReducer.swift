@@ -1,0 +1,235 @@
+import Foundation
+
+nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
+    case userMessage(id: String, text: String)
+    case agentMessage(id: String, text: String)
+    case agentThought(id: String, text: String)
+    case toolCall(ToolCallState)
+    case plan(id: String, entries: [PlanEntry])
+    case error(id: String, text: String)
+
+    var id: String {
+        switch self {
+        case .userMessage(let id, _): return id
+        case .agentMessage(let id, _): return id
+        case .agentThought(let id, _): return id
+        case .toolCall(let state): return "tool-\(state.toolCallId)"
+        case .plan(let id, _): return id
+        case .error(let id, _): return id
+        }
+    }
+}
+
+nonisolated struct SessionState: Equatable, Sendable {
+    let sessionId: String
+    let cwd: String
+    let title: String
+    let timeline: [TimelineItem]
+    let configOptions: [ACPConfigOption]
+    let availableCommands: [ACPSlashCommand]
+    let usage: ACPUsage?
+    let pendingPermissions: [ACPPermissionRequest]
+    let isRunning: Bool
+    let errorMessage: String?
+
+    init(
+        sessionId: String,
+        cwd: String,
+        title: String = "New Conversation",
+        timeline: [TimelineItem] = [],
+        configOptions: [ACPConfigOption] = [],
+        availableCommands: [ACPSlashCommand] = [],
+        usage: ACPUsage? = nil,
+        pendingPermissions: [ACPPermissionRequest] = [],
+        isRunning: Bool = false,
+        errorMessage: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.title = title
+        self.timeline = timeline
+        self.configOptions = configOptions
+        self.availableCommands = availableCommands
+        self.usage = usage
+        self.pendingPermissions = pendingPermissions
+        self.isRunning = isRunning
+        self.errorMessage = errorMessage
+    }
+}
+
+nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: SessionState) -> SessionState {
+    var timeline = state.timeline
+    var title = state.title
+    var configOptions = state.configOptions
+    var availableCommands = state.availableCommands
+    var usage = state.usage
+
+    switch update {
+    case .userMessageChunk(let chunk):
+        guard !chunk.isEmpty else { return state }
+        if case .userMessage(let id, let existing) = timeline.last {
+            timeline[timeline.count - 1] = .userMessage(id: id, text: existing + chunk)
+        } else {
+            timeline.append(.userMessage(id: "user-\(timeline.count)", text: chunk))
+        }
+
+    case .agentMessageChunk(let chunk):
+        guard !chunk.isEmpty else { return state }
+        if case .agentMessage(let id, let existing) = timeline.last {
+            timeline[timeline.count - 1] = .agentMessage(id: id, text: existing + chunk)
+        } else {
+            timeline.append(.agentMessage(id: "agent-\(timeline.count)", text: chunk))
+        }
+
+    case .agentThoughtChunk(let chunk):
+        guard !chunk.isEmpty else { return state }
+        if case .agentThought(let id, let existing) = timeline.last {
+            timeline[timeline.count - 1] = .agentThought(id: id, text: existing + chunk)
+        } else {
+            timeline.append(.agentThought(id: "thought-\(timeline.count)", text: chunk))
+        }
+
+    case .toolCall(let incoming), .toolCallUpdate(let incoming):
+        if let index = timeline.firstIndex(where: { item in
+            if case .toolCall(let existing) = item {
+                return existing.toolCallId == incoming.toolCallId
+            }
+            return false
+        }) {
+            if case .toolCall(let existing) = timeline[index] {
+                let merged = ToolCallState(
+                    toolCallId: incoming.toolCallId,
+                    name: incoming.name.isEmpty ? existing.name : incoming.name,
+                    title: incoming.title.isEmpty ? existing.title : incoming.title,
+                    kind: incoming.kind ?? existing.kind,
+                    status: incoming.status,
+                    inputText: incoming.inputText ?? existing.inputText,
+                    outputText: incoming.outputText ?? existing.outputText
+                )
+                timeline[index] = .toolCall(merged)
+            }
+        } else {
+            timeline.append(.toolCall(incoming))
+        }
+
+    case .configOptionUpdate(let options):
+        if !options.isEmpty {
+            configOptions = options
+        }
+
+    case .availableCommandsUpdate(let commands):
+        availableCommands = commands
+
+    case .usageUpdate(let newUsage):
+        usage = newUsage
+
+    case .sessionInfoUpdate(let newTitle):
+        if let newTitle, !newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            title = newTitle
+        }
+
+    case .currentModeUpdate(let modeId):
+        configOptions = configOptions.map { option in
+            guard option.id == "mode" else { return option }
+            return ACPConfigOption(
+                id: option.id,
+                name: option.name,
+                category: option.category,
+                type: option.type,
+                currentValue: modeId,
+                options: option.options
+            )
+        }
+
+    case .plan(let entries):
+        guard !entries.isEmpty else { return state }
+        if let index = timeline.lastIndex(where: {
+            if case .plan = $0 { return true }
+            return false
+        }) {
+            timeline[index] = .plan(id: timeline[index].id, entries: entries)
+        } else {
+            timeline.append(.plan(id: "plan-\(timeline.count)", entries: entries))
+        }
+
+    case .ignored:
+        return state
+    }
+
+    return SessionState(
+        sessionId: state.sessionId,
+        cwd: state.cwd,
+        title: title,
+        timeline: timeline,
+        configOptions: configOptions,
+        availableCommands: availableCommands,
+        usage: usage,
+        pendingPermissions: state.pendingPermissions,
+        isRunning: state.isRunning,
+        errorMessage: state.errorMessage
+    )
+}
+
+nonisolated func resolveAgyExecutablePath(
+    environment: [String: String],
+    homeDirectory: String,
+    isExecutable: (String) -> Bool
+) -> String? {
+    var candidates: [String] = []
+    if let override = environment["AGY_PATH"], !override.isEmpty {
+        candidates.append(override)
+    }
+    candidates.append("\(homeDirectory)/.local/bin/agy")
+    candidates.append("/opt/homebrew/bin/agy")
+    candidates.append("/usr/local/bin/agy")
+
+    if let pathEnv = environment["PATH"] {
+        for dir in pathEnv.split(separator: ":") {
+            candidates.append("\(dir)/agy")
+        }
+    }
+
+    var seen = Set<String>()
+    for candidate in candidates where seen.insert(candidate).inserted {
+        if isExecutable(candidate) {
+            return candidate
+        }
+    }
+    return nil
+}
+
+nonisolated func filterSlashCommands(
+    _ commands: [ACPSlashCommand],
+    for input: String
+) -> [ACPSlashCommand] {
+    guard input.hasPrefix("/") else { return [] }
+    let query = String(input.dropFirst())
+    if query.contains(" ") || query.contains("\n") {
+        return []
+    }
+    if query.isEmpty {
+        return Array(commands.prefix(8))
+    }
+    let lowered = query.lowercased()
+    return Array(
+        commands
+            .filter { $0.name.lowercased().contains(lowered) || $0.description.lowercased().contains(lowered) }
+            .prefix(8)
+    )
+}
+
+nonisolated func formatTokenUsage(_ usage: ACPUsage) -> String {
+    guard usage.size > 0 else { return "" }
+    let percent = Int((Double(usage.used) / Double(usage.size) * 100.0).rounded())
+    return "\(formatCompactCount(usage.used)) / \(formatCompactCount(usage.size)) (\(percent)%)"
+}
+
+private nonisolated func formatCompactCount(_ count: Int) -> String {
+    if count >= 1_000_000 {
+        return String(format: "%.1fM", Double(count) / 1_000_000.0)
+    }
+    if count >= 1_000 {
+        return String(format: "%.1fk", Double(count) / 1_000.0)
+    }
+    return "\(count)"
+}
