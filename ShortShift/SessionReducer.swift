@@ -284,3 +284,34 @@ nonisolated func applyConfigOverrides(
         )
     }
 }
+
+nonisolated struct ConfigOptionUpdate: Equatable, Sendable {
+    let configId: String
+    let value: String
+}
+
+nonisolated func orderedConfigOptionUpdates(
+    from desired: [ACPConfigOption]
+) -> [ConfigOptionUpdate] {
+    let modelOptions = desired.filter { $0.category == "model" || $0.id == "model" }
+    let otherOptions = desired.filter { $0.category != "model" && $0.id != "model" }
+    return (modelOptions + otherOptions).map {
+        ConfigOptionUpdate(configId: $0.id, value: $0.currentValue)
+    }
+}
+
+nonisolated func shouldApplyConfigOptionUpdate(
+    _ update: ConfigOptionUpdate,
+    to current: [ACPConfigOption]
+) -> Bool {
+    guard let option = current.first(where: { $0.id == update.configId }) else {
+        return false
+    }
+    if option.currentValue == update.value {
+        return false
+    }
+    if !option.options.isEmpty && !option.options.contains(where: { $0.value == update.value }) {
+        return false
+    }
+    return true
+}

@@ -326,6 +326,55 @@ struct ShortShiftTests {
         #expect(updated[1].currentValue == "auto")
     }
 
+    @Test func orderedConfigOptionUpdatesPlacesModelFirst() {
+        let desired = [
+            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "xhigh", options: []),
+            ACPConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "auto", options: []),
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-neon", options: [])
+        ]
+
+        let updates = orderedConfigOptionUpdates(from: desired)
+        #expect(updates == [
+            ConfigOptionUpdate(configId: "model", value: "gemini-4-neon"),
+            ConfigOptionUpdate(configId: "thought_level", value: "xhigh"),
+            ConfigOptionUpdate(configId: "mode", value: "auto")
+        ])
+    }
+
+    @Test func shouldApplyConfigOptionUpdateChecksCurrentValueAndAllowedChoices() {
+        let current = [
+            ACPConfigOption(
+                id: "model",
+                name: "Model",
+                category: "model",
+                type: "select",
+                currentValue: "gemini-4-carbon",
+                options: [
+                    ACPConfigChoice(value: "gemini-4-carbon", name: "Gemini 4 Carbon", description: nil),
+                    ACPConfigChoice(value: "gemini-4-neon", name: "Gemini 4 Neon", description: nil)
+                ]
+            ),
+            ACPConfigOption(
+                id: "thought_level",
+                name: "Thinking Level",
+                category: "thought_level",
+                type: "select",
+                currentValue: "medium",
+                options: [
+                    ACPConfigChoice(value: "low", name: "Low", description: nil),
+                    ACPConfigChoice(value: "medium", name: "Medium", description: nil),
+                    ACPConfigChoice(value: "high", name: "High", description: nil)
+                ]
+            )
+        ]
+
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "model", value: "gemini-4-neon"), to: current) == true)
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "model", value: "gemini-4-carbon"), to: current) == false)
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "thought_level", value: "xhigh"), to: current) == false)
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "thought_level", value: "high"), to: current) == true)
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "unknown", value: "x"), to: current) == false)
+    }
+
     @Test func acpProcessClientEndToEndRoundTrip() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -349,8 +398,8 @@ struct ShortShiftTests {
 
         let collectorTask = Task<String, Never> {
             var collected = ""
-            for await event in client.events {
-                if case .sessionUpdate(let sid, let update) = event,
+            for await envelope in client.events {
+                if case .sessionUpdate(let sid, let update) = envelope.event,
                    sid == created.sessionId,
                    case .agentMessageChunk(let chunk) = update {
                     collected += chunk
@@ -366,5 +415,87 @@ struct ShortShiftTests {
         #expect(collectedText.lowercased().contains("pong"))
 
         try await client.deleteConversation(sessionId: created.sessionId)
+    }
+
+    @Test @MainActor func newSessionAppliesDraftConfigOptionsIncludingInheritedAndModelDependentValues() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        let store = ShortShiftStore()
+        defer { store.disconnect() }
+
+        await store.connect()
+        guard case .ready = store.connectionState else {
+            Issue.record("Failed to connect to agy")
+            return
+        }
+
+        var createdSessionIds: [String] = []
+        defer {
+            let ids = createdSessionIds
+            if !ids.isEmpty, let agyPath = resolveAgyExecutablePath(
+                environment: env,
+                homeDirectory: home,
+                isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+            ) {
+                let cleanupClient = ACPProcessClient(executablePath: agyPath)
+                Task {
+                    for sid in ids {
+                        try? await cleanupClient.deleteConversation(sessionId: sid)
+                    }
+                }
+            }
+        }
+
+        // 1. Start a new draft, explicitly override model and mode, and create session.
+        store.startNewSessionDraft()
+        store.setConfigOption(configId: "model", value: "gemini-4-neon")
+        store.setConfigOption(configId: "mode", value: "auto")
+        await store.createNewSession(cwd: "/tmp")
+
+        guard let firstSession = store.activeSession else {
+            Issue.record("Expected firstSession to be created")
+            return
+        }
+        createdSessionIds.append(firstSession.sessionId)
+
+        let firstValues = Dictionary(uniqueKeysWithValues: firstSession.configOptions.map { ($0.id, $0.currentValue) })
+        #expect(firstValues["model"] == "gemini-4-neon")
+        #expect(firstValues["mode"] == "auto")
+
+        // 2. Start another draft (inherits model=gemini-4-neon, mode=auto visually without touching them),
+        //    only change thought_level to model-dependent "xhigh", and create session.
+        store.startNewSessionDraft()
+        store.setConfigOption(configId: "thought_level", value: "xhigh")
+        await store.createNewSession(cwd: "/tmp")
+
+        guard let secondSession = store.activeSession else {
+            Issue.record("Expected secondSession to be created")
+            return
+        }
+        createdSessionIds.append(secondSession.sessionId)
+
+        let secondValues = Dictionary(uniqueKeysWithValues: secondSession.configOptions.map { ($0.id, $0.currentValue) })
+        #expect(secondValues["model"] == "gemini-4-neon")
+        #expect(secondValues["thought_level"] == "xhigh")
+        #expect(secondValues["mode"] == "auto")
+
+        // Clean up synchronously before test returns
+        for sid in createdSessionIds {
+            if let summary = store.sessions.first(where: { $0.sessionId == sid }) {
+                await store.deleteSession(summary)
+            } else {
+                let dummy = ACPSessionSummary(sessionId: sid, cwd: "/tmp", title: "", updatedAt: nil)
+                await store.deleteSession(dummy)
+            }
+        }
+        createdSessionIds.removeAll()
     }
 }
