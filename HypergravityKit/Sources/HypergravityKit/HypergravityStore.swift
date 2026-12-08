@@ -49,6 +49,9 @@ final class HypergravityStore {
     private var pendingConfigOverrides: [String: String] = [:]
     private var resolvedWorkspaceRoots: [String: String] = [:]
     private var minConfigEventSequence: [String: UInt64] = [:]
+    /// agy keeps closed sessions in its `session/list` response until the ACP process restarts,
+    /// even after `agy conversations clean` removed them from disk. Hide them from the list.
+    private var deletedSessionIds: Set<String> = []
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
@@ -174,6 +177,7 @@ final class HypergravityStore {
         activeSessionId = nil
         isCreatingSession = false
         minConfigEventSequence.removeAll()
+        deletedSessionIds.removeAll()
         if let existing = client {
             Task { await existing.stop() }
         }
@@ -183,7 +187,7 @@ final class HypergravityStore {
     func refreshSessions() async {
         guard let client else { return }
         do {
-            sessions = try await client.listSessions()
+            sessions = try await client.listSessions().filter { !deletedSessionIds.contains($0.sessionId) }
             await resolveSessionWorkspaceRoots(for: sessions)
         } catch {
             // Keep existing sessions if refresh transiently fails
@@ -354,6 +358,7 @@ final class HypergravityStore {
                 try? await client.closeSession(sessionId: summary.sessionId)
             }
             try await client.deleteConversation(sessionId: summary.sessionId)
+            deletedSessionIds.insert(summary.sessionId)
             activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
             loadedSessions.removeValue(forKey: summary.sessionId)
             loadingSessionIds.remove(summary.sessionId)

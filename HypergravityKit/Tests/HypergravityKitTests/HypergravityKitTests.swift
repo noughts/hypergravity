@@ -1057,6 +1057,55 @@ struct HypergravityKitTests {
         await second.deleteSession(summary)
     }
 
+    @Test @MainActor func deletedSessionStaysOutOfSessionListAfterRefresh() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        let store = HypergravityStore()
+        defer { store.disconnect() }
+        await store.connect()
+        guard case .ready = store.connectionState else {
+            Issue.record("Failed to connect to agy")
+            return
+        }
+        store.startNewSessionDraft()
+        guard let sessionId = await store.createNewSession(cwd: "/tmp") else {
+            Issue.record("Expected session to be created")
+            return
+        }
+        // タイトル付きで session/list に載るよう、1 ターン実行する
+        store.composerText = "reply with just OK"
+        store.sendCurrentPrompt()
+        let isTurnFinished = {
+            let session = store.loadedSessions[sessionId]
+            let hasReply = session?.timeline.contains { if case .agentMessage = $0 { true } else { false } } ?? false
+            return hasReply && session?.isRunning == false
+        }
+        var waited = 0
+        while !isTurnFinished() && waited < 600 {
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        await store.refreshSessions()
+        guard let summary = store.sessions.first(where: { $0.sessionId == sessionId }) else {
+            Issue.record("Expected session to be listed")
+            return
+        }
+
+        await store.deleteSession(summary)
+        await store.refreshSessions()
+
+        #expect(!store.sessions.contains { $0.sessionId == sessionId })
+        #expect(store.loadedSessions[sessionId] == nil)
+    }
+
     @Test @MainActor func newSessionAppliesDraftConfigOptionsIncludingInheritedAndModelDependentValues() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
