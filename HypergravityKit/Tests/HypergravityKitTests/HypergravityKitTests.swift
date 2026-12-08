@@ -230,6 +230,60 @@ struct HypergravityKitTests {
         ])
     }
 
+    @Test func splitMarkdownBlocksParsesGFMTablesWithAlignmentsAndInlinePipes() {
+        let md = """
+        取りうる選択肢
+        | 案 | 内容 | メリット | デメリット |
+        |:---|:---:|---:|---|
+        | A. `agy conversations clean` で削除 | `a | b` | a \\| b | 完全削除 |
+        | B. 非表示リスト | ローカル保存 | 復元可能 |
+        補足テキスト
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .prose("取りうる選択肢"),
+            .table(MarkdownTable(
+                headers: ["案", "内容", "メリット", "デメリット"],
+                alignments: [.leading, .center, .trailing, .leading],
+                rows: [
+                    ["A. `agy conversations clean` で削除", "`a | b`", "a | b", "完全削除"],
+                    ["B. 非表示リスト", "ローカル保存", "復元可能", ""]
+                ]
+            )),
+            .prose("補足テキスト")
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesTablesWithoutOuterPipesAndIgnoresNonTables() {
+        let md = """
+        Col 1 | Col 2
+        --- | ---:
+        Left | Right
+
+        Title
+        ---
+        ```markdown
+        | a | b |
+        |---|---|
+        | 1 | 2 |
+        ```
+        | mismatched | columns |
+        |---|
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .table(MarkdownTable(
+                headers: ["Col 1", "Col 2"],
+                alignments: [.leading, .trailing],
+                rows: [["Left", "Right"]]
+            )),
+            .prose("Title"),
+            .thematicBreak,
+            .code(language: "markdown", content: "| a | b |\n|---|---|\n| 1 | 2 |"),
+            .prose("| mismatched | columns |\n|---|")
+        ])
+    }
+
     @Test func recentWorkspaceDirectoriesDeduplicatesAndPreservesOrder() {
         let sessions = [
             ACPSessionSummary(sessionId: "1", cwd: "/Users/me/wanderland", title: "A", updatedAt: nil),

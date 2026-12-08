@@ -125,6 +125,8 @@ private struct AgentMessageView: View {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
                         )
+                    case .table(let table):
+                        MarkdownTableView(table: table)
                     }
                 }
             }
@@ -134,24 +136,103 @@ private struct AgentMessageView: View {
         }
     }
 
-    private func inlineMarkdownText(_ source: String) -> Text {
-        if let attributed = try? AttributedString(
-            markdown: source,
-            options: AttributedString.MarkdownParsingOptions(
-                interpretedSyntax: .inlineOnlyPreservingWhitespace
-            )
-        ) {
-            return Text(attributed)
-        }
-        return Text(source)
-    }
-
     private func headingFont(for level: Int) -> Font {
         switch level {
         case 1: return .title.bold()
         case 2: return .title2.bold()
         case 3: return .title3.weight(.semibold)
         default: return .body.bold()
+        }
+    }
+}
+
+private func inlineMarkdownText(_ source: String) -> Text {
+    if let attributed = try? AttributedString(
+        markdown: source,
+        options: AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+    ) {
+        return Text(attributed)
+    }
+    return Text(source)
+}
+
+private struct MarkdownTableView: View {
+    let table: MarkdownTable
+
+    var body: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow(alignment: .top) {
+                ForEach(Array(table.headers.enumerated()), id: \.offset) { colIndex, header in
+                    cellView(
+                        text: header,
+                        alignment: alignment(at: colIndex),
+                        isHeader: true,
+                        background: Color.primary.opacity(0.05)
+                    )
+                }
+            }
+
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIndex, row in
+                Divider()
+                    .gridCellUnsizedAxes(.horizontal)
+
+                GridRow(alignment: .top) {
+                    ForEach(Array(row.enumerated()), id: \.offset) { colIndex, cell in
+                        cellView(
+                            text: cell,
+                            alignment: alignment(at: colIndex),
+                            isHeader: false,
+                            background: rowIndex.isMultiple(of: 2) ? .clear : Color.primary.opacity(0.02)
+                        )
+                    }
+                }
+            }
+        }
+        .background(Color.primary.opacity(0.02))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+    }
+
+    private func alignment(at index: Int) -> MarkdownTableAlignment {
+        guard table.alignments.indices.contains(index) else { return .leading }
+        return table.alignments[index]
+    }
+
+    @ViewBuilder
+    private func cellView(
+        text: String,
+        alignment: MarkdownTableAlignment,
+        isHeader: Bool,
+        background: Color
+    ) -> some View {
+        inlineMarkdownText(text)
+            .font(isHeader ? .callout.weight(.semibold) : .callout)
+            .multilineTextAlignment(textAlignment(for: alignment))
+            .textSelection(.enabled)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: frameAlignment(for: alignment))
+            .background(background)
+    }
+
+    private func frameAlignment(for alignment: MarkdownTableAlignment) -> Alignment {
+        switch alignment {
+        case .leading: return .topLeading
+        case .center: return .top
+        case .trailing: return .topTrailing
+        }
+    }
+
+    private func textAlignment(for alignment: MarkdownTableAlignment) -> TextAlignment {
+        switch alignment {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
         }
     }
 }
@@ -500,11 +581,24 @@ struct PermissionRequestCardView: View {
 
 // MARK: - Lightweight Markdown Block Splitter
 
+nonisolated enum MarkdownTableAlignment: Equatable, Sendable {
+    case leading
+    case center
+    case trailing
+}
+
+nonisolated struct MarkdownTable: Equatable, Sendable {
+    let headers: [String]
+    let alignments: [MarkdownTableAlignment]
+    let rows: [[String]]
+}
+
 nonisolated enum MarkdownBlock: Equatable, Sendable {
     case heading(level: Int, text: String)
     case thematicBreak
     case prose(String)
     case code(language: String, content: String)
+    case table(MarkdownTable)
 }
 
 nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
@@ -522,7 +616,12 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
         proseLines.removeAll()
     }
 
-    for line in markdown.components(separatedBy: "\n") {
+    let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+    let lines = normalized.components(separatedBy: "\n")
+    var index = 0
+
+    while index < lines.count {
+        let line = lines[index]
         if line.hasPrefix("```") {
             if inCodeBlock {
                 blocks.append(.code(language: codeLanguage, content: codeLines.joined(separator: "\n")))
@@ -534,16 +633,52 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
                 codeLanguage = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                 inCodeBlock = true
             }
+            index += 1
         } else if inCodeBlock {
             codeLines.append(line)
+            index += 1
+        } else if index + 1 < lines.count,
+                  let (headers, alignments) = parseMarkdownTableHeader(
+                    headerLine: line,
+                    separatorLine: lines[index + 1]
+                  ) {
+            flushProse()
+            index += 2
+            var rows: [[String]] = []
+            while index < lines.count {
+                let rowLine = lines[index]
+                let trimmed = rowLine.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty
+                    || rowLine.hasPrefix("```")
+                    || parseMarkdownHeading(rowLine) != nil
+                    || isThematicBreak(rowLine)
+                    || !rowLine.contains("|") {
+                    break
+                }
+                let rawCells = splitMarkdownTableCells(rowLine)
+                let normalizedRow: [String]
+                if rawCells.count < headers.count {
+                    normalizedRow = rawCells + Array(repeating: "", count: headers.count - rawCells.count)
+                } else if rawCells.count > headers.count {
+                    normalizedRow = Array(rawCells.prefix(headers.count))
+                } else {
+                    normalizedRow = rawCells
+                }
+                rows.append(normalizedRow)
+                index += 1
+            }
+            blocks.append(.table(MarkdownTable(headers: headers, alignments: alignments, rows: rows)))
         } else if let heading = parseMarkdownHeading(line) {
             flushProse()
             blocks.append(.heading(level: heading.level, text: heading.text))
+            index += 1
         } else if isThematicBreak(line) {
             flushProse()
             blocks.append(.thematicBreak)
+            index += 1
         } else {
             proseLines.append(line)
+            index += 1
         }
     }
 
@@ -554,6 +689,132 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
     }
 
     return blocks
+}
+
+private nonisolated func parseMarkdownTableHeader(
+    headerLine: String,
+    separatorLine: String
+) -> (headers: [String], alignments: [MarkdownTableAlignment])? {
+    let trimmedHeader = headerLine.trimmingCharacters(in: .whitespaces)
+    guard !trimmedHeader.isEmpty,
+          headerLine.contains("|") || separatorLine.contains("|"),
+          parseMarkdownHeading(headerLine) == nil,
+          !isThematicBreak(headerLine) else {
+        return nil
+    }
+    guard let alignments = parseMarkdownTableAlignments(separatorLine), !alignments.isEmpty else {
+        return nil
+    }
+    let headers = splitMarkdownTableCells(headerLine)
+    guard headers.count == alignments.count else {
+        return nil
+    }
+    return (headers, alignments)
+}
+
+private nonisolated func parseMarkdownTableAlignments(_ line: String) -> [MarkdownTableAlignment]? {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty, trimmed.contains("-") else { return nil }
+    let cells = splitMarkdownTableCells(trimmed)
+    guard !cells.isEmpty else { return nil }
+
+    var alignments: [MarkdownTableAlignment] = []
+    alignments.reserveCapacity(cells.count)
+
+    for cell in cells {
+        var slice = Substring(cell)
+        let leadingColon = slice.first == ":"
+        if leadingColon {
+            slice = slice.dropFirst()
+        }
+        let trailingColon = slice.last == ":"
+        if trailingColon {
+            slice = slice.dropLast()
+        }
+        guard !slice.isEmpty, slice.allSatisfy({ $0 == "-" }) else {
+            return nil
+        }
+        if leadingColon && trailingColon {
+            alignments.append(.center)
+        } else if trailingColon {
+            alignments.append(.trailing)
+        } else {
+            alignments.append(.leading)
+        }
+    }
+
+    return alignments
+}
+
+private nonisolated func splitMarkdownTableCells(_ line: String) -> [String] {
+    var content = Substring(line.trimmingCharacters(in: .whitespaces))
+    if content.first == "|" {
+        content = content.dropFirst()
+    }
+    if content.last == "|" {
+        // Only strip trailing pipe when not escaped by an odd number of backslashes.
+        var backslashCount = 0
+        var cursor = content.index(before: content.endIndex)
+        while cursor > content.startIndex {
+            let prev = content.index(before: cursor)
+            if content[prev] == "\\" {
+                backslashCount += 1
+                cursor = prev
+            } else {
+                break
+            }
+        }
+        if backslashCount.isMultiple(of: 2) {
+            content = content.dropLast()
+        }
+    }
+
+    var cells: [String] = []
+    var current = ""
+    var codeFenceTicks = 0
+    var idx = content.startIndex
+
+    while idx < content.endIndex {
+        let ch = content[idx]
+        if ch == "`" {
+            var tickEnd = idx
+            var tickCount = 0
+            while tickEnd < content.endIndex && content[tickEnd] == "`" {
+                tickCount += 1
+                tickEnd = content.index(after: tickEnd)
+            }
+            if codeFenceTicks == 0 {
+                codeFenceTicks = tickCount
+            } else if codeFenceTicks == tickCount {
+                codeFenceTicks = 0
+            }
+            current.append(contentsOf: content[idx..<tickEnd])
+            idx = tickEnd
+            continue
+        }
+
+        if codeFenceTicks == 0 && ch == "\\" {
+            let nextIdx = content.index(after: idx)
+            if nextIdx < content.endIndex && content[nextIdx] == "|" {
+                current.append("|")
+                idx = content.index(after: nextIdx)
+                continue
+            }
+        }
+
+        if codeFenceTicks == 0 && ch == "|" {
+            cells.append(current.trimmingCharacters(in: .whitespaces))
+            current.removeAll(keepingCapacity: true)
+            idx = content.index(after: idx)
+            continue
+        }
+
+        current.append(ch)
+        idx = content.index(after: idx)
+    }
+
+    cells.append(current.trimmingCharacters(in: .whitespaces))
+    return cells
 }
 
 private nonisolated func parseMarkdownHeading(_ line: String) -> (level: Int, text: String)? {
