@@ -82,6 +82,11 @@ struct ContentView: View {
                                         .font(.callout)
                                         .foregroundStyle(.orange)
                                         .help("Permission required")
+                                } else if !loadedState.pendingElicitations.isEmpty {
+                                    Image(systemName: "questionmark.bubble.fill")
+                                        .font(.callout)
+                                        .foregroundStyle(.blue)
+                                        .help("Input required")
                                 } else if loadedState.isRunning {
                                     ProgressView()
                                         .controlSize(.mini)
@@ -190,11 +195,16 @@ struct ContentView: View {
                 sessionHeader(session: session)
                 Divider()
                 timelineView(session: session)
-                if !session.pendingPermissions.isEmpty {
+                if !session.pendingPermissions.isEmpty || !session.pendingElicitations.isEmpty {
                     VStack(spacing: 8) {
                         ForEach(session.pendingPermissions) { request in
                             PermissionRequestCardView(request: request) { optionId in
                                 store.respondToPermission(request, optionId: optionId)
+                            }
+                        }
+                        ForEach(session.pendingElicitations) { request in
+                            ElicitationCardView(request: request) { response in
+                                store.respondToElicitation(request, response: response)
                             }
                         }
                     }

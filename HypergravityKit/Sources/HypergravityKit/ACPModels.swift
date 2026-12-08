@@ -360,6 +360,7 @@ nonisolated enum ACPSessionUpdate: Equatable, Sendable {
 nonisolated enum ACPIncomingMessage: Equatable, Sendable {
     case response(id: JSONRPCID, result: JSONValue?, error: ACPRPCError?)
     case permissionRequest(ACPPermissionRequest)
+    case elicitationRequest(ACPElicitationRequest)
     case sessionUpdate(sessionId: String, update: ACPSessionUpdate)
     case unknown
 }
@@ -389,6 +390,10 @@ nonisolated func parseACPMessage(from data: Data) -> ACPIncomingMessage? {
         if method == "session/request_permission",
            let params = envelope.params?.objectValue {
             return parsePermissionRequest(id: id, params: params).map { .permissionRequest($0) } ?? .unknown
+        }
+        if method == "elicitation/create",
+           let params = envelope.params?.objectValue {
+            return parseElicitationRequest(id: id, params: params).map { .elicitationRequest($0) } ?? .unknown
         }
         return .unknown
     }

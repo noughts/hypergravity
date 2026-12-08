@@ -372,6 +372,22 @@
         }
       }
     },
+    "Decline" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decline"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拒否"
+          }
+        }
+      }
+    },
     "Delete Conversation" : {
       "localizations" : {
         "en" : {
@@ -715,6 +731,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "入力"
+          }
+        }
+      }
+    },
+    "Input required" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Input required"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力が必要"
           }
         }
       }
@@ -1077,6 +1109,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "生成を停止"
+          }
+        }
+      }
+    },
+    "Submit" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Submit"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信"
           }
         }
       }

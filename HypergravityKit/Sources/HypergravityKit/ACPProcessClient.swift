@@ -50,6 +50,7 @@ nonisolated struct ACPSessionCreatedResult: Sendable {
 nonisolated enum ACPEvent: Sendable {
     case sessionUpdate(sessionId: String, update: ACPSessionUpdate, receivedAt: Date?)
     case permissionRequest(ACPPermissionRequest)
+    case elicitationRequest(ACPElicitationRequest)
     case terminated(code: Int32, stderr: String)
 }
 
@@ -206,7 +207,9 @@ actor ACPProcessClient {
     func initialize() async throws -> ACPInitializeResult {
         let params: JSONValue = .object([
             "protocolVersion": .number(1),
-            "clientCapabilities": .object([:]),
+            "clientCapabilities": .object([
+                "elicitation": .object(["form": .object([:])])
+            ]),
             "clientInfo": .object([
                 "name": .string("Hypergravity"),
                 "version": .string("1.0")
@@ -316,17 +319,16 @@ actor ACPProcessClient {
     }
 
     func respondToPermission(requestID: JSONRPCID, optionId: String) throws {
-        let payload: [String: JSONValue] = [
-            "jsonrpc": .string("2.0"),
-            "id": jsonRPCIDValue(requestID),
-            "result": .object([
-                "outcome": .object([
-                    "outcome": .string("selected"),
-                    "optionId": .string(optionId)
-                ])
+        try writeResponse(id: requestID, result: .object([
+            "outcome": .object([
+                "outcome": .string("selected"),
+                "optionId": .string(optionId)
             ])
-        ]
-        try writeJSONLine(.object(payload))
+        ]))
+    }
+
+    func respondToElicitation(requestID: JSONRPCID, response: ElicitationResponse) throws {
+        try writeResponse(id: requestID, result: encodeElicitationResult(response))
     }
 
     func deleteConversation(sessionId: String) async throws {
@@ -396,6 +398,14 @@ actor ACPProcessClient {
         try writeJSONLine(payload)
     }
 
+    private func writeResponse(id: JSONRPCID, result: JSONValue) throws {
+        try writeJSONLine(.object([
+            "jsonrpc": .string("2.0"),
+            "id": jsonRPCIDValue(id),
+            "result": result
+        ]))
+    }
+
     private func writeJSONLine(_ value: JSONValue) throws {
         guard let stdinHandle else {
             throw ACPClientError.processNotRunning
@@ -419,6 +429,9 @@ actor ACPProcessClient {
 
         case .permissionRequest(let request):
             yieldEvent(.permissionRequest(request))
+
+        case .elicitationRequest(let request):
+            yieldEvent(.elicitationRequest(request))
 
         case .sessionUpdate(let sessionId, let update):
             let receivedAt: Date? = loadRequestSessions.values.contains(sessionId) ? nil : Date()

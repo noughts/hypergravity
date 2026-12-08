@@ -353,6 +353,7 @@ final class HypergravityStore {
                         availableCommands: updated.availableCommands,
                         usage: updated.usage,
                         pendingPermissions: updated.pendingPermissions,
+                        pendingElicitations: updated.pendingElicitations,
                         isRunning: updated.isRunning,
                         errorMessage: updated.errorMessage,
                         gitBranch: updated.gitBranch,
@@ -457,6 +458,7 @@ final class HypergravityStore {
                 if let current = self.loadedSessions[sessionId] {
                     self.loadedSessions[sessionId] = current.updating(
                         pendingPermissions: [],
+                        pendingElicitations: [],
                         isRunning: false
                     )
                 }
@@ -469,6 +471,9 @@ final class HypergravityStore {
 
     func cancelActiveTurn() {
         guard let client, let sessionId = activeSessionId else { return }
+        for request in loadedSessions[sessionId]?.pendingElicitations ?? [] {
+            respondToElicitation(request, response: .cancel)
+        }
         Task {
             try? await client.cancelSession(sessionId: sessionId)
         }
@@ -509,6 +514,20 @@ final class HypergravityStore {
         Task {
             do {
                 try await client.respondToPermission(requestID: request.requestID, optionId: optionId)
+            } catch {
+                setSessionError(error.localizedDescription, for: request.sessionId)
+            }
+        }
+    }
+
+    func respondToElicitation(_ request: ACPElicitationRequest, response: ElicitationResponse) {
+        guard let client else { return }
+        if let current = loadedSessions[request.sessionId] {
+            loadedSessions[request.sessionId] = removeElicitationRequest(id: request.id, from: current)
+        }
+        Task {
+            do {
+                try await client.respondToElicitation(requestID: request.requestID, response: response)
             } catch {
                 setSessionError(error.localizedDescription, for: request.sessionId)
             }
@@ -675,12 +694,21 @@ final class HypergravityStore {
             guard let current = loadedSessions[request.sessionId] else { return }
             loadedSessions[request.sessionId] = appendPermissionRequest(request, to: current)
 
+        case .elicitationRequest(let request):
+            // 表示先のセッションがない（request スコープなど）場合は、ユーザーが応答できないので cancel を返す
+            guard let current = loadedSessions[request.sessionId] else {
+                respondToElicitation(request, response: .cancel)
+                return
+            }
+            loadedSessions[request.sessionId] = appendElicitationRequest(request, to: current)
+
         case .terminated(let code, let stderr):
             let message = ACPClientError.processTerminated(code: code, stderr: stderr).localizedDescription
             connectionState = .failed(message)
             for (sessionId, current) in loadedSessions {
                 loadedSessions[sessionId] = current.updating(
                     pendingPermissions: [],
+                    pendingElicitations: [],
                     isRunning: false,
                     errorMessage: .some(message)
                 )

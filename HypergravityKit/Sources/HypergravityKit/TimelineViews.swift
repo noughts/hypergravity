@@ -612,6 +612,135 @@ struct PermissionRequestCardView: View {
     }
 }
 
+struct ElicitationCardView: View {
+    let request: ACPElicitationRequest
+    let onRespond: (ElicitationResponse) -> Void
+    @State private var inputs: [String: JSONValue]
+
+    init(request: ACPElicitationRequest, onRespond: @escaping (ElicitationResponse) -> Void) {
+        self.request = request
+        self.onRespond = onRespond
+        _inputs = State(initialValue: initialElicitationInputs(for: request.fields))
+    }
+
+    private var content: [String: JSONValue]? {
+        elicitationContent(fields: request.fields, inputs: inputs)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "questionmark.bubble.fill")
+                    .foregroundStyle(.blue)
+                Text(request.message)
+                    .font(.title3.weight(.semibold))
+                    .textSelection(.enabled)
+                Spacer()
+            }
+
+            ForEach(request.fields) { field in
+                fieldView(field)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Decline") {
+                    onRespond(.decline)
+                }
+                .buttonStyle(.bordered)
+                Button("Submit") {
+                    if let content { onRespond(.accept(content)) }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(content == nil)
+            }
+        }
+        .padding(12)
+        .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.blue.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func fieldView(_ field: ElicitationField) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch field.kind {
+            case .boolean:
+                Toggle(field.label, isOn: boolBinding(field.name))
+                    .toggleStyle(.checkbox)
+            case .text, .number:
+                fieldLabel(field)
+                TextField(field.label, text: textBinding(field.name))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+            case .singleSelect(let options):
+                fieldLabel(field)
+                Picker(field.label, selection: selectionBinding(field.name)) {
+                    ForEach(options) { option in
+                        Text(option.title).tag(Optional(option.value))
+                    }
+                }
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+            case .multiSelect(let options):
+                fieldLabel(field)
+                ForEach(options) { option in
+                    Toggle(option.title, isOn: multiSelectionBinding(field.name, value: option.value))
+                        .toggleStyle(.checkbox)
+                }
+            }
+            if let description = field.description, !description.isEmpty {
+                Text(description)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// 表示名のない 1 項目だけのフォームでは、質問文が見出しを兼ねるので項目名は出さない
+    @ViewBuilder
+    private func fieldLabel(_ field: ElicitationField) -> some View {
+        if request.fields.count > 1 || field.title != nil {
+            Text(field.isRequired ? "\(field.label) *" : field.label)
+                .font(.body.weight(.medium))
+        }
+    }
+
+    private func textBinding(_ name: String) -> Binding<String> {
+        Binding(
+            get: { inputs[name]?.stringValue ?? "" },
+            set: { inputs[name] = .string($0) }
+        )
+    }
+
+    private func boolBinding(_ name: String) -> Binding<Bool> {
+        Binding(
+            get: { inputs[name]?.boolValue ?? false },
+            set: { inputs[name] = .bool($0) }
+        )
+    }
+
+    private func selectionBinding(_ name: String) -> Binding<String?> {
+        Binding(
+            get: { inputs[name]?.stringValue },
+            set: { inputs[name] = $0.map(JSONValue.string) }
+        )
+    }
+
+    private func multiSelectionBinding(_ name: String, value: String) -> Binding<Bool> {
+        Binding(
+            get: { inputs[name]?.arrayValue?.contains(.string(value)) ?? false },
+            set: { isOn in
+                let others = (inputs[name]?.arrayValue ?? []).filter { $0 != .string(value) }
+                inputs[name] = .array(isOn ? others + [.string(value)] : others)
+            }
+        )
+    }
+}
+
 // MARK: - Lightweight Markdown Block Splitter
 
 nonisolated enum MarkdownTableAlignment: Equatable, Sendable {
