@@ -34,6 +34,7 @@ final class ShortShiftStore {
     private var cachedConfigOptions: [ACPConfigOption] = []
     private var pendingConfigOverrides: [String: String] = [:]
     private var resolvedWorkspaceRoots: [String: String] = [:]
+    private var minConfigEventSequence: [String: UInt64] = [:]
 
     init() {
         let savedPath = UserDefaults.standard.string(forKey: "ShortShift.selectedWorkspacePath")
@@ -120,6 +121,7 @@ final class ShortShiftStore {
         eventLoopTask = nil
         workspaceInspectionTask?.cancel()
         workspaceInspectionTask = nil
+        minConfigEventSequence.removeAll()
         if let existing = client {
             Task { await existing.stop() }
         }
@@ -158,6 +160,7 @@ final class ShortShiftStore {
     func createNewSession(cwd: String? = nil) async {
         guard let client else { return }
         let baseCwd = cwd ?? selectedWorkspacePath
+        let desiredConfigOptions = draftConfigOptions
         draftErrorMessage = nil
         isLoadingSession = true
         defer { isLoadingSession = false }
@@ -182,24 +185,25 @@ final class ShortShiftStore {
 
             let created = try await client.newSession(cwd: targetCwd)
             var configOptions = created.configOptions
+
+            for update in orderedConfigOptionUpdates(from: desiredConfigOptions) {
+                guard shouldApplyConfigOptionUpdate(update, to: configOptions) else {
+                    continue
+                }
+                if let updated = try? await client.setConfigOption(
+                    sessionId: created.sessionId,
+                    configId: update.configId,
+                    value: update.value
+                ), !updated.isEmpty {
+                    configOptions = updated
+                }
+            }
+
+            pendingConfigOverrides = [:]
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
             }
-
-            if !pendingConfigOverrides.isEmpty {
-                let overrides = pendingConfigOverrides
-                pendingConfigOverrides = [:]
-                for (configId, value) in overrides {
-                    if let updated = try? await client.setConfigOption(
-                        sessionId: created.sessionId,
-                        configId: configId,
-                        value: value
-                    ), !updated.isEmpty {
-                        configOptions = updated
-                        cachedConfigOptions = updated
-                    }
-                }
-            }
+            minConfigEventSequence[created.sessionId] = await client.currentEventSequence()
 
             activeSession = SessionState(
                 sessionId: created.sessionId,
@@ -361,6 +365,7 @@ final class ShortShiftStore {
                     configId: configId,
                     value: value
                 )
+                minConfigEventSequence[sessionId] = await client.currentEventSequence()
                 if !updated.isEmpty {
                     cachedConfigOptions = updated
                 }
@@ -426,21 +431,32 @@ final class ShortShiftStore {
     private func startEventLoop(for client: ACPProcessClient) {
         eventLoopTask?.cancel()
         eventLoopTask = Task { [weak self] in
-            for await event in client.events {
+            for await envelope in client.events {
                 guard let self else { return }
-                self.handleEvent(event)
+                self.handleEvent(envelope)
             }
         }
     }
 
-    private func handleEvent(_ event: ACPEvent) {
-        switch event {
+    private func handleEvent(_ envelope: ACPEventEnvelope) {
+        switch envelope.event {
         case .sessionUpdate(let sessionId, let update):
             if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
                 cachedSlashCommands = commands
             }
             guard let current = activeSession, current.sessionId == sessionId else { return }
+            if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
+                switch update {
+                case .configOptionUpdate, .currentModeUpdate:
+                    return
+                default:
+                    break
+                }
+            }
             activeSession = applySessionUpdate(update, to: current)
+            if case .configOptionUpdate(let options) = update, !options.isEmpty {
+                cachedConfigOptions = options
+            }
 
             if case .sessionInfoUpdate(let newTitle) = update,
                let newTitle,
