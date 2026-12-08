@@ -1,10 +1,11 @@
 import AppKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 enum ConnectionState: Equatable {
     case connecting
-    case ready(serverName: String, serverVersion: String)
+    case ready(serverName: String, serverVersion: String, promptCapabilities: ACPPromptCapabilities)
     case failed(String)
 }
 
@@ -24,6 +25,7 @@ final class ShortShiftStore {
     }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var composerText: String = ""
+    var composerImages: [ACPImageContent] = []
     var draftErrorMessage: String?
 
     private var isCreatingSession: Bool = false
@@ -36,6 +38,7 @@ final class ShortShiftStore {
     private var cachedConfigOptions: [ACPConfigOption] = []
     private var pendingConfigOverrides: [String: String] = [:]
     private var resolvedWorkspaceRoots: [String: String] = [:]
+    private var minConfigEventSequence: [String: UInt64] = [:]
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
@@ -91,6 +94,13 @@ final class ShortShiftStore {
         applyConfigOverrides(cachedConfigOptions, overrides: pendingConfigOverrides)
     }
 
+    var supportsImagePrompt: Bool {
+        if case .ready(_, _, let promptCapabilities) = connectionState {
+            return promptCapabilities.image
+        }
+        return false
+    }
+
     func connect() async {
         disconnect()
         connectionState = .connecting
@@ -115,7 +125,8 @@ final class ShortShiftStore {
             let initResult = try await newClient.initialize()
             connectionState = .ready(
                 serverName: initResult.serverName,
-                serverVersion: initResult.serverVersion
+                serverVersion: initResult.serverVersion,
+                promptCapabilities: initResult.promptCapabilities
             )
             await refreshSessions()
             if activeSession == nil, let latest = sessions.first {
@@ -139,6 +150,7 @@ final class ShortShiftStore {
         loadingSessionIds.removeAll()
         activeSessionId = nil
         isCreatingSession = false
+        minConfigEventSequence.removeAll()
         if let existing = client {
             Task { await existing.stop() }
         }
@@ -178,6 +190,7 @@ final class ShortShiftStore {
     func createNewSession(cwd: String? = nil) async -> String? {
         guard let client else { return nil }
         let baseCwd = cwd ?? selectedWorkspacePath
+        let desiredConfigOptions = draftConfigOptions
         draftErrorMessage = nil
         isCreatingSession = true
         defer { isCreatingSession = false }
@@ -202,24 +215,25 @@ final class ShortShiftStore {
 
             let created = try await client.newSession(cwd: targetCwd)
             var configOptions = created.configOptions
+
+            for update in orderedConfigOptionUpdates(from: desiredConfigOptions) {
+                guard shouldApplyConfigOptionUpdate(update, to: configOptions) else {
+                    continue
+                }
+                if let updated = try? await client.setConfigOption(
+                    sessionId: created.sessionId,
+                    configId: update.configId,
+                    value: update.value
+                ), !updated.isEmpty {
+                    configOptions = updated
+                }
+            }
+
+            pendingConfigOverrides = [:]
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
             }
-
-            if !pendingConfigOverrides.isEmpty {
-                let overrides = pendingConfigOverrides
-                pendingConfigOverrides = [:]
-                for (configId, value) in overrides {
-                    if let updated = try? await client.setConfigOption(
-                        sessionId: created.sessionId,
-                        configId: configId,
-                        value: value
-                    ), !updated.isEmpty {
-                        configOptions = updated
-                        cachedConfigOptions = updated
-                    }
-                }
-            }
+            minConfigEventSequence[created.sessionId] = await client.currentEventSequence()
 
             loadedSessions[created.sessionId] = SessionState(
                 sessionId: created.sessionId,
@@ -315,6 +329,7 @@ final class ShortShiftStore {
             activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
             loadedSessions.removeValue(forKey: summary.sessionId)
             loadingSessionIds.remove(summary.sessionId)
+            minConfigEventSequence.removeValue(forKey: summary.sessionId)
             sessions.removeAll { $0.sessionId == summary.sessionId }
             if activeSessionId == summary.sessionId {
                 startNewSessionDraft()
@@ -329,9 +344,11 @@ final class ShortShiftStore {
 
     func sendCurrentPrompt() {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let client else { return }
+        let imagesToSend = supportsImagePrompt ? composerImages : []
+        guard (!trimmed.isEmpty || !imagesToSend.isEmpty), let client else { return }
         if activeSession?.isRunning == true { return }
         composerText = ""
+        composerImages = []
 
         let initialSessionId = activeSessionId
 
@@ -350,6 +367,9 @@ final class ShortShiftStore {
                 if self.composerText.isEmpty {
                     self.composerText = trimmed
                 }
+                if self.composerImages.isEmpty {
+                    self.composerImages = imagesToSend
+                }
                 return
             }
 
@@ -361,7 +381,8 @@ final class ShortShiftStore {
 
                 let userItem = TimelineItem.userMessage(
                     id: "user-\(UUID().uuidString)",
-                    text: trimmed
+                    text: trimmed,
+                    images: imagesToSend
                 )
                 self.loadedSessions[sessionId] = session.updating(
                     timeline: session.timeline + [userItem],
@@ -370,7 +391,11 @@ final class ShortShiftStore {
                 )
 
                 do {
-                    try await client.sendPrompt(sessionId: sessionId, text: trimmed)
+                    try await client.sendPrompt(
+                        sessionId: sessionId,
+                        text: trimmed,
+                        images: imagesToSend
+                    )
                 } catch {
                     self.appendError(error.localizedDescription, for: sessionId)
                 }
@@ -408,6 +433,7 @@ final class ShortShiftStore {
                     configId: configId,
                     value: value
                 )
+                minConfigEventSequence[sessionId] = await client.currentEventSequence()
                 if !updated.isEmpty {
                     cachedConfigOptions = updated
                 }
@@ -454,26 +480,86 @@ final class ShortShiftStore {
         composerText = "/\(command.name) "
     }
 
+    func addComposerImages(_ images: [ACPImageContent]) {
+        guard supportsImagePrompt, !images.isEmpty else { return }
+        composerImages.append(contentsOf: images)
+    }
+
+    func removeComposerImage(id: String) {
+        composerImages.removeAll { $0.id == id }
+    }
+
+    func chooseImages() {
+        guard supportsImagePrompt else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "Attach"
+
+        if panel.runModal() == .OK {
+            let loaded = panel.urls.compactMap { loadImageAttachment(fromFileURL: $0) }
+            addComposerImages(loaded)
+        }
+    }
+
+    @discardableResult
+    func pasteImagesFromPasteboard(_ pasteboard: NSPasteboard = .general) -> Bool {
+        guard supportsImagePrompt else { return false }
+        let images = extractImagesFromPasteboard(pasteboard)
+        guard !images.isEmpty else { return false }
+        addComposerImages(images)
+        return true
+    }
+
+    func handleDroppedImageProviders(_ providers: [NSItemProvider]) -> Bool {
+        guard supportsImagePrompt, !providers.isEmpty else { return false }
+        let hasSupported = providers.contains {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        }
+        guard hasSupported else { return false }
+
+        Task { [weak self] in
+            let loaded = await loadImagesFromItemProviders(providers)
+            guard let self, !loaded.isEmpty else { return }
+            self.addComposerImages(loaded)
+        }
+        return true
+    }
+
     // MARK: - Event Handling
 
     private func startEventLoop(for client: ACPProcessClient) {
         eventLoopTask?.cancel()
         eventLoopTask = Task { [weak self] in
-            for await event in client.events {
+            for await envelope in client.events {
                 guard let self else { return }
-                self.handleEvent(event)
+                self.handleEvent(envelope)
             }
         }
     }
 
-    private func handleEvent(_ event: ACPEvent) {
-        switch event {
+    private func handleEvent(_ envelope: ACPEventEnvelope) {
+        switch envelope.event {
         case .sessionUpdate(let sessionId, let update):
             if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
                 cachedSlashCommands = commands
             }
             if let current = loadedSessions[sessionId] {
+                if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
+                    switch update {
+                    case .configOptionUpdate, .currentModeUpdate:
+                        return
+                    default:
+                        break
+                    }
+                }
                 loadedSessions[sessionId] = applySessionUpdate(update, to: current)
+                if case .configOptionUpdate(let options) = update, !options.isEmpty {
+                    cachedConfigOptions = options
+                }
             }
 
             if case .sessionInfoUpdate(let newTitle) = update,

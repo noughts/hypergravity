@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
-    case userMessage(id: String, text: String)
+    case userMessage(id: String, text: String, images: [ACPImageContent] = [])
     case agentMessage(id: String, text: String)
     case agentThought(id: String, text: String)
     case toolCall(ToolCallState)
@@ -10,7 +10,7 @@ nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
 
     var id: String {
         switch self {
-        case .userMessage(let id, _): return id
+        case .userMessage(let id, _, _): return id
         case .agentMessage(let id, _): return id
         case .agentThought(let id, _): return id
         case .toolCall(let state): return "tool-\(state.toolCallId)"
@@ -124,12 +124,29 @@ nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: Sessio
     var usage = state.usage
 
     switch update {
-    case .userMessageChunk(let chunk):
-        guard !chunk.isEmpty else { return state }
-        if case .userMessage(let id, let existing) = timeline.last {
-            timeline[timeline.count - 1] = .userMessage(id: id, text: existing + chunk)
-        } else {
-            timeline.append(.userMessage(id: "user-\(timeline.count)", text: chunk))
+    case .userMessageChunk(let block):
+        switch block {
+        case .text(let chunk):
+            guard !chunk.isEmpty else { return state }
+            if case .userMessage(let id, let existingText, let existingImages) = timeline.last {
+                timeline[timeline.count - 1] = .userMessage(
+                    id: id,
+                    text: existingText + chunk,
+                    images: existingImages
+                )
+            } else {
+                timeline.append(.userMessage(id: "user-\(timeline.count)", text: chunk, images: []))
+            }
+        case .image(let image):
+            if case .userMessage(let id, let existingText, let existingImages) = timeline.last {
+                timeline[timeline.count - 1] = .userMessage(
+                    id: id,
+                    text: existingText,
+                    images: existingImages + [image]
+                )
+            } else {
+                timeline.append(.userMessage(id: "user-\(timeline.count)", text: "", images: [image]))
+            }
         }
 
     case .agentMessageChunk(let chunk):
@@ -336,4 +353,44 @@ nonisolated func applyConfigOverrides(
             options: option.options
         )
     }
+}
+
+nonisolated func canSendPrompt(
+    isReady: Bool,
+    text: String,
+    images: [ACPImageContent]
+) -> Bool {
+    guard isReady else { return false }
+    return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty
+}
+
+nonisolated struct ConfigOptionUpdate: Equatable, Sendable {
+    let configId: String
+    let value: String
+}
+
+nonisolated func orderedConfigOptionUpdates(
+    from desired: [ACPConfigOption]
+) -> [ConfigOptionUpdate] {
+    let modelOptions = desired.filter { $0.category == "model" || $0.id == "model" }
+    let otherOptions = desired.filter { $0.category != "model" && $0.id != "model" }
+    return (modelOptions + otherOptions).map {
+        ConfigOptionUpdate(configId: $0.id, value: $0.currentValue)
+    }
+}
+
+nonisolated func shouldApplyConfigOptionUpdate(
+    _ update: ConfigOptionUpdate,
+    to current: [ACPConfigOption]
+) -> Bool {
+    guard let option = current.first(where: { $0.id == update.configId }) else {
+        return false
+    }
+    if option.currentValue == update.value {
+        return false
+    }
+    if !option.options.isEmpty && !option.options.contains(where: { $0.value == update.value }) {
+        return false
+    }
+    return true
 }
