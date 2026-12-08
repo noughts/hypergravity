@@ -674,6 +674,13 @@ struct HypergravityTests {
         #expect(ungrouped == items.map { .item($0) })
     }
 
+    @Test func thoughtHeadlineReturnsFirstNonEmptyLine() {
+        #expect(thoughtHeadline("\n  Command failed.\nSecond line") == "Command failed.")
+        #expect(thoughtHeadline("Single line") == "Single line")
+        #expect(thoughtHeadline("") == nil)
+        #expect(thoughtHeadline(" \n\t\n") == nil)
+    }
+
     @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {
         let calls = [
             ToolCallState(
