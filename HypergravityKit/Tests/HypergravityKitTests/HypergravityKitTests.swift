@@ -1391,7 +1391,11 @@ struct HypergravityKitTests {
             return
         }
 
-        let store = HypergravityStore()
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
         defer { store.disconnect() }
 
         await store.connect()
@@ -1460,5 +1464,146 @@ struct HypergravityKitTests {
             }
         }
         createdSessionIds.removeAll()
+    }
+
+    @Test func configOptionMatchingCategoryMatchesCategoryOrId() {
+        let modelByCategory = ACPConfigOption(
+            id: "selected_model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "m1",
+            options: []
+        )
+        let thoughtById = ACPConfigOption(
+            id: "thought_level",
+            name: "Thinking",
+            category: nil,
+            type: "select",
+            currentValue: "medium",
+            options: []
+        )
+
+        #expect(configOption(matchingCategory: "model", in: [modelByCategory, thoughtById]) == modelByCategory)
+        #expect(configOption(matchingCategory: "thought_level", in: [modelByCategory, thoughtById]) == thoughtById)
+        #expect(configOption(matchingCategory: "mode", in: [modelByCategory, thoughtById]) == nil)
+    }
+
+    @Test func configOptionChoicesAppendsUnknownSelectedValue() {
+        let option = ACPConfigOption(
+            id: "thought_level",
+            name: "Thinking",
+            category: "thought_level",
+            type: "select",
+            currentValue: "medium",
+            options: [
+                ACPConfigChoice(value: "low", name: "Low", description: nil),
+                ACPConfigChoice(value: "medium", name: "Medium", description: nil)
+            ]
+        )
+
+        #expect(configOptionChoices(for: option, selectedValue: nil).map(\.value) == ["low", "medium"])
+        #expect(configOptionChoices(for: option, selectedValue: "low").map(\.value) == ["low", "medium"])
+        #expect(configOptionChoices(for: option, selectedValue: "xhigh").map(\.value) == ["low", "medium", "xhigh"])
+    }
+
+    @Test func resolvedDraftConfigOptionsAppliesDefaultsAndPrioritizesPendingOverrides() {
+        let base = [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "m1", options: []),
+            ACPConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: "medium", options: []),
+            ACPConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [])
+        ]
+
+        let withDefaults = resolvedDraftConfigOptions(
+            base,
+            defaultModel: "m2",
+            defaultThoughtLevel: "high",
+            pendingOverrides: [:]
+        )
+        #expect(configValues(of: withDefaults) == ["model": "m2", "thought_level": "high", "mode": "default"])
+
+        let withPending = resolvedDraftConfigOptions(
+            base,
+            defaultModel: "m2",
+            defaultThoughtLevel: "high",
+            pendingOverrides: ["thought_level": "low"]
+        )
+        #expect(configValues(of: withPending) == ["model": "m2", "thought_level": "low", "mode": "default"])
+
+        let withoutDefaults = resolvedDraftConfigOptions(
+            base,
+            defaultModel: nil,
+            defaultThoughtLevel: "",
+            pendingOverrides: [:]
+        )
+        #expect(configValues(of: withoutDefaults) == ["model": "m1", "thought_level": "medium", "mode": "default"])
+    }
+
+    @Test @MainActor func defaultModelAndThoughtLevelPersistInUserDefaults() {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let first = HypergravityStore(userDefaults: defaults)
+        #expect(first.defaultModel == nil)
+        #expect(first.defaultThoughtLevel == nil)
+
+        first.defaultModel = "gemini-4-neon"
+        first.defaultThoughtLevel = "high"
+
+        let second = HypergravityStore(userDefaults: defaults)
+        #expect(second.defaultModel == "gemini-4-neon")
+        #expect(second.defaultThoughtLevel == "high")
+
+        second.defaultModel = nil
+        second.defaultThoughtLevel = ""
+
+        let third = HypergravityStore(userDefaults: defaults)
+        #expect(third.defaultModel == nil)
+        #expect(third.defaultThoughtLevel == nil)
+    }
+
+    @Test @MainActor func newSessionAppliesConfiguredDefaultModelAndThoughtLevel() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        defer { store.disconnect() }
+
+        store.defaultModel = "gemini-4-neon"
+        store.defaultThoughtLevel = "xhigh"
+
+        await store.connect()
+        guard case .ready = store.connectionState else {
+            Issue.record("Failed to connect to agy")
+            return
+        }
+
+        store.startNewSessionDraft()
+        guard let sessionId = await store.createNewSession(cwd: "/tmp") else {
+            Issue.record("Expected session to be created")
+            return
+        }
+
+        let values = configValues(of: store.loadedSessions[sessionId]?.configOptions ?? [])
+        #expect(values["model"] == "gemini-4-neon")
+        #expect(values["thought_level"] == "xhigh")
+
+        if let summary = store.sessions.first(where: { $0.sessionId == sessionId }) {
+            await store.deleteSession(summary)
+        } else {
+            await store.deleteSession(ACPSessionSummary(sessionId: sessionId, cwd: "/tmp", title: "", updatedAt: nil))
+        }
     }
 }

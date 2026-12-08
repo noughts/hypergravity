@@ -387,6 +387,47 @@ nonisolated func recentWorkspaceDirectories(
     return result
 }
 
+nonisolated func configOption(
+    matchingCategory target: String,
+    in options: [ACPConfigOption]
+) -> ACPConfigOption? {
+    options.first { $0.category == target || $0.id == target }
+}
+
+nonisolated func configOptionChoices(
+    for option: ACPConfigOption,
+    selectedValue: String?
+) -> [ACPConfigChoice] {
+    guard let selectedValue, !selectedValue.isEmpty else {
+        return option.options
+    }
+    if option.options.contains(where: { $0.value == selectedValue }) {
+        return option.options
+    }
+    return option.options + [ACPConfigChoice(value: selectedValue, name: selectedValue, description: nil)]
+}
+
+nonisolated func resolvedDraftConfigOptions(
+    _ options: [ACPConfigOption],
+    defaultModel: String?,
+    defaultThoughtLevel: String?,
+    pendingOverrides: [String: String]
+) -> [ACPConfigOption] {
+    var overrides: [String: String] = [:]
+    if let defaultModel, !defaultModel.isEmpty,
+       let modelOption = configOption(matchingCategory: "model", in: options) {
+        overrides[modelOption.id] = defaultModel
+    }
+    if let defaultThoughtLevel, !defaultThoughtLevel.isEmpty,
+       let thoughtOption = configOption(matchingCategory: "thought_level", in: options) {
+        overrides[thoughtOption.id] = defaultThoughtLevel
+    }
+    for (key, value) in pendingOverrides {
+        overrides[key] = value
+    }
+    return applyConfigOverrides(options, overrides: overrides)
+}
+
 nonisolated func applyConfigOverrides(
     _ options: [ACPConfigOption],
     overrides: [String: String]
