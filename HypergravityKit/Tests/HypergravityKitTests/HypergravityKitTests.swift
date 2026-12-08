@@ -176,6 +176,45 @@ struct HypergravityKitTests {
         #expect(agyACPArguments(skipPermissions: true) == ["acp", "--dangerously-skip-permissions"])
     }
 
+    @Test func visibleConfigOptionsHidesModeWhenSkipPermissionPromptsEnabled() {
+        let modelOption = ACPConfigOption(
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "pro",
+            options: []
+        )
+        let modeByCategory = ACPConfigOption(
+            id: "session_mode",
+            name: "Mode",
+            category: "mode",
+            type: "select",
+            currentValue: "default",
+            options: []
+        )
+        let modeById = ACPConfigOption(
+            id: "mode",
+            name: "Mode",
+            category: nil,
+            type: "select",
+            currentValue: "default",
+            options: []
+        )
+        let thoughtOption = ACPConfigOption(
+            id: "thought_level",
+            name: "Thinking",
+            category: "thought_level",
+            type: "select",
+            currentValue: "medium",
+            options: []
+        )
+        let all = [modelOption, modeByCategory, modeById, thoughtOption]
+
+        #expect(visibleConfigOptions(all, skipPermissionPrompts: false) == all)
+        #expect(visibleConfigOptions(all, skipPermissionPrompts: true) == [modelOption, thoughtOption])
+    }
+
     @Test func resolveAgyExecutablePathPrecedence() {
         let customPath = resolveAgyExecutablePath(
             environment: ["AGY_PATH": "/custom/agy", "PATH": "/usr/bin"],

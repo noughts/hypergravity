@@ -32,5 +32,9 @@ public struct HypergravityScene: Scene {
                     .keyboardShortcut("t", modifiers: [.command, .shift])
             }
         }
+
+        Settings {
+            SettingsView(store: store)
+        }
     }
 }

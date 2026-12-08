@@ -312,6 +312,14 @@ nonisolated func agyACPArguments(skipPermissions: Bool) -> [String] {
     skipPermissions ? ["acp", "--dangerously-skip-permissions"] : ["acp"]
 }
 
+nonisolated func visibleConfigOptions(
+    _ options: [ACPConfigOption],
+    skipPermissionPrompts: Bool
+) -> [ACPConfigOption] {
+    guard skipPermissionPrompts else { return options }
+    return options.filter { $0.category != "mode" && $0.id != "mode" }
+}
+
 nonisolated func filterSlashCommands(
     _ commands: [ACPSlashCommand],
     for input: String
