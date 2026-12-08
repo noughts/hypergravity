@@ -316,6 +316,48 @@ struct ShortShiftTests {
         #expect(!FileManager.default.fileExists(atPath: worktree.worktreePath))
     }
 
+    @Test func shouldLoadSessionSkipsAlreadyLoadedOrLoadingSessions() {
+        let loaded = [
+            "s-loaded": SessionState(sessionId: "s-loaded", cwd: "/tmp", isRunning: true)
+        ]
+        let loading: Set<String> = ["s-loading"]
+
+        #expect(shouldLoadSession(sessionId: "s-new", loadedSessions: loaded, loadingSessionIds: loading) == true)
+        #expect(shouldLoadSession(sessionId: "s-loaded", loadedSessions: loaded, loadingSessionIds: loading) == false)
+        #expect(shouldLoadSession(sessionId: "s-loading", loadedSessions: loaded, loadingSessionIds: loading) == false)
+    }
+
+    @Test func permissionRequestQueueAppendsDeduplicatesAndRemovesById() {
+        let req1 = ACPPermissionRequest(
+            requestID: .int(1),
+            sessionId: "s-1",
+            toolCallId: "t-1",
+            toolName: "run_command",
+            title: "ls",
+            argsText: "ls",
+            options: []
+        )
+        let req2 = ACPPermissionRequest(
+            requestID: .int(2),
+            sessionId: "s-1",
+            toolCallId: "t-2",
+            toolName: "run_command",
+            title: "pwd",
+            argsText: "pwd",
+            options: []
+        )
+
+        var state = SessionState(sessionId: "s-1", cwd: "/tmp", isRunning: true)
+        state = appendPermissionRequest(req1, to: state)
+        state = appendPermissionRequest(req1, to: state)
+        state = appendPermissionRequest(req2, to: state)
+        #expect(state.pendingPermissions.map(\.id) == ["int-1", "int-2"])
+        #expect(state.isRunning == true)
+
+        state = removePermissionRequest(id: "int-1", from: state)
+        #expect(state.pendingPermissions.map(\.id) == ["int-2"])
+    }
+
     @Test func applyConfigOverridesReplacesOnlyMatchingOption() {
         let options = [
             ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "m1", options: []),

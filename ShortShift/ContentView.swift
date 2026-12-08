@@ -49,15 +49,31 @@ struct ContentView: View {
             )) {
                 Section("Conversations") {
                     ForEach(store.sessions) { session in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(session.displayTitle)
-                                .font(.callout)
-                                .lineLimit(1)
-                            if !session.cwd.isEmpty {
-                                Text(session.folderName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                        let loadedState = store.loadedSessions[session.sessionId]
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(session.displayTitle)
+                                    .font(.callout)
                                     .lineLimit(1)
+                                if !session.cwd.isEmpty {
+                                    Text(session.folderName)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            if let loadedState {
+                                if !loadedState.pendingPermissions.isEmpty {
+                                    Image(systemName: "hand.raised.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                        .help("Permission required")
+                                } else if loadedState.isRunning {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .help("Running")
+                                }
                             }
                         }
                         .padding(.vertical, 2)
@@ -362,9 +378,6 @@ struct ContentView: View {
                         .id("bottom-anchor")
                 }
                 .padding(16)
-            }
-            .onChange(of: session.timeline.count) { _, _ in
-                proxy.scrollTo("bottom-anchor", anchor: .bottom)
             }
             .onChange(of: session.timeline.last) { _, _ in
                 proxy.scrollTo("bottom-anchor", anchor: .bottom)
