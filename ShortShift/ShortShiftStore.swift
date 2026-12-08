@@ -20,6 +20,11 @@ final class ShortShiftStore {
             UserDefaults.standard.set(useWorktreeForNewSession, forKey: "ShortShift.useWorktreeForNewSession")
         }
     }
+    var groupToolCalls: Bool {
+        didSet {
+            UserDefaults.standard.set(groupToolCalls, forKey: "ShortShift.groupToolCalls")
+        }
+    }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var composerText: String = ""
     var isLoadingSession: Bool = false
@@ -43,6 +48,11 @@ final class ShortShiftStore {
             self.selectedWorkspacePath = FileManager.default.homeDirectoryForCurrentUser.path
         }
         self.useWorktreeForNewSession = UserDefaults.standard.bool(forKey: "ShortShift.useWorktreeForNewSession")
+        if let savedGroupToolCalls = UserDefaults.standard.object(forKey: "ShortShift.groupToolCalls") as? Bool {
+            self.groupToolCalls = savedGroupToolCalls
+        } else {
+            self.groupToolCalls = true
+        }
 
         self.terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,

@@ -240,8 +240,29 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
     let title: String
     let kind: String?
     let status: ToolCallStatus
+    let locations: [String]
     let inputText: String?
     let outputText: String?
+
+    init(
+        toolCallId: String,
+        name: String,
+        title: String,
+        kind: String?,
+        status: ToolCallStatus,
+        locations: [String] = [],
+        inputText: String?,
+        outputText: String?
+    ) {
+        self.toolCallId = toolCallId
+        self.name = name
+        self.title = title
+        self.kind = kind
+        self.status = status
+        self.locations = locations
+        self.inputText = inputText
+        self.outputText = outputText
+    }
 
     var id: String { toolCallId }
 
@@ -466,6 +487,10 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
     let title = obj["title"]?.stringValue ?? name
     let kind = obj["kind"]?.stringValue
     let status = ToolCallStatus(raw: obj["status"]?.stringValue)
+    let locations: [String] = (obj["locations"]?.arrayValue ?? []).compactMap { item in
+        let path = item.objectValue?["path"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (path?.isEmpty == false) ? path : nil
+    }
 
     let inputValue = obj["rawInput"] ?? obj["args"]
     let inputText: String? = inputValue.map(formatToolArgs).flatMap { $0.isEmpty ? nil : $0 }
@@ -478,6 +503,7 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
         title: title,
         kind: kind,
         status: status,
+        locations: locations,
         inputText: inputText,
         outputText: outputText
     )

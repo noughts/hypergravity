@@ -109,6 +109,7 @@ nonisolated func applySessionUpdate(_ update: ACPSessionUpdate, to state: Sessio
                     title: incoming.title.isEmpty ? existing.title : incoming.title,
                     kind: incoming.kind ?? existing.kind,
                     status: incoming.status,
+                    locations: incoming.locations.isEmpty ? existing.locations : incoming.locations,
                     inputText: incoming.inputText ?? existing.inputText,
                     outputText: incoming.outputText ?? existing.outputText
                 )
@@ -283,4 +284,153 @@ nonisolated func applyConfigOverrides(
             options: option.options
         )
     }
+}
+
+// MARK: - Timeline Grouping & Tool Call Summary
+
+nonisolated enum TimelineDisplayEntry: Identifiable, Equatable, Sendable {
+    case item(TimelineItem)
+    case toolCallGroup(id: String, toolCalls: [ToolCallState])
+
+    var id: String {
+        switch self {
+        case .item(let item): return item.id
+        case .toolCallGroup(let id, _): return id
+        }
+    }
+}
+
+nonisolated func groupTimelineItems(
+    _ items: [TimelineItem],
+    groupToolCalls: Bool
+) -> [TimelineDisplayEntry] {
+    guard groupToolCalls else {
+        return items.map { .item($0) }
+    }
+
+    var entries: [TimelineDisplayEntry] = []
+    var pendingTools: [ToolCallState] = []
+
+    func flushPendingTools() {
+        guard let first = pendingTools.first else { return }
+        entries.append(.toolCallGroup(id: "tool-group-\(first.toolCallId)", toolCalls: pendingTools))
+        pendingTools.removeAll()
+    }
+
+    for item in items {
+        if case .toolCall(let state) = item {
+            pendingTools.append(state)
+        } else {
+            flushPendingTools()
+            entries.append(.item(item))
+        }
+    }
+    flushPendingTools()
+
+    return entries
+}
+
+nonisolated enum ToolCallSummaryCategory: CaseIterable, Equatable, Sendable {
+    case edit
+    case explore
+    case fetch
+    case other
+    case execute
+}
+
+nonisolated struct ToolCallSummarySegment: Identifiable, Equatable, Sendable {
+    let id: String
+    let category: ToolCallSummaryCategory
+    let text: String
+    let isActive: Bool
+}
+
+nonisolated func toolCallSummaryCategory(for kind: String?) -> ToolCallSummaryCategory {
+    switch kind {
+    case "edit", "delete", "move":
+        return .edit
+    case "read", "search":
+        return .explore
+    case "execute":
+        return .execute
+    case "fetch":
+        return .fetch
+    default:
+        return .other
+    }
+}
+
+nonisolated func summarizeToolCallGroup(_ toolCalls: [ToolCallState]) -> [ToolCallSummarySegment] {
+    guard !toolCalls.isEmpty else { return [] }
+
+    var grouped: [ToolCallSummaryCategory: [ToolCallState]] = [:]
+    for call in toolCalls {
+        let category = toolCallSummaryCategory(for: call.kind)
+        grouped[category, default: []].append(call)
+    }
+
+    let segments: [ToolCallSummarySegment] = ToolCallSummaryCategory.allCases.compactMap { category in
+        guard let calls = grouped[category], !calls.isEmpty else { return nil }
+        let isActive = calls.contains { $0.status == .inProgress || $0.status == .pending }
+        let text = formatSummaryText(category: category, calls: calls, isActive: isActive)
+        return ToolCallSummarySegment(
+            id: "\(category)",
+            category: category,
+            text: text,
+            isActive: isActive
+        )
+    }
+
+    let active = segments.filter(\.isActive)
+    let inactive = segments.filter { !$0.isActive }
+    return active + inactive
+}
+
+private nonisolated func formatSummaryText(
+    category: ToolCallSummaryCategory,
+    calls: [ToolCallState],
+    isActive: Bool
+) -> String {
+    let count = calls.count
+    switch category {
+    case .edit:
+        let verb = isActive ? "Editing" : "Edited"
+        let fileNames = uniqueFileNames(from: calls)
+        if fileNames.count == 1 || fileNames.count == 2 {
+            return "\(verb) \(fileNames.joined(separator: ", "))"
+        }
+        let targetCount = fileNames.isEmpty ? count : fileNames.count
+        return "\(verb) \(targetCount) \(targetCount == 1 ? "file" : "files")"
+
+    case .explore:
+        let verb = isActive ? "Exploring" : "Explored"
+        let fileNames = uniqueFileNames(from: calls)
+        let targetCount = fileNames.isEmpty ? count : max(fileNames.count, count)
+        return "\(verb) \(targetCount) \(targetCount == 1 ? "file" : "files")"
+
+    case .fetch:
+        let verb = isActive ? "Fetching" : "Fetched"
+        return "\(verb) \(count) \(count == 1 ? "source" : "sources")"
+
+    case .other:
+        return "\(count) \(count == 1 ? "tool" : "tools")"
+
+    case .execute:
+        let verb = isActive ? "Running" : "Ran"
+        return "\(verb) \(count) \(count == 1 ? "command" : "commands")"
+    }
+}
+
+private nonisolated func uniqueFileNames(from calls: [ToolCallState]) -> [String] {
+    var names: [String] = []
+    var seen = Set<String>()
+    for call in calls {
+        for path in call.locations {
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            if !name.isEmpty && seen.insert(name).inserted {
+                names.append(name)
+            }
+        }
+    }
+    return names
 }

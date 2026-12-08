@@ -326,6 +326,165 @@ struct ShortShiftTests {
         #expect(updated[1].currentValue == "auto")
     }
 
+    @Test func parseToolCallExtractsLocationsAndPreservesOnUpdate() {
+        let createJSON = """
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call-1",
+              "name": "edit_file",
+              "title": "Edit store",
+              "kind": "edit",
+              "status": "in_progress",
+              "locations": [
+                {"path": "/repo/ShortShift/ShortShiftStore.swift", "line": 12}
+              ]
+            }
+          }
+        }
+        """
+        guard case .sessionUpdate(_, let createUpdate) = parseACPMessage(from: Data(createJSON.utf8)) else {
+            Issue.record("Expected sessionUpdate")
+            return
+        }
+
+        var state = SessionState(sessionId: "s-1", cwd: "/repo")
+        state = applySessionUpdate(createUpdate, to: state)
+        if case .toolCall(let created) = state.timeline.first {
+            #expect(created.locations == ["/repo/ShortShift/ShortShiftStore.swift"])
+        } else {
+            Issue.record("Expected toolCall item")
+        }
+
+        let updateJSON = """
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-1",
+              "status": "completed"
+            }
+          }
+        }
+        """
+        guard case .sessionUpdate(_, let completedUpdate) = parseACPMessage(from: Data(updateJSON.utf8)) else {
+            Issue.record("Expected sessionUpdate")
+            return
+        }
+
+        state = applySessionUpdate(completedUpdate, to: state)
+        if case .toolCall(let merged) = state.timeline.first {
+            #expect(merged.status == .completed)
+            #expect(merged.locations == ["/repo/ShortShift/ShortShiftStore.swift"])
+        } else {
+            Issue.record("Expected merged toolCall item")
+        }
+    }
+
+    @Test func groupTimelineItemsGroupsConsecutiveToolCallsWhenEnabled() {
+        let tool1 = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .completed, inputText: nil, outputText: nil)
+        let tool2 = ToolCallState(toolCallId: "t2", name: "exec", title: "Run test", kind: "execute", status: .completed, inputText: nil, outputText: nil)
+        let tool3 = ToolCallState(toolCallId: "t3", name: "edit", title: "Edit B", kind: "edit", status: .inProgress, inputText: nil, outputText: nil)
+
+        let items: [TimelineItem] = [
+            .userMessage(id: "u1", text: "Hi"),
+            .toolCall(tool1),
+            .toolCall(tool2),
+            .agentMessage(id: "a1", text: "Middle"),
+            .toolCall(tool3)
+        ]
+
+        let grouped = groupTimelineItems(items, groupToolCalls: true)
+        #expect(grouped == [
+            .item(.userMessage(id: "u1", text: "Hi")),
+            .toolCallGroup(id: "tool-group-t1", toolCalls: [tool1, tool2]),
+            .item(.agentMessage(id: "a1", text: "Middle")),
+            .toolCallGroup(id: "tool-group-t3", toolCalls: [tool3])
+        ])
+
+        let ungrouped = groupTimelineItems(items, groupToolCalls: false)
+        #expect(ungrouped == items.map { .item($0) })
+    }
+
+    @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {
+        let calls = [
+            ToolCallState(
+                toolCallId: "t1",
+                name: "read_file",
+                title: "Read 1",
+                kind: "read",
+                status: .completed,
+                locations: ["/repo/A.swift"],
+                inputText: nil,
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t2",
+                name: "search",
+                title: "Search",
+                kind: "search",
+                status: .completed,
+                locations: ["/repo/B.swift"],
+                inputText: nil,
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t3",
+                name: "edit_file",
+                title: "Edit store",
+                kind: "edit",
+                status: .inProgress,
+                locations: ["/repo/ShortShiftStore.swift"],
+                inputText: nil,
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t4",
+                name: "mcp_a",
+                title: "MCP A",
+                kind: "other",
+                status: .completed,
+                inputText: nil,
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t5",
+                name: "mcp_b",
+                title: "MCP B",
+                kind: "_custom",
+                status: .completed,
+                inputText: nil,
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t6",
+                name: "run_command",
+                title: "xcodebuild",
+                kind: "execute",
+                status: .completed,
+                inputText: nil,
+                outputText: nil
+            )
+        ]
+
+        let segments = summarizeToolCallGroup(calls)
+        #expect(segments.map(\.text) == [
+            "Editing ShortShiftStore.swift",
+            "Explored 2 files",
+            "2 tools",
+            "Ran 1 command"
+        ])
+        #expect(segments[0].isActive == true)
+        #expect(segments[1].isActive == false)
+    }
+
     @Test func acpProcessClientEndToEndRoundTrip() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
