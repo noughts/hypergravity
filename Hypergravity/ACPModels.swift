@@ -228,6 +228,17 @@ nonisolated enum ToolCallStatus: Equatable, Sendable {
         }
     }
 
+    /// Some agents (e.g. agy) report `completed` for commands that exited non-zero,
+    /// while putting the real result in `rawOutput.exit_code`. Trust that field.
+    init(raw: String?, exitCode: Int?) {
+        let base = ToolCallStatus(raw: raw)
+        if base == .completed, let exitCode, exitCode != 0 {
+            self = .failed
+        } else {
+            self = base
+        }
+    }
+
     var label: String {
         switch self {
         case .pending: return "Waiting"
@@ -601,7 +612,10 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
     let name = obj["name"]?.stringValue ?? ""
     let title = obj["title"]?.stringValue ?? name
     let kind = obj["kind"]?.stringValue
-    let status = ToolCallStatus(raw: obj["status"]?.stringValue)
+    let status = ToolCallStatus(
+        raw: obj["status"]?.stringValue,
+        exitCode: obj["rawOutput"]?.objectValue?["exit_code"]?.intValue
+    )
     let locations: [String] = (obj["locations"]?.arrayValue ?? []).compactMap { item in
         let path = item.objectValue?["path"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (path?.isEmpty == false) ? path : nil
