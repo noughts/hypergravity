@@ -11,7 +11,7 @@ enum ConnectionState: Equatable {
 
 @MainActor
 @Observable
-final class ShortShiftStore {
+final class HypergravityStore {
     var connectionState: ConnectionState = .connecting
     var sessions: [ACPSessionSummary] = []
     var loadedSessions: [String: SessionState] = [:]
@@ -20,12 +20,12 @@ final class ShortShiftStore {
     var selectedWorkspacePath: String
     var useWorktreeForNewSession: Bool {
         didSet {
-            UserDefaults.standard.set(useWorktreeForNewSession, forKey: "ShortShift.useWorktreeForNewSession")
+            UserDefaults.standard.set(useWorktreeForNewSession, forKey: "Hypergravity.useWorktreeForNewSession")
         }
     }
     var groupToolCalls: Bool {
         didSet {
-            UserDefaults.standard.set(groupToolCalls, forKey: "ShortShift.groupToolCalls")
+            UserDefaults.standard.set(groupToolCalls, forKey: "Hypergravity.groupToolCalls")
         }
     }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
@@ -57,14 +57,14 @@ final class ShortShiftStore {
     }
 
     init() {
-        let savedPath = UserDefaults.standard.string(forKey: "ShortShift.selectedWorkspacePath")
+        let savedPath = UserDefaults.standard.string(forKey: "Hypergravity.selectedWorkspacePath")
         if let savedPath, FileManager.default.fileExists(atPath: savedPath) {
             self.selectedWorkspacePath = savedPath
         } else {
             self.selectedWorkspacePath = FileManager.default.homeDirectoryForCurrentUser.path
         }
-        self.useWorktreeForNewSession = UserDefaults.standard.bool(forKey: "ShortShift.useWorktreeForNewSession")
-        if let savedGroupToolCalls = UserDefaults.standard.object(forKey: "ShortShift.groupToolCalls") as? Bool {
+        self.useWorktreeForNewSession = UserDefaults.standard.bool(forKey: "Hypergravity.useWorktreeForNewSession")
+        if let savedGroupToolCalls = UserDefaults.standard.object(forKey: "Hypergravity.groupToolCalls") as? Bool {
             self.groupToolCalls = savedGroupToolCalls
         } else {
             self.groupToolCalls = true
@@ -182,7 +182,7 @@ final class ShortShiftStore {
         draftErrorMessage = nil
         pendingConfigOverrides = [:]
         if let latestCwd = sessions.first?.cwd, !latestCwd.isEmpty,
-           UserDefaults.standard.string(forKey: "ShortShift.selectedWorkspacePath") == nil {
+           UserDefaults.standard.string(forKey: "Hypergravity.selectedWorkspacePath") == nil {
             selectedWorkspacePath = resolvedWorkspaceRoots[latestCwd] ?? latestCwd
         }
         refreshSelectedWorkspaceGitInfo()
@@ -192,7 +192,7 @@ final class ShortShiftStore {
     func selectWorkspaceDirectory(_ path: String) {
         selectedWorkspacePath = path
         draftErrorMessage = nil
-        UserDefaults.standard.set(path, forKey: "ShortShift.selectedWorkspacePath")
+        UserDefaults.standard.set(path, forKey: "Hypergravity.selectedWorkspacePath")
         refreshSelectedWorkspaceGitInfo()
     }
 

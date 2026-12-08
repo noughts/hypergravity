@@ -64,7 +64,7 @@ nonisolated func makeWorktreeName(seed: UInt64) -> String {
 }
 
 nonisolated func makeWorktreeBranchName(worktreeName: String) -> String {
-    "short-shift/\(worktreeName)"
+    "hypergravity/\(worktreeName)"
 }
 
 nonisolated func sanitizeWorktreeSlug(_ raw: String) -> String {
@@ -139,7 +139,7 @@ nonisolated func defaultWorktreesBaseDirectory(
     homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
 ) -> String {
     URL(fileURLWithPath: homeDirectory)
-        .appendingPathComponent(".short-shift", isDirectory: true)
+        .appendingPathComponent(".hypergravity", isDirectory: true)
         .appendingPathComponent("worktrees", isDirectory: true)
         .standardizedFileURL
         .path
@@ -288,7 +288,7 @@ nonisolated func removeGitWorktreeIfClean(
         return
     }
 
-    if let branch = inspection.currentBranch, branch.hasPrefix("short-shift/") {
+    if let branch = inspection.currentBranch, branch.hasPrefix("hypergravity/") {
         _ = try? await runGitCommand(
             arguments: ["branch", "-d", branch],
             workingDirectory: mainRepoRoot

@@ -16,8 +16,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "4FA8CE5330C7E6C900E4E34F"
-               BuildableName = "Short Shift.app"
-               ReferencedContainer = "container:ShortShift.xcodeproj">
+               BuildableName = "Hypergravity.app"
+               ReferencedContainer = "container:Hypergravity.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -35,8 +35,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "4FA8CE6230C7E6CA00E4E34F"
-               BuildableName = "ShortShiftTests.xctest"
-               ReferencedContainer = "container:ShortShift.xcodeproj">
+               BuildableName = "HypergravityTests.xctest"
+               ReferencedContainer = "container:Hypergravity.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -57,8 +57,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "4FA8CE5330C7E6C900E4E34F"
-            BuildableName = "Short Shift.app"
-            ReferencedContainer = "container:ShortShift.xcodeproj">
+            BuildableName = "Hypergravity.app"
+            ReferencedContainer = "container:Hypergravity.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -73,8 +73,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "4FA8CE5330C7E6C900E4E34F"
-            BuildableName = "Short Shift.app"
-            ReferencedContainer = "container:ShortShift.xcodeproj">
+            BuildableName = "Hypergravity.app"
+            ReferencedContainer = "container:Hypergravity.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>
