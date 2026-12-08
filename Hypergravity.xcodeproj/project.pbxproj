@@ -6,19 +6,12 @@
 	objectVersion = 110;
 	objects = {
 
-/* Begin PBXContainerItemProxy section */
-		4FA8CE6430C7E6CA00E4E34F /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 4FA8CE4C30C7E6C900E4E34F /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 4FA8CE5330C7E6C900E4E34F;
-			remoteInfo = Hypergravity;
-		};
-/* End PBXContainerItemProxy section */
+/* Begin PBXBuildFile section */
+		4FA8CE8130C7E6CA00E4E34F /* HypergravityKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4FA8CE8230C7E6CA00E4E34F /* HypergravityKit */; };
+/* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		4FA8CE5430C7E6C900E4E34F /* Hypergravity.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hypergravity.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		4FA8CE6330C7E6CA00E4E34F /* HypergravityTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HypergravityTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -27,22 +20,13 @@
 			path = Hypergravity;
 			sourceTree = "<group>";
 		};
-		4FA8CE6630C7E6CA00E4E34F /* HypergravityTests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = HypergravityTests;
-			sourceTree = "<group>";
-		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		4FA8CE5130C7E6C900E4E34F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
-			);
-		};
-		4FA8CE6030C7E6CA00E4E34F /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			files = (
+				4FA8CE8130C7E6CA00E4E34F /* HypergravityKit in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -52,7 +36,6 @@
 			isa = PBXGroup;
 			children = (
 				4FA8CE5630C7E6C900E4E34F /* Hypergravity */,
-				4FA8CE6630C7E6CA00E4E34F /* HypergravityTests */,
 				4FA8CE5530C7E6C900E4E34F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -61,7 +44,6 @@
 			isa = PBXGroup;
 			children = (
 				4FA8CE5430C7E6C900E4E34F /* Hypergravity.app */,
-				4FA8CE6330C7E6CA00E4E34F /* HypergravityTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -83,30 +65,12 @@
 				4FA8CE5630C7E6C900E4E34F /* Hypergravity */,
 			);
 			name = Hypergravity;
+			packageProductDependencies = (
+				4FA8CE8230C7E6CA00E4E34F /* HypergravityKit */,
+			);
 			productName = Hypergravity;
 			productReference = 4FA8CE5430C7E6C900E4E34F /* Hypergravity.app */;
 			productType = "com.apple.product-type.application";
-		};
-		4FA8CE6230C7E6CA00E4E34F /* HypergravityTests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 4FA8CE7830C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "HypergravityTests" */;
-			buildPhases = (
-				4FA8CE5F30C7E6CA00E4E34F /* Sources */,
-				4FA8CE6030C7E6CA00E4E34F /* Frameworks */,
-				4FA8CE6130C7E6CA00E4E34F /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				4FA8CE6530C7E6CA00E4E34F /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				4FA8CE6630C7E6CA00E4E34F /* HypergravityTests */,
-			);
-			name = HypergravityTests;
-			productName = HypergravityTests;
-			productReference = 4FA8CE6330C7E6CA00E4E34F /* HypergravityTests.xctest */;
-			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -121,10 +85,6 @@
 					4FA8CE5330C7E6C900E4E34F = {
 						CreatedOnToolsVersion = 27.0;
 					};
-					4FA8CE6230C7E6CA00E4E34F = {
-						CreatedOnToolsVersion = 27.0;
-						TestTargetID = 4FA8CE5330C7E6C900E4E34F;
-					};
 				};
 			};
 			buildConfigurationList = 4FA8CE4F30C7E6C900E4E34F /* Build configuration list for PBXProject "Hypergravity" */;
@@ -137,24 +97,21 @@
 			);
 			mainGroup = 4FA8CE4B30C7E6C900E4E34F;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4FA8CE8330C7E6CA00E4E34F /* XCLocalSwiftPackageReference "HypergravityKit" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4FA8CE5530C7E6C900E4E34F /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				4FA8CE5330C7E6C900E4E34F /* Hypergravity */,
-				4FA8CE6230C7E6CA00E4E34F /* HypergravityTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		4FA8CE5230C7E6C900E4E34F /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			files = (
-			);
-		};
-		4FA8CE6130C7E6CA00E4E34F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -167,20 +124,7 @@
 			files = (
 			);
 		};
-		4FA8CE5F30C7E6CA00E4E34F /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			files = (
-			);
-		};
 /* End PBXSourcesBuildPhase section */
-
-/* Begin PBXTargetDependency section */
-		4FA8CE6530C7E6CA00E4E34F /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 4FA8CE5330C7E6C900E4E34F /* Hypergravity */;
-			targetProxy = 4FA8CE6430C7E6CA00E4E34F /* PBXContainerItemProxy */;
-		};
-/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		4FA8CE7330C7E6CA00E4E34F /* Debug configuration for PBXProject "Hypergravity" */ = {
@@ -371,48 +315,6 @@
 			};
 			name = Release;
 		};
-		4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "HypergravityTests" */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = EAVZ9K262B;
-				GENERATE_INFOPLIST_FILE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.7;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.HypergravityTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Hypergravity.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Hypergravity";
-			};
-			name = Debug;
-		};
-		4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "HypergravityTests" */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = EAVZ9K262B;
-				GENERATE_INFOPLIST_FILE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.7;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.HypergravityTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Hypergravity.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Hypergravity";
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -432,15 +334,21 @@
 			);
 			defaultConfigurationName = Release;
 		};
-		4FA8CE7830C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "HypergravityTests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "HypergravityTests" */,
-				4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "HypergravityTests" */,
-			);
-			defaultConfigurationName = Release;
-		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		4FA8CE8330C7E6CA00E4E34F /* XCLocalSwiftPackageReference "HypergravityKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = HypergravityKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4FA8CE8230C7E6CA00E4E34F /* HypergravityKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HypergravityKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 4FA8CE4C30C7E6C900E4E34F /* Project object */;
 	validationLevel = 1;

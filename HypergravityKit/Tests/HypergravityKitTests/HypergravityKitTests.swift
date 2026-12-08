@@ -2,10 +2,10 @@ import AppKit
 import Foundation
 import Testing
 import UniformTypeIdentifiers
-@testable import Hypergravity
+@testable import HypergravityKit
 
 @Suite(.serialized)
-struct HypergravityTests {
+struct HypergravityKitTests {
     @Test func parseResponseWithIntID() throws {
         let json = """
         {"jsonrpc":"2.0","id":1,"result":{"sessionId":"abc-123"}}
