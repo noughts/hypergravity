@@ -171,9 +171,11 @@ private struct ThoughtDisclosureView: View {
                 .padding(.top, 4)
         } label: {
             HStack(spacing: 8) {
-                Label("Thinking", systemImage: "brain")
+                Label(thoughtHeadline(text) ?? "Thinking", systemImage: "brain")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer()
                 TimelineTimestampText(timestamp: timestamp)
             }
