@@ -172,7 +172,7 @@ private struct ThoughtDisclosureView: View {
         } label: {
             HStack(spacing: 8) {
                 Label(thoughtHeadline(text) ?? String(localized: "Thinking"), systemImage: "brain")
-                    .font(.callout.weight(.medium))
+                    .font(.callout.weight(.regular))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
