@@ -40,7 +40,7 @@ nonisolated struct ACPSessionCreatedResult: Sendable {
 }
 
 nonisolated enum ACPEvent: Sendable {
-    case sessionUpdate(sessionId: String, update: ACPSessionUpdate)
+    case sessionUpdate(sessionId: String, update: ACPSessionUpdate, receivedAt: Date?)
     case permissionRequest(ACPPermissionRequest)
     case terminated(code: Int32, stderr: String)
 }
@@ -61,6 +61,7 @@ actor ACPProcessClient {
     private var nextID: Int = 1
     private var eventSequence: UInt64 = 0
     private var pendingRequests: [JSONRPCID: CheckedContinuation<JSONValue?, Error>] = [:]
+    private var loadRequestSessions: [JSONRPCID: String] = [:]
     private let stderrBuffer = OSAllocatedUnfairLock(initialState: Data())
 
     private let eventContinuation: AsyncStream<ACPEventEnvelope>.Continuation
@@ -255,7 +256,11 @@ actor ACPProcessClient {
             "cwd": .string(cwd),
             "mcpServers": .array([])
         ])
-        let result = try await sendRequest(method: "session/load", params: params)
+        let result = try await sendRequest(
+            method: "session/load",
+            params: params,
+            replayingSessionId: sessionId
+        )
         let obj = result?.objectValue ?? [:]
         let resolvedId = obj["sessionId"]?.stringValue ?? sessionId
         let configOptions = parseConfigOptions(from: obj["configOptions"])
@@ -324,7 +329,11 @@ actor ACPProcessClient {
 
     // MARK: - Internal Transport
 
-    private func sendRequest(method: String, params: JSONValue) async throws -> JSONValue? {
+    private func sendRequest(
+        method: String,
+        params: JSONValue,
+        replayingSessionId: String? = nil
+    ) async throws -> JSONValue? {
         guard process?.isRunning == true, stdinHandle != nil else {
             throw ACPClientError.processNotRunning
         }
@@ -341,10 +350,14 @@ actor ACPProcessClient {
 
         return try await withCheckedThrowingContinuation { continuation in
             pendingRequests[id] = continuation
+            if let replayingSessionId {
+                loadRequestSessions[id] = replayingSessionId
+            }
             do {
                 try writeJSONLine(payload)
             } catch {
                 pendingRequests.removeValue(forKey: id)
+                loadRequestSessions.removeValue(forKey: id)
                 continuation.resume(throwing: error)
             }
         }
@@ -375,6 +388,7 @@ actor ACPProcessClient {
         guard let message = parseACPMessage(from: data) else { return }
         switch message {
         case .response(let id, let result, let error):
+            loadRequestSessions.removeValue(forKey: id)
             guard let continuation = pendingRequests.removeValue(forKey: id) else { return }
             if let error {
                 continuation.resume(throwing: ACPClientError.rpcError(error))
@@ -386,7 +400,8 @@ actor ACPProcessClient {
             yieldEvent(.permissionRequest(request))
 
         case .sessionUpdate(let sessionId, let update):
-            yieldEvent(.sessionUpdate(sessionId: sessionId, update: update))
+            let receivedAt: Date? = loadRequestSessions.values.contains(sessionId) ? nil : Date()
+            yieldEvent(.sessionUpdate(sessionId: sessionId, update: update, receivedAt: receivedAt))
 
         case .unknown:
             break
@@ -408,6 +423,7 @@ actor ACPProcessClient {
     private func failAllPending(with error: Error) {
         let pending = pendingRequests
         pendingRequests.removeAll()
+        loadRequestSessions.removeAll()
         for (_, continuation) in pending {
             continuation.resume(throwing: error)
         }

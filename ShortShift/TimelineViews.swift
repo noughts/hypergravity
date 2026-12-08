@@ -5,18 +5,31 @@ struct TimelineItemView: View {
 
     var body: some View {
         switch item {
-        case .userMessage(_, let text, let images):
-            UserMessageBubble(text: text, images: images)
-        case .agentMessage(_, let text):
-            AgentMessageView(text: text)
-        case .agentThought(_, let text):
-            ThoughtDisclosureView(text: text)
-        case .toolCall(let state):
-            ToolCallCardView(toolCall: state)
-        case .plan(_, let entries):
-            PlanCardView(entries: entries)
-        case .error(_, let text):
-            ErrorBannerView(text: text)
+        case .userMessage(_, let text, let images, let timestamp):
+            UserMessageBubble(text: text, images: images, timestamp: timestamp)
+        case .agentMessage(_, let text, let timestamp):
+            AgentMessageView(text: text, timestamp: timestamp)
+        case .agentThought(_, let text, let timestamp):
+            ThoughtDisclosureView(text: text, timestamp: timestamp)
+        case .toolCall(let state, let timestamp):
+            ToolCallCardView(toolCall: state, timestamp: timestamp)
+        case .plan(_, let entries, let timestamp):
+            PlanCardView(entries: entries, timestamp: timestamp)
+        case .error(_, let text, let timestamp):
+            ErrorBannerView(text: text, timestamp: timestamp)
+        }
+    }
+}
+
+private struct TimelineTimestampText: View {
+    let timestamp: Date?
+
+    var body: some View {
+        if let timestamp {
+            Text(formatTimelineTimestamp(timestamp))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .fixedSize()
         }
     }
 }
@@ -24,10 +37,12 @@ struct TimelineItemView: View {
 private struct UserMessageBubble: View {
     let text: String
     let images: [ACPImageContent]
+    let timestamp: Date?
 
     var body: some View {
-        HStack {
+        HStack(alignment: .bottom, spacing: 6) {
             Spacer(minLength: 60)
+            TimelineTimestampText(timestamp: timestamp)
             VStack(alignment: .leading, spacing: 8) {
                 if !images.isEmpty {
                     HStack(spacing: 8) {
@@ -66,9 +81,10 @@ private struct UserMessageBubble: View {
 
 private struct AgentMessageView: View {
     let text: String
+    let timestamp: Date?
 
     var body: some View {
-        HStack(alignment: .top) {
+        HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(splitMarkdownBlocks(text).enumerated()), id: \.offset) { _, block in
                     switch block {
@@ -112,7 +128,9 @@ private struct AgentMessageView: View {
                     }
                 }
             }
-            Spacer(minLength: 24)
+            Spacer(minLength: 16)
+            TimelineTimestampText(timestamp: timestamp)
+                .padding(.top, 2)
         }
     }
 
@@ -140,6 +158,7 @@ private struct AgentMessageView: View {
 
 private struct ThoughtDisclosureView: View {
     let text: String
+    let timestamp: Date?
     @State private var isExpanded = false
 
     var body: some View {
@@ -151,9 +170,13 @@ private struct ThoughtDisclosureView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
         } label: {
-            Label("Thinking", systemImage: "brain")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Label("Thinking", systemImage: "brain")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                TimelineTimestampText(timestamp: timestamp)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -238,6 +261,7 @@ struct ToolCallGroupView: View {
 
 private struct ToolCallCardView: View {
     let toolCall: ToolCallState
+    let timestamp: Date?
     @State private var isExpanded = false
 
     var body: some View {
@@ -266,6 +290,7 @@ private struct ToolCallCardView: View {
                             .foregroundStyle(.primary)
                     }
                     Spacer()
+                    TimelineTimestampText(timestamp: timestamp)
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -347,12 +372,17 @@ private struct ToolCallCardView: View {
 
 private struct PlanCardView: View {
     let entries: [PlanEntry]
+    let timestamp: Date?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Plan", systemImage: "list.bullet.clipboard")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Label("Plan", systemImage: "list.bullet.clipboard")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                TimelineTimestampText(timestamp: timestamp)
+            }
             ForEach(entries) { entry in
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: planIcon(for: entry.status))
@@ -392,6 +422,7 @@ private struct PlanCardView: View {
 
 private struct ErrorBannerView: View {
     let text: String
+    let timestamp: Date?
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -401,6 +432,8 @@ private struct ErrorBannerView: View {
                 .font(.callout)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            TimelineTimestampText(timestamp: timestamp)
+                .padding(.top, 2)
         }
         .padding(10)
         .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))

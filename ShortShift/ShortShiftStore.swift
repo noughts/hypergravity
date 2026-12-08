@@ -392,7 +392,8 @@ final class ShortShiftStore {
                 let userItem = TimelineItem.userMessage(
                     id: "user-\(UUID().uuidString)",
                     text: trimmed,
-                    images: imagesToSend
+                    images: imagesToSend,
+                    timestamp: Date()
                 )
                 self.loadedSessions[sessionId] = session.updating(
                     timeline: session.timeline + [userItem],
@@ -553,7 +554,7 @@ final class ShortShiftStore {
 
     private func handleEvent(_ envelope: ACPEventEnvelope) {
         switch envelope.event {
-        case .sessionUpdate(let sessionId, let update):
+        case .sessionUpdate(let sessionId, let update, let receivedAt):
             if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
                 cachedSlashCommands = commands
             }
@@ -566,7 +567,7 @@ final class ShortShiftStore {
                         break
                     }
                 }
-                loadedSessions[sessionId] = applySessionUpdate(update, to: current)
+                loadedSessions[sessionId] = applySessionUpdate(update, to: current, receivedAt: receivedAt)
                 if case .configOptionUpdate(let options) = update, !options.isEmpty {
                     cachedConfigOptions = options
                 }
@@ -635,7 +636,7 @@ final class ShortShiftStore {
 
     private func appendError(_ message: String, for sessionId: String) {
         guard let current = loadedSessions[sessionId] else { return }
-        let errorItem = TimelineItem.error(id: "err-\(UUID().uuidString)", text: message)
+        let errorItem = TimelineItem.error(id: "err-\(UUID().uuidString)", text: message, timestamp: Date())
         loadedSessions[sessionId] = current.updating(
             timeline: current.timeline + [errorItem],
             isRunning: false,

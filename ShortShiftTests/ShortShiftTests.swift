@@ -58,20 +58,26 @@ struct ShortShiftTests {
 
     @Test func applyStreamedChunksAndToolCallUpdates() {
         var state = SessionState(sessionId: "s-1", cwd: "/tmp")
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_005)
+        let t3 = Date(timeIntervalSince1970: 1_700_000_010)
+        let t4 = Date(timeIntervalSince1970: 1_700_000_015)
 
-        state = applySessionUpdate(.agentThoughtChunk("Step 1"), to: state)
-        state = applySessionUpdate(.agentThoughtChunk(" -> Step 2"), to: state)
-        state = applySessionUpdate(.agentMessageChunk("Hello "), to: state)
-        state = applySessionUpdate(.agentMessageChunk("world!"), to: state)
+        state = applySessionUpdate(.agentThoughtChunk("Step 1"), to: state, receivedAt: t1)
+        state = applySessionUpdate(.agentThoughtChunk(" -> Step 2"), to: state, receivedAt: t2)
+        state = applySessionUpdate(.agentMessageChunk("Hello "), to: state, receivedAt: t2)
+        state = applySessionUpdate(.agentMessageChunk("world!"), to: state, receivedAt: t3)
 
         #expect(state.timeline.count == 2)
-        if case .agentThought(_, let text) = state.timeline[0] {
+        if case .agentThought(_, let text, let timestamp) = state.timeline[0] {
             #expect(text == "Step 1 -> Step 2")
+            #expect(timestamp == t1)
         } else {
             Issue.record("Expected merged agentThought")
         }
-        if case .agentMessage(_, let text) = state.timeline[1] {
+        if case .agentMessage(_, let text, let timestamp) = state.timeline[1] {
             #expect(text == "Hello world!")
+            #expect(timestamp == t2)
         } else {
             Issue.record("Expected merged agentMessage")
         }
@@ -85,7 +91,7 @@ struct ShortShiftTests {
             inputText: "ls -la",
             outputText: nil
         )
-        state = applySessionUpdate(.toolCall(initialTool), to: state)
+        state = applySessionUpdate(.toolCall(initialTool), to: state, receivedAt: t3)
         #expect(state.timeline.count == 3)
 
         let updatedTool = ToolCallState(
@@ -97,16 +103,53 @@ struct ShortShiftTests {
             inputText: nil,
             outputText: "file.txt"
         )
-        state = applySessionUpdate(.toolCallUpdate(updatedTool), to: state)
+        state = applySessionUpdate(.toolCallUpdate(updatedTool), to: state, receivedAt: t4)
         #expect(state.timeline.count == 3)
 
-        if case .toolCall(let merged) = state.timeline[2] {
+        if case .toolCall(let merged, let timestamp) = state.timeline[2] {
             #expect(merged.status == .completed)
             #expect(merged.inputText == "ls -la")
             #expect(merged.outputText == "file.txt")
+            #expect(timestamp == t3)
         } else {
             Issue.record("Expected merged toolCall")
         }
+    }
+
+    @Test func applySessionUpdateLeavesTimestampNilDuringReplay() {
+        var state = SessionState(sessionId: "s-replay", cwd: "/tmp")
+        state = applySessionUpdate(.userMessageChunk(.text("hi")), to: state, receivedAt: nil)
+        state = applySessionUpdate(.agentThoughtChunk("thinking"), to: state, receivedAt: nil)
+        state = applySessionUpdate(.agentMessageChunk("hello"), to: state, receivedAt: nil)
+        state = applySessionUpdate(
+            .toolCall(ToolCallState(toolCallId: "t-1", name: "read_file", title: "README", kind: "read", status: .completed, inputText: nil, outputText: nil)),
+            to: state,
+            receivedAt: nil
+        )
+        state = applySessionUpdate(
+            .plan([PlanEntry(id: "p-1", content: "Step 1", status: "completed")]),
+            to: state,
+            receivedAt: nil
+        )
+
+        #expect(state.timeline.count == 5)
+        for item in state.timeline {
+            #expect(item.timestamp == nil)
+        }
+    }
+
+    @Test func formatTimelineTimestampUses24HourClockWithLeadingZeros() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let midnight = Date(timeIntervalSince1970: 0)
+        #expect(formatTimelineTimestamp(midnight, calendar: calendar) == "00:00:00")
+
+        let morning = Date(timeIntervalSince1970: 9 * 3600 + 5 * 60 + 3)
+        #expect(formatTimelineTimestamp(morning, calendar: calendar) == "09:05:03")
+
+        let lateNight = Date(timeIntervalSince1970: 23 * 3600 + 59 * 60 + 59)
+        #expect(formatTimelineTimestamp(lateNight, calendar: calendar) == "23:59:59")
     }
 
     @Test func resolveAgyExecutablePathPrecedence() {
@@ -446,7 +489,7 @@ struct ShortShiftTests {
         state = applySessionUpdate(.userMessageChunk(.text("Check this")), to: state)
 
         #expect(state.timeline.count == 1)
-        if case .userMessage(_, let text, let images) = state.timeline[0] {
+        if case .userMessage(_, let text, let images, _) = state.timeline[0] {
             #expect(text == "Check this")
             #expect(images.count == 1)
             #expect(images[0].data == rawBytes)
@@ -749,14 +792,18 @@ struct ShortShiftTests {
         #expect(!created.sessionId.isEmpty)
         #expect(!created.configOptions.isEmpty)
 
-        let collectorTask = Task<String, Never> {
+        let collectorTask = Task<(String, Bool), Never> {
             var collected = ""
+            var sawTimestamp = false
             for await envelope in client.events {
                 switch envelope.event {
-                case .sessionUpdate(let sid, let update):
+                case .sessionUpdate(let sid, let update, let receivedAt):
                     if sid == created.sessionId,
                        case .agentMessageChunk(let chunk) = update {
                         collected += chunk
+                        if receivedAt != nil {
+                            sawTimestamp = true
+                        }
                     }
                 case .permissionRequest(let req):
                     if let option = req.options.first {
@@ -766,7 +813,7 @@ struct ShortShiftTests {
                     break
                 }
             }
-            return collected
+            return (collected, sawTimestamp)
         }
 
         try await client.sendPrompt(sessionId: created.sessionId, text: "Reply with just the single word: pong")
@@ -776,10 +823,11 @@ struct ShortShiftTests {
             images: [redImage]
         )
         await client.stop()
-        let collectedText = await collectorTask.value
+        let (collectedText, sawTimestamp) = await collectorTask.value
 
         #expect(collectedText.lowercased().contains("pong"))
         #expect(collectedText.lowercased().contains("red"))
+        #expect(sawTimestamp == true)
 
         try await client.deleteConversation(sessionId: created.sessionId)
     }
