@@ -404,6 +404,22 @@
         }
       }
     },
+    "Discard" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "破棄"
+          }
+        }
+      }
+    },
     "Disconnected" : {
       "localizations" : {
         "en" : {
@@ -684,6 +700,22 @@
         }
       }
     },
+    "Global Rules" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Global Rules"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グローバルルール"
+          }
+        }
+      }
+    },
     "Group Tool Calls" : {
       "localizations" : {
         "en" : {
@@ -747,6 +779,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "入力が必要"
+          }
+        }
+      }
+    },
+    "Instructions agy follows in every session, saved to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instructions agy follows in every session, saved to %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agy がすべてのセッションで従う指示です。保存先: %@"
           }
         }
       }
@@ -995,6 +1043,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 件のコマンドを実行中"
+          }
+        }
+      }
+    },
+    "Save Changes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save Changes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更を保存"
           }
         }
       }

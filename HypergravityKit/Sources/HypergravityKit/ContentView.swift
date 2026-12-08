@@ -712,15 +712,6 @@ struct ContentView: View {
         }
     }
 
-    private func abbreviateHomePath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path == home { return "~" }
-        if path.hasPrefix(home + "/") {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
-    }
-
     private var isReady: Bool {
         if case .ready = store.connectionState { return true }
         return false
@@ -737,4 +728,14 @@ struct ContentView: View {
     private func currentOptionLabel(_ option: ACPConfigOption) -> String {
         option.options.first(where: { $0.value == option.currentValue })?.name ?? option.currentValue
     }
+}
+
+/// 表示用にホームディレクトリを `~` に縮める。
+func abbreviateHomePath(_ path: String) -> String {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    if path == home { return "~" }
+    if path.hasPrefix(home + "/") {
+        return "~" + path.dropFirst(home.count)
+    }
+    return path
 }
