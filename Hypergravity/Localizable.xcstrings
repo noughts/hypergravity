@@ -1222,6 +1222,38 @@
           }
         }
       }
+    },
+    "Skip Permission Prompts" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip Permission Prompts"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "権限確認をスキップ"
+          }
+        }
+      }
+    },
+    "Restart agy with --dangerously-skip-permissions to auto-approve all tool calls" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart agy with --dangerously-skip-permissions to auto-approve all tool calls"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agy を --dangerously-skip-permissions 付きで再起動し、すべてのツール呼び出しを自動承認します"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
