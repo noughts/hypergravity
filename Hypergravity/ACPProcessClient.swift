@@ -78,27 +78,23 @@ actor ACPProcessClient {
         eventSequence
     }
 
-    func start() throws {
+    func start() async throws {
         if let process, process.isRunning {
             return
         }
 
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let loginShellPath = await resolveLoginShellPath(shell: env["SHELL"])
+        env["PATH"] = mergeSearchPaths(
+            loginShellPath: loginShellPath,
+            currentPath: env["PATH"],
+            homeDirectory: home
+        )
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executablePath)
         proc.arguments = ["acp"]
-
-        var env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let extraPaths = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-        let currentPath = env["PATH"] ?? ""
-        let mergedPath = (extraPaths + currentPath.split(separator: ":").map(String.init))
-            .reduce(into: [String]()) { acc, dir in
-                if !dir.isEmpty && !acc.contains(dir) {
-                    acc.append(dir)
-                }
-            }
-            .joined(separator: ":")
-        env["PATH"] = mergedPath
         proc.environment = env
 
         let stdinPipe = Pipe()
@@ -435,4 +431,100 @@ actor ACPProcessClient {
         case .string(let value): return .string(value)
         }
     }
+}
+
+// MARK: - Environment PATH Resolution
+
+nonisolated func mergeSearchPaths(
+    loginShellPath: String?,
+    currentPath: String?,
+    homeDirectory: String
+) -> String {
+    let fallbackPaths = [
+        "\(homeDirectory)/.local/bin",
+        "/opt/homebrew/bin",
+        "/opt/local/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin"
+    ]
+    let sources = [loginShellPath, currentPath].compactMap { $0 }
+    let shellEntries = sources.flatMap { $0.split(separator: ":").map(String.init) }
+
+    var seen = Set<String>()
+    var merged: [String] = []
+    for dir in shellEntries + fallbackPaths {
+        guard !dir.isEmpty, seen.insert(dir).inserted else { continue }
+        merged.append(dir)
+    }
+    return merged.joined(separator: ":")
+}
+
+nonisolated func extractMarkedShellOutput(
+    _ raw: String,
+    marker: String = "__HYPERGRAVITY_PATH__"
+) -> String? {
+    guard let startRange = raw.range(of: marker),
+          let endRange = raw.range(of: marker, range: startRange.upperBound..<raw.endIndex) else {
+        return nil
+    }
+    let extracted = String(raw[startRange.upperBound..<endRange.lowerBound])
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    return extracted.isEmpty ? nil : extracted
+}
+
+nonisolated func resolveLoginShellPath(
+    shell: String? = ProcessInfo.processInfo.environment["SHELL"],
+    timeout: TimeInterval = 2.0
+) async -> String? {
+    let shellPath = (shell?.isEmpty == false ? shell! : "/bin/zsh")
+    guard FileManager.default.isExecutableFile(atPath: shellPath) else { return nil }
+
+    let marker = "__HYPERGRAVITY_PATH__"
+    return await Task.detached(priority: .userInitiated) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: shellPath)
+        proc.arguments = ["-lc", "printf '%s%s%s' '\(marker)' \"$PATH\" '\(marker)'"]
+
+        let stdoutPipe = Pipe()
+        proc.standardOutput = stdoutPipe
+        proc.standardError = FileHandle.nullDevice
+        proc.standardInput = FileHandle.nullDevice
+
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
+
+        let outputBox = OSAllocatedUnfairLock(initialState: Data())
+        let readGroup = DispatchGroup()
+        readGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            outputBox.withLock { $0 = data }
+            readGroup.leave()
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            try? stdoutPipe.fileHandleForWriting.close()
+            readGroup.wait()
+            return nil
+        }
+        try? stdoutPipe.fileHandleForWriting.close()
+
+        if exitSemaphore.wait(timeout: .now() + timeout) == .timedOut {
+            if proc.isRunning {
+                proc.terminate()
+            }
+            return nil
+        }
+
+        _ = readGroup.wait(timeout: .now() + 0.5)
+        guard proc.terminationStatus == 0 else { return nil }
+        let data = outputBox.withLock { $0 }
+        guard let output = String(data: data, encoding: .utf8) else { return nil }
+        return extractMarkedShellOutput(output, marker: marker)
+    }.value
 }

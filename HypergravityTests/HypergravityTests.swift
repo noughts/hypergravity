@@ -746,6 +746,35 @@ struct HypergravityTests {
         #expect(segments[1].isActive == false)
     }
 
+    @Test func mergeSearchPathsPreservesLoginShellOrderAndIncludesMacPortsFallback() {
+        let merged = mergeSearchPaths(
+            loginShellPath: "/opt/local/bin:/Users/test/.cargo/bin:/usr/bin",
+            currentPath: "/usr/bin:/custom/bin",
+            homeDirectory: "/Users/test"
+        )
+        #expect(merged == "/opt/local/bin:/Users/test/.cargo/bin:/usr/bin:/custom/bin:/Users/test/.local/bin:/opt/homebrew/bin:/usr/local/bin:/bin")
+
+        let fallbackOnly = mergeSearchPaths(
+            loginShellPath: nil,
+            currentPath: nil,
+            homeDirectory: "/Users/test"
+        )
+        #expect(fallbackOnly == "/Users/test/.local/bin:/opt/homebrew/bin:/opt/local/bin:/usr/local/bin:/usr/bin:/bin")
+    }
+
+    @Test func extractMarkedShellOutputIgnoresSurroundingNoise() {
+        let raw = "welcome banner\n__HYPERGRAVITY_PATH__/opt/local/bin:/usr/bin__HYPERGRAVITY_PATH__\ntrailing\n"
+        #expect(extractMarkedShellOutput(raw) == "/opt/local/bin:/usr/bin")
+        #expect(extractMarkedShellOutput("no markers here") == nil)
+        #expect(extractMarkedShellOutput("__HYPERGRAVITY_PATH__   __HYPERGRAVITY_PATH__") == nil)
+    }
+
+    @Test func resolveLoginShellPathReturnsNonEmptyPath() async {
+        let path = await resolveLoginShellPath(shell: "/bin/zsh")
+        #expect(path != nil)
+        #expect(path?.contains("/usr/bin") == true)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func acpProcessClientEndToEndRoundTrip() async throws {
         let env = ProcessInfo.processInfo.environment
