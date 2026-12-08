@@ -27,7 +27,7 @@ private struct TimelineTimestampText: View {
     var body: some View {
         if let timestamp {
             Text(formatTimelineTimestamp(timestamp))
-                .font(.caption2.monospacedDigit())
+                .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.tertiary)
                 .fixedSize()
         }
@@ -106,7 +106,7 @@ private struct AgentMessageView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             if !language.isEmpty {
                                 Text(language)
-                                    .font(.caption2.monospaced())
+                                    .font(.subheadline.monospaced())
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
@@ -115,7 +115,7 @@ private struct AgentMessageView: View {
                             }
                             ScrollView(.horizontal, showsIndicators: false) {
                                 Text(code)
-                                    .font(.system(.callout, design: .monospaced))
+                                    .font(.system(.body, design: .monospaced))
                                     .textSelection(.enabled)
                                     .padding(10)
                             }
@@ -148,10 +148,10 @@ private struct AgentMessageView: View {
 
     private func headingFont(for level: Int) -> Font {
         switch level {
-        case 1: return .title2.bold()
-        case 2: return .title3.bold()
-        case 3: return .headline
-        default: return .subheadline.bold()
+        case 1: return .title.bold()
+        case 2: return .title2.bold()
+        case 3: return .title3.weight(.semibold)
+        default: return .body.bold()
         }
     }
 }
@@ -164,7 +164,7 @@ private struct ThoughtDisclosureView: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             Text(text)
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -172,7 +172,7 @@ private struct ThoughtDisclosureView: View {
         } label: {
             HStack(spacing: 8) {
                 Label(thoughtHeadline(text) ?? String(localized: "Thinking"), systemImage: "brain")
-                    .font(.caption.weight(.medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -215,7 +215,7 @@ struct ToolCallGroupView: View {
                             .frame(width: 12, height: 12)
                     } else if hasFailedTool {
                         Image(systemName: "exclamationmark.circle.fill")
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.red)
                     }
 
@@ -227,7 +227,7 @@ struct ToolCallGroupView: View {
                             }
                             if segment.category == .other {
                                 Image(systemName: "wrench.and.screwdriver")
-                                    .font(.caption2)
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .padding(.trailing, 4)
                             }
@@ -235,12 +235,12 @@ struct ToolCallGroupView: View {
                                 .foregroundStyle(segment.isActive ? Color.primary.opacity(0.85) : Color.secondary)
                         }
                     }
-                    .font(.callout)
+                    .font(.body)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.tertiary)
 
                     Spacer(minLength: 0)
@@ -277,17 +277,17 @@ private struct ToolCallCardView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(toolCall.name.isEmpty ? String(localized: "Tool") : toolCall.name)
-                                .font(.caption.monospaced().weight(.semibold))
+                                .font(.callout.monospaced().weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Text(toolCall.status.label)
-                                .font(.caption2.weight(.medium))
+                                .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(statusColor.opacity(0.15), in: Capsule())
                                 .foregroundStyle(statusColor)
                         }
                         Text(toolCall.displayTitle)
-                            .font(.callout.monospaced())
+                            .font(.body.monospaced())
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(.primary)
@@ -295,7 +295,7 @@ private struct ToolCallCardView: View {
                     Spacer()
                     TimelineTimestampText(timestamp: timestamp)
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
@@ -307,11 +307,11 @@ private struct ToolCallCardView: View {
                 if let inputText = toolCall.inputText, !inputText.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Input")
-                            .font(.caption2.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                         ScrollView(.horizontal, showsIndicators: false) {
                             Text(inputText)
-                                .font(.system(.caption, design: .monospaced))
+                                .font(.system(.callout, design: .monospaced))
                                 .textSelection(.enabled)
                         }
                     }
@@ -319,11 +319,11 @@ private struct ToolCallCardView: View {
                 if let outputText = toolCall.outputText, !outputText.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Output")
-                            .font(.caption2.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                         ScrollView([.horizontal, .vertical], showsIndicators: true) {
                             Text(outputText)
-                                .font(.system(.caption, design: .monospaced))
+                                .font(.system(.callout, design: .monospaced))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -381,7 +381,7 @@ private struct PlanCardView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Label("Plan", systemImage: "list.bullet.clipboard")
-                    .font(.caption.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 TimelineTimestampText(timestamp: timestamp)
@@ -390,10 +390,10 @@ private struct PlanCardView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: planIcon(for: entry.status))
                         .foregroundStyle(planColor(for: entry.status))
-                        .font(.caption)
+                        .font(.callout)
                         .padding(.top, 2)
                     Text(entry.content)
-                        .font(.callout)
+                        .font(.body)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -432,7 +432,7 @@ private struct ErrorBannerView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.red)
             Text(text)
-                .font(.callout)
+                .font(.body)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             TimelineTimestampText(timestamp: timestamp)
@@ -457,14 +457,14 @@ struct PermissionRequestCardView: View {
                 Image(systemName: "hand.raised.fill")
                     .foregroundStyle(.orange)
                 Text("Permission Required: \(request.toolName)")
-                    .font(.headline)
+                    .font(.title3.weight(.semibold))
                 Spacer()
             }
 
             if !request.argsText.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(request.argsText)
-                        .font(.system(.callout, design: .monospaced))
+                        .font(.system(.body, design: .monospaced))
                         .textSelection(.enabled)
                         .padding(8)
                 }

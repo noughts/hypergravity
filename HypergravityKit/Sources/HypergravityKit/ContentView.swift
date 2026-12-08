@@ -66,11 +66,11 @@ struct ContentView: View {
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(session.displayTitle)
-                                    .font(.callout)
+                                    .font(.body)
                                     .lineLimit(1)
                                 if !session.cwd.isEmpty {
                                     Text(session.folderName)
-                                        .font(.caption)
+                                        .font(.callout)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
@@ -79,7 +79,7 @@ struct ContentView: View {
                             if let loadedState {
                                 if !loadedState.pendingPermissions.isEmpty {
                                     Image(systemName: "hand.raised.fill")
-                                        .font(.caption)
+                                        .font(.callout)
                                         .foregroundStyle(.orange)
                                         .help("Permission required")
                                 } else if loadedState.isRunning {
@@ -129,7 +129,7 @@ struct ContentView: View {
                 ProgressView()
                     .controlSize(.small)
                 Text("Connecting to agy...")
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             case .ready(_, let version, _):
                 Circle()
@@ -137,11 +137,11 @@ struct ContentView: View {
                     .frame(width: 7, height: 7)
                 if version.isEmpty {
                     Text("agy connected")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
                     Text(verbatim: "agy \(version)")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             case .failed:
@@ -149,14 +149,14 @@ struct ContentView: View {
                     .fill(.red)
                     .frame(width: 7, height: 7)
                 Text("Disconnected")
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.red)
                 Spacer()
                 Button("Retry") {
                     Task { await store.connect() }
                 }
                 .buttonStyle(.link)
-                .font(.caption)
+                .font(.callout)
             }
             Spacer(minLength: 0)
         }
@@ -203,7 +203,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             HStack {
                 Text("New Session")
-                    .font(.headline)
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if store.isLoadingSession {
@@ -232,11 +232,11 @@ struct ContentView: View {
                                     .frame(width: 16)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(URL(fileURLWithPath: path).lastPathComponent)
-                                        .font(.callout.weight(isSelected ? .medium : .regular))
+                                        .font(.body.weight(isSelected ? .medium : .regular))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
                                     Text(abbreviateHomePath(path))
-                                        .font(.caption2.monospaced())
+                                        .font(.subheadline.monospaced())
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -244,7 +244,7 @@ struct ContentView: View {
                                 Spacer(minLength: 8)
                                 if isSelected {
                                     Image(systemName: "checkmark")
-                                        .font(.caption.weight(.semibold))
+                                        .font(.callout.weight(.semibold))
                                         .foregroundStyle(.primary)
                                 }
                             }
@@ -271,7 +271,7 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 16)
                             Text("Choose Folder...")
-                                .font(.callout)
+                                .font(.body)
                                 .foregroundStyle(.secondary)
                             Spacer()
                         }
@@ -323,11 +323,11 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text(session.title)
-                        .font(.headline)
+                        .font(.title3.weight(.semibold))
                         .lineLimit(1)
                     if let branch = session.gitBranch {
                         Label(branch, systemImage: "arrow.triangle.branch")
-                            .font(.caption2.monospaced())
+                            .font(.subheadline.monospaced())
                             .foregroundStyle(session.isWorktree ? Color.accentColor : Color.secondary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -344,7 +344,7 @@ struct ContentView: View {
                     }
                 }
                 Text(abbreviateHomePath(session.cwd))
-                    .font(.caption.monospaced())
+                    .font(.callout.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -355,7 +355,7 @@ struct ContentView: View {
 
             if let usage = session.usage, usage.size > 0 {
                 Text(formatTokenUsage(usage))
-                    .font(.caption.monospacedDigit())
+                    .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -396,7 +396,7 @@ struct ContentView: View {
                             ProgressView()
                                 .controlSize(.small)
                             Text("Thinking...")
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.top, 4)
@@ -421,13 +421,13 @@ struct ContentView: View {
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
             Text("Hypergravity")
-                .font(.title3.weight(.semibold))
+                .font(.title2.weight(.semibold))
             Text("Working directory: \(cwd)")
-                .font(.caption.monospaced())
+                .font(.callout.monospaced())
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Text("Type a prompt below or start with / for CLI commands.")
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -443,7 +443,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let errorMessage {
                 Text(errorMessage)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.red)
                     .lineLimit(2)
             }
@@ -457,10 +457,10 @@ struct ContentView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("/\(cmd.name)")
-                                        .font(.caption.monospaced().weight(.semibold))
+                                        .font(.callout.monospaced().weight(.semibold))
                                     if !cmd.description.isEmpty {
                                         Text(cmd.description)
-                                            .font(.caption2)
+                                            .font(.subheadline)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
@@ -486,7 +486,7 @@ struct ContentView: View {
                         store.chooseImages()
                     } label: {
                         Image(systemName: "photo.badge.plus")
-                            .font(.title2)
+                            .font(.title)
                             .frame(width: 28, height: 28)
                     }
                     .buttonStyle(.plain)
@@ -528,7 +528,7 @@ struct ContentView: View {
                         store.cancelActiveTurn()
                     } label: {
                         Image(systemName: "stop.circle.fill")
-                            .font(.title)
+                            .font(.largeTitle)
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.plain)
@@ -539,7 +539,7 @@ struct ContentView: View {
                         store.sendCurrentPrompt()
                     } label: {
                         Image(systemName: "arrow.up.circle.fill")
-                            .font(.title)
+                            .font(.largeTitle)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.4))
@@ -559,7 +559,7 @@ struct ContentView: View {
                                 URL(fileURLWithPath: store.selectedWorkspacePath).lastPathComponent,
                                 systemImage: "folder"
                             )
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -567,11 +567,10 @@ struct ContentView: View {
 
                         Toggle(isOn: $store.useWorktreeForNewSession) {
                             Text("Worktree")
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(store.canCreateWorktreeForSelectedWorkspace ? .secondary : .tertiary)
                         }
                         .toggleStyle(.checkbox)
-                        .controlSize(.small)
                         .disabled(!store.canCreateWorktreeForSelectedWorkspace)
                         .help(
                             store.canCreateWorktreeForSelectedWorkspace
@@ -597,7 +596,7 @@ struct ContentView: View {
                             }
                         } label: {
                             Text("\(option.name): \(currentOptionLabel(option))")
-                                .font(.caption)
+                                .font(.callout)
                         }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
@@ -642,7 +641,7 @@ struct ContentView: View {
                             store.removeComposerImage(id: image.id)
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.title3)
+                                .font(.title2)
                                 .symbolRenderingMode(.palette)
                                 .foregroundStyle(.white, .black.opacity(0.75))
                         }
