@@ -1,0 +1,549 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 110;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		4FA8CE6430C7E6CA00E4E34F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4FA8CE4C30C7E6C900E4E34F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4FA8CE5330C7E6C900E4E34F;
+			remoteInfo = Gravity;
+		};
+		4FA8CE6E30C7E6CA00E4E34F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4FA8CE4C30C7E6C900E4E34F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4FA8CE5330C7E6C900E4E34F;
+			remoteInfo = Gravity;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		4FA8CE5430C7E6C900E4E34F /* Gravity.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Gravity.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FA8CE6330C7E6CA00E4E34F /* GravityTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GravityTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FA8CE6D30C7E6CA00E4E34F /* GravityUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GravityUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		4FA8CE5630C7E6C900E4E34F /* Gravity */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Gravity;
+			sourceTree = "<group>";
+		};
+		4FA8CE6630C7E6CA00E4E34F /* GravityTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = GravityTests;
+			sourceTree = "<group>";
+		};
+		4FA8CE7030C7E6CA00E4E34F /* GravityUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = GravityUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4FA8CE5130C7E6C900E4E34F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		4FA8CE6030C7E6CA00E4E34F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		4FA8CE6A30C7E6CA00E4E34F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4FA8CE4B30C7E6C900E4E34F = {
+			isa = PBXGroup;
+			children = (
+				4FA8CE5630C7E6C900E4E34F /* Gravity */,
+				4FA8CE6630C7E6CA00E4E34F /* GravityTests */,
+				4FA8CE7030C7E6CA00E4E34F /* GravityUITests */,
+				4FA8CE5530C7E6C900E4E34F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4FA8CE5530C7E6C900E4E34F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4FA8CE5430C7E6C900E4E34F /* Gravity.app */,
+				4FA8CE6330C7E6CA00E4E34F /* GravityTests.xctest */,
+				4FA8CE6D30C7E6CA00E4E34F /* GravityUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4FA8CE5330C7E6C900E4E34F /* Gravity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4FA8CE7530C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "Gravity" */;
+			buildPhases = (
+				4FA8CE5030C7E6C900E4E34F /* Sources */,
+				4FA8CE5130C7E6C900E4E34F /* Frameworks */,
+				4FA8CE5230C7E6C900E4E34F /* Resources */,
+			);
+			buildRules = (
+			);
+			fileSystemSynchronizedGroups = (
+				4FA8CE5630C7E6C900E4E34F /* Gravity */,
+			);
+			name = Gravity;
+			productName = Gravity;
+			productReference = 4FA8CE5430C7E6C900E4E34F /* Gravity.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4FA8CE6230C7E6CA00E4E34F /* GravityTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4FA8CE7830C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "GravityTests" */;
+			buildPhases = (
+				4FA8CE5F30C7E6CA00E4E34F /* Sources */,
+				4FA8CE6030C7E6CA00E4E34F /* Frameworks */,
+				4FA8CE6130C7E6CA00E4E34F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4FA8CE6530C7E6CA00E4E34F /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4FA8CE6630C7E6CA00E4E34F /* GravityTests */,
+			);
+			name = GravityTests;
+			productName = GravityTests;
+			productReference = 4FA8CE6330C7E6CA00E4E34F /* GravityTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		4FA8CE6C30C7E6CA00E4E34F /* GravityUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4FA8CE7B30C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "GravityUITests" */;
+			buildPhases = (
+				4FA8CE6930C7E6CA00E4E34F /* Sources */,
+				4FA8CE6A30C7E6CA00E4E34F /* Frameworks */,
+				4FA8CE6B30C7E6CA00E4E34F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4FA8CE6F30C7E6CA00E4E34F /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4FA8CE7030C7E6CA00E4E34F /* GravityUITests */,
+			);
+			name = GravityUITests;
+			productName = GravityUITests;
+			productReference = 4FA8CE6D30C7E6CA00E4E34F /* GravityUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4FA8CE4C30C7E6C900E4E34F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					4FA8CE5330C7E6C900E4E34F = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					4FA8CE6230C7E6CA00E4E34F = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 4FA8CE5330C7E6C900E4E34F;
+					};
+					4FA8CE6C30C7E6CA00E4E34F = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 4FA8CE5330C7E6C900E4E34F;
+					};
+				};
+			};
+			buildConfigurationList = 4FA8CE4F30C7E6C900E4E34F /* Build configuration list for PBXProject "Gravity" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 4FA8CE4B30C7E6C900E4E34F;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4FA8CE5530C7E6C900E4E34F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4FA8CE5330C7E6C900E4E34F /* Gravity */,
+				4FA8CE6230C7E6CA00E4E34F /* GravityTests */,
+				4FA8CE6C30C7E6CA00E4E34F /* GravityUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4FA8CE5230C7E6C900E4E34F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		4FA8CE6130C7E6CA00E4E34F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		4FA8CE6B30C7E6CA00E4E34F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4FA8CE5030C7E6C900E4E34F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+		4FA8CE5F30C7E6CA00E4E34F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+		4FA8CE6930C7E6CA00E4E34F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4FA8CE6530C7E6CA00E4E34F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4FA8CE5330C7E6C900E4E34F /* Gravity */;
+			targetProxy = 4FA8CE6430C7E6CA00E4E34F /* PBXContainerItemProxy */;
+		};
+		4FA8CE6F30C7E6CA00E4E34F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4FA8CE5330C7E6C900E4E34F /* Gravity */;
+			targetProxy = 4FA8CE6E30C7E6CA00E4E34F /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		4FA8CE7330C7E6CA00E4E34F /* Debug configuration for PBXProject "Gravity" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = EAVZ9K262B;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.7;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		4FA8CE7430C7E6CA00E4E34F /* Release configuration for PBXProject "Gravity" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = EAVZ9K262B;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.7;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		4FA8CE7630C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "Gravity" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = EAVZ9K262B;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.Gravity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		4FA8CE7730C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "Gravity" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = EAVZ9K262B;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.Gravity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "GravityTests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = EAVZ9K262B;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.7;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.GravityTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Gravity.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Gravity";
+			};
+			name = Debug;
+		};
+		4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "GravityTests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = EAVZ9K262B;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.7;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.GravityTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Gravity.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Gravity";
+			};
+			name = Release;
+		};
+		4FA8CE7C30C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "GravityUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = EAVZ9K262B;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.GravityUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = Gravity;
+			};
+			name = Debug;
+		};
+		4FA8CE7D30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "GravityUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = EAVZ9K262B;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.noughts.GravityUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = Gravity;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4FA8CE4F30C7E6C900E4E34F /* Build configuration list for PBXProject "Gravity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4FA8CE7330C7E6CA00E4E34F /* Debug configuration for PBXProject "Gravity" */,
+				4FA8CE7430C7E6CA00E4E34F /* Release configuration for PBXProject "Gravity" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		4FA8CE7530C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "Gravity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4FA8CE7630C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "Gravity" */,
+				4FA8CE7730C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "Gravity" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		4FA8CE7830C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "GravityTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4FA8CE7930C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "GravityTests" */,
+				4FA8CE7A30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "GravityTests" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		4FA8CE7B30C7E6CA00E4E34F /* Build configuration list for PBXNativeTarget "GravityUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4FA8CE7C30C7E6CA00E4E34F /* Debug configuration for PBXNativeTarget "GravityUITests" */,
+				4FA8CE7D30C7E6CA00E4E34F /* Release configuration for PBXNativeTarget "GravityUITests" */,
+			);
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 4FA8CE4C30C7E6C900E4E34F /* Project object */;
+	validationLevel = 1;
+}
