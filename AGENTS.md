@@ -52,4 +52,6 @@
 
 ## テスト方針
 
-- **UITest は書かないし実行しない**: macOS の UITest（XCUITest）はテスト実行時にアプリを前面起動し、ユーザーの開発操作をブロックしてしまうため、UITest ターゲットは追加せず、UITest も書かない・実行しない。テストは `HypergravityTests`（ユニットテスト／統合テスト）で行う。
+- **UITest は書かないし実行しない**: macOS の UITest（XCUITest）はテスト実行時にアプリを前面起動し、ユーザーの開発操作をブロックしてしまうため、UITest ターゲットは追加せず、UITest も書かない・実行しない。テストは `HypergravityKit` パッケージの `HypergravityKitTests`（ユニットテスト／統合テスト）で行う。
+- **構成**: アプリ本体のコード（ロジック・Store・View）はローカル Swift Package `HypergravityKit/` に置き、Xcode のアプリターゲット `Hypergravity` は `@main` のエントリポイントだけを持つ。テストはアプリを起動せずに `cd HypergravityKit && swift test` で実行する（Xcode で実行する場合は `HypergravityKit/Package.swift` を開く）。
+- **ローカライズ**: 文字列カタログはアプリターゲットの `Hypergravity/Localizable.xcstrings` にあり、実行時は `Bundle.main` から引かれる。パッケージ内のコードからは Xcode が文字列を自動抽出しないので、新しい文字列はカタログに手で追加する。訳文を検証するテストは書かない。
