@@ -251,31 +251,47 @@ private struct ThoughtDisclosureView: View {
         let displayText = hasTranslation && !showsOriginal
             ? translatedThought(thoughtParagraphs(text), translations: translations)
             : text
-        DisclosureGroup(isExpanded: $isExpanded) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(displayText)
-                    .lineSpacing(3)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if hasTranslation {
-                    Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
-                        showsOriginal.toggle()
-                    }
-                    .buttonStyle(.link)
-                    .font(.caption)
+        let headerTitle = thoughtHeaderTitle(
+            displayText,
+            isExpanded: isExpanded,
+            fallback: String(localized: "Thinking")
+        )
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                isExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                    Label(headerTitle, systemImage: "brain")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    TimelineTimestampText(timestamp: timestamp)
                 }
+                .contentShape(Rectangle())
             }
-            .padding(.top, 4)
-        } label: {
-            HStack(spacing: 8) {
-                Label(thoughtHeadline(displayText) ?? String(localized: "Thinking"), systemImage: "brain")
-                    .font(.callout.weight(.regular))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer()
-                TimelineTimestampText(timestamp: timestamp)
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(displayText)
+                        .lineSpacing(3)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if hasTranslation {
+                        Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
+                            showsOriginal.toggle()
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                    }
+                }
+                .padding(.top, 2)
             }
         }
         .padding(.horizontal, 10)

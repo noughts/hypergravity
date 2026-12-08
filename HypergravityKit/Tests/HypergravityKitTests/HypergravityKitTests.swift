@@ -1057,6 +1057,12 @@ struct HypergravityKitTests {
         #expect(thoughtHeadline(" \n\t\n") == nil)
     }
 
+    @Test func thoughtHeaderTitleHidesFirstLineWhenExpanded() {
+        #expect(thoughtHeaderTitle("First line\nSecond line", isExpanded: false, fallback: "Thinking") == "First line")
+        #expect(thoughtHeaderTitle("First line\nSecond line", isExpanded: true, fallback: "Thinking") == "Thinking")
+        #expect(thoughtHeaderTitle("  \n", isExpanded: false, fallback: "Thinking") == "Thinking")
+    }
+
     @Test func thoughtNeedsTranslationComparesDetectedLanguageWithTarget() {
         let japanese = Locale.Language(identifier: "ja-JP")
         let english = "I need to inspect the reducer before changing how thought chunks are merged."
