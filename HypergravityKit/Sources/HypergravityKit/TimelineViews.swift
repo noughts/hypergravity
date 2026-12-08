@@ -254,7 +254,7 @@ private struct ThoughtDisclosureView: View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(displayText)
-                    .font(.body)
+                    .lineSpacing(3)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
