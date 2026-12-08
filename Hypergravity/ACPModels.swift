@@ -127,7 +127,7 @@ nonisolated struct ACPRPCError: Equatable, Sendable, Codable, LocalizedError {
     let message: String
 
     var errorDescription: String? {
-        "ACP Error (\(code)): \(message)"
+        String(localized: "ACP Error (\(code)): \(message)")
     }
 }
 
@@ -141,7 +141,7 @@ nonisolated struct ACPSessionSummary: Identifiable, Equatable, Hashable, Sendabl
 
     var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Untitled Conversation" : trimmed
+        return trimmed.isEmpty ? String(localized: "Untitled Conversation") : trimmed
     }
 
     var folderName: String {
@@ -241,10 +241,10 @@ nonisolated enum ToolCallStatus: Equatable, Sendable {
 
     var label: String {
         switch self {
-        case .pending: return "Waiting"
-        case .inProgress: return "Running"
-        case .completed: return "Done"
-        case .failed: return "Failed"
+        case .pending: return String(localized: "Waiting")
+        case .inProgress: return String(localized: "Running")
+        case .completed: return String(localized: "Done")
+        case .failed: return String(localized: "Failed")
         case .other(let value): return value
         }
     }
@@ -285,7 +285,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
     var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
-        return name.isEmpty ? "Tool Call" : name
+        return name.isEmpty ? String(localized: "Tool Call") : name
     }
 }
 

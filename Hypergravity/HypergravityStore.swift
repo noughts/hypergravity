@@ -241,7 +241,7 @@ final class HypergravityStore {
             loadedSessions[created.sessionId] = SessionState(
                 sessionId: created.sessionId,
                 cwd: targetCwd,
-                title: "New Conversation",
+                title: String(localized: "New Conversation"),
                 configOptions: configOptions,
                 availableCommands: cachedSlashCommands,
                 gitBranch: gitBranch,
@@ -480,7 +480,7 @@ final class HypergravityStore {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Select Workspace"
+        panel.prompt = String(localized: "Select Workspace")
         panel.directoryURL = URL(fileURLWithPath: selectedWorkspacePath)
 
         if panel.runModal() == .OK, let url = panel.url {
@@ -511,7 +511,7 @@ final class HypergravityStore {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.image]
-        panel.prompt = "Attach"
+        panel.prompt = String(localized: "Attach")
 
         if panel.runModal() == .OK {
             let loaded = panel.urls.compactMap { loadImageAttachment(fromFileURL: $0) }
