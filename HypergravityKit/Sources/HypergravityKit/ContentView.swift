@@ -131,7 +131,7 @@ struct ContentView: View {
                 Text("Connecting to agy...")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            case .ready(_, let version, _):
+            case .ready(_, let version, _, _):
                 Circle()
                     .fill(.green)
                     .frame(width: 7, height: 7)

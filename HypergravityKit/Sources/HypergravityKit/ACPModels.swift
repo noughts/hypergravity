@@ -307,6 +307,14 @@ nonisolated struct ACPPromptCapabilities: Equatable, Sendable {
     }
 }
 
+nonisolated struct ACPSessionCapabilities: Equatable, Sendable {
+    let close: Bool
+
+    init(close: Bool = false) {
+        self.close = close
+    }
+}
+
 nonisolated struct ACPImageContent: Identifiable, Equatable, Sendable {
     let id: String
     let data: Data
@@ -407,6 +415,12 @@ nonisolated func parsePromptCapabilities(from value: JSONValue?) -> ACPPromptCap
         audio: obj?["audio"]?.boolValue ?? false,
         embeddedContext: obj?["embeddedContext"]?.boolValue ?? false
     )
+}
+
+nonisolated func parseSessionCapabilities(from value: JSONValue?) -> ACPSessionCapabilities {
+    let obj = value?.objectValue
+    let supportsClose = obj?["close"].map { $0 != .null } ?? false
+    return ACPSessionCapabilities(close: supportsClose)
 }
 
 nonisolated func buildPromptContentBlocks(

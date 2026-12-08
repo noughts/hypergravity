@@ -32,6 +32,14 @@ nonisolated struct ACPInitializeResult: Sendable {
     let serverName: String
     let serverVersion: String
     let promptCapabilities: ACPPromptCapabilities
+    let sessionCapabilities: ACPSessionCapabilities
+}
+
+nonisolated func isIgnorableCloseSessionError(_ error: Error) -> Bool {
+    if case ACPClientError.rpcError(let rpcError) = error {
+        return rpcError.code == -32002
+    }
+    return false
 }
 
 nonisolated struct ACPSessionCreatedResult: Sendable {
@@ -206,10 +214,14 @@ actor ACPProcessClient {
         let agentInfo = result?.objectValue?["agentInfo"]?.objectValue
         let agentCapabilities = result?.objectValue?["agentCapabilities"]?.objectValue
         let promptCapabilities = parsePromptCapabilities(from: agentCapabilities?["promptCapabilities"])
+        let sessionCapabilities = parseSessionCapabilities(
+            from: agentCapabilities?["sessionCapabilities"] ?? agentCapabilities?["session_capabilities"]
+        )
         return ACPInitializeResult(
             serverName: agentInfo?["name"]?.stringValue ?? "Antigravity ACP",
             serverVersion: agentInfo?["version"]?.stringValue ?? "",
-            promptCapabilities: promptCapabilities
+            promptCapabilities: promptCapabilities,
+            sessionCapabilities: sessionCapabilities
         )
     }
 
@@ -278,6 +290,17 @@ actor ACPProcessClient {
             method: "session/cancel",
             params: .object(["sessionId": .string(sessionId)])
         )
+    }
+
+    func closeSession(sessionId: String) async throws {
+        do {
+            _ = try await sendRequest(
+                method: "session/close",
+                params: .object(["sessionId": .string(sessionId)])
+            )
+        } catch where isIgnorableCloseSessionError(error) {
+            return
+        }
     }
 
     func setConfigOption(sessionId: String, configId: String, value: String) async throws -> [ACPConfigOption] {
