@@ -408,7 +408,7 @@ struct ContentView: View {
     private func emptyConversationPlaceholder(cwd: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "sparkles")
-                .font(.system(size: 32))
+                .font(.largeTitle)
                 .foregroundStyle(.secondary)
             Text("Hypergravity")
                 .font(.title3.weight(.semibold))
@@ -476,7 +476,7 @@ struct ContentView: View {
                         store.chooseImages()
                     } label: {
                         Image(systemName: "photo.badge.plus")
-                            .font(.system(size: 18))
+                            .font(.title2)
                             .frame(width: 28, height: 28)
                     }
                     .buttonStyle(.plain)
@@ -518,7 +518,7 @@ struct ContentView: View {
                         store.cancelActiveTurn()
                     } label: {
                         Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 24))
+                            .font(.title)
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.plain)
@@ -529,7 +529,7 @@ struct ContentView: View {
                         store.sendCurrentPrompt()
                     } label: {
                         Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 24))
+                            .font(.title)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.4))
@@ -632,7 +632,7 @@ struct ContentView: View {
                             store.removeComposerImage(id: image.id)
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
+                                .font(.title3)
                                 .symbolRenderingMode(.palette)
                                 .foregroundStyle(.white, .black.opacity(0.75))
                         }

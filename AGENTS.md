@@ -43,6 +43,13 @@
 - **macOS 27 に対応したモダンな SwiftUI・Swift のテクノロジーを積極的に活用する**。旧 OS 向けの後方互換コードやレガシーな API・パターンの使用を避け、最新の標準 API を素直に使う。
 - **最小限で効率的なコードを書く**。宣言的で簡潔な実装を心がけ、不要なボイラープレートや過剰な抽象化を避ける。
 
+### フォントサイズ: Dynamic Type 必須
+
+- **テキストラベルのフォントサイズは、すべて Dynamic Type のテキストスタイルで指定する**（例: `.font(.body)`、`.font(.caption)`、`.font(.headline)`、`.font(.system(.body, design: .monospaced))`）。
+- **実数によるフォントサイズ指定は禁止**。`.font(.system(size: 13))`、`Font.custom("…", size: 13)`、`Font.custom("…", fixedSize: 13)`、`NSFont.systemFont(ofSize: 13)` などのポイント数指定を使わない。
+- 書体の違いは `.system(_:design:weight:)` の `design:`（`.monospaced`・`.rounded`・`.serif`）で表現する。
+- 太さや字形の調整は `.fontWeight(_:)`・`.bold()`・`.monospacedDigit()` などの修飾子で行い、サイズを数値で上書きしない。
+
 ## テスト方針
 
 - **UITest は書かないし実行しない**: macOS の UITest（XCUITest）はテスト実行時にアプリを前面起動し、ユーザーの開発操作をブロックしてしまうため、UITest ターゲットは追加せず、UITest も書かない・実行しない。テストは `HypergravityTests`（ユニットテスト／統合テスト）で行う。
