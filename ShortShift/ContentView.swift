@@ -263,7 +263,7 @@ struct ContentView: View {
             composerArea(
                 configOptions: store.draftConfigOptions,
                 isRunning: false,
-                errorMessage: nil,
+                errorMessage: store.draftErrorMessage,
                 showWorkspacePicker: true
             )
         }
@@ -286,14 +286,30 @@ struct ContentView: View {
     private func sessionHeader(session: SessionState) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(session.cwd)
+                HStack(spacing: 8) {
+                    Text(session.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if let branch = session.gitBranch {
+                        Label(branch, systemImage: "arrow.triangle.branch")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(session.isWorktree ? Color.accentColor : Color.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                (session.isWorktree ? Color.accentColor : Color.primary).opacity(0.08),
+                                in: Capsule()
+                            )
+                            .lineLimit(1)
+                            .help(session.isWorktree ? "Git worktree branch: \(branch)" : "Git branch: \(branch)")
+                    }
+                }
+                Text(abbreviateHomePath(session.cwd))
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(session.cwd)
             }
 
             Spacer()
@@ -475,6 +491,22 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                         .help(store.selectedWorkspacePath)
+
+                        Toggle(isOn: $store.useWorktreeForNewSession) {
+                            Text("Worktree")
+                                .font(.caption)
+                                .foregroundStyle(store.canCreateWorktreeForSelectedWorkspace ? .secondary : .tertiary)
+                        }
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .disabled(!store.canCreateWorktreeForSelectedWorkspace)
+                        .help(
+                            store.canCreateWorktreeForSelectedWorkspace
+                                ? "Create an isolated Git worktree for this session"
+                                : "Select a Git repository to create a worktree"
+                        )
+
+                        Spacer()
                     }
 
                     ForEach(configOptions) { option in
@@ -497,7 +529,10 @@ struct ContentView: View {
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                     }
-                    Spacer()
+
+                    if !showWorkspacePicker {
+                        Spacer()
+                    }
                 }
             }
         }

@@ -183,6 +183,139 @@ struct ShortShiftTests {
         )
     }
 
+    @Test func recentWorkspaceDirectoriesNormalizesWorktreesToMainRepository() {
+        let sessions = [
+            ACPSessionSummary(sessionId: "1", cwd: "/Users/me/.short-shift/worktrees/wanderland/amber-brook-0001", title: "A", updatedAt: nil),
+            ACPSessionSummary(sessionId: "2", cwd: "/Users/me/wanderland", title: "B", updatedAt: nil)
+        ]
+        let roots = [
+            "/Users/me/.short-shift/worktrees/wanderland/amber-brook-0001": "/Users/me/wanderland"
+        ]
+
+        #expect(
+            recentWorkspaceDirectories(
+                from: sessions,
+                selectedPath: "/Users/me/wanderland",
+                resolvedRoots: roots
+            ) == ["/Users/me/wanderland"]
+        )
+    }
+
+    @Test func worktreePureHelpersFormatNamesPathsAndManagedCheck() {
+        let name = makeWorktreeName(seed: 0x0012_3456)
+        #expect(name == "gold-grove-1234")
+        #expect(makeWorktreeBranchName(worktreeName: name) == "short-shift/gold-grove-1234")
+        #expect(sanitizeWorktreeSlug("My Cool Repo!") == "My-Cool-Repo")
+        #expect(sanitizeWorktreeSlug("   ") == "repo")
+
+        let path = makeWorktreeDirectoryPath(
+            baseDirectory: "/Users/me/.short-shift/worktrees",
+            repositoryRoot: "/Users/me/Short Shift",
+            worktreeName: name
+        )
+        #expect(path == "/Users/me/.short-shift/worktrees/Short-Shift/gold-grove-1234")
+        #expect(isManagedWorktreePath(path, baseDirectory: "/Users/me/.short-shift/worktrees") == true)
+        #expect(isManagedWorktreePath("/Users/me/.short-shift/worktrees-other/foo", baseDirectory: "/Users/me/.short-shift/worktrees") == false)
+        #expect(isManagedWorktreePath("/Users/me/Short Shift", baseDirectory: "/Users/me/.short-shift/worktrees") == false)
+    }
+
+    @Test func parseGitWorkspaceInspectionDistinguishesMainCheckoutAndLinkedWorktree() {
+        let mainCheckout = parseGitWorkspaceInspection(
+            toplevel: "/Users/me/repo",
+            gitDir: "/Users/me/repo/.git",
+            gitCommonDir: "/Users/me/repo/.git",
+            branch: "main\n"
+        )
+        #expect(mainCheckout.isGitRepository == true)
+        #expect(mainCheckout.isLinkedWorktree == false)
+        #expect(mainCheckout.mainRepositoryRoot == "/Users/me/repo")
+        #expect(mainCheckout.currentBranch == "main")
+
+        let linked = parseGitWorkspaceInspection(
+            toplevel: "/Users/me/.short-shift/worktrees/repo/swift-falcon-abcd",
+            gitDir: "/Users/me/repo/.git/worktrees/swift-falcon-abcd",
+            gitCommonDir: "/Users/me/repo/.git",
+            branch: "short-shift/swift-falcon-abcd"
+        )
+        #expect(linked.isGitRepository == true)
+        #expect(linked.isLinkedWorktree == true)
+        #expect(linked.mainRepositoryRoot == "/Users/me/repo")
+        #expect(linked.currentBranch == "short-shift/swift-falcon-abcd")
+
+        let detached = parseGitWorkspaceInspection(
+            toplevel: "/Users/me/repo",
+            gitDir: "/Users/me/repo/.git",
+            gitCommonDir: "/Users/me/repo/.git",
+            branch: "HEAD"
+        )
+        #expect(detached.currentBranch == nil)
+    }
+
+    @Test func gitWorktreeEndToEndCreateInspectAndSafeCleanup() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("short-shift-worktree-test-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tempRoot.appendingPathComponent("sample-repo", isDirectory: true)
+        let nonGitDir = tempRoot.appendingPathComponent("plain-dir", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: nonGitDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        func runGit(_ args: [String], in dir: URL) throws {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            proc.arguments = args
+            proc.currentDirectoryURL = dir
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            #expect(proc.terminationStatus == 0)
+        }
+
+        // Non-git directory inspection and error
+        let nonGitInfo = await inspectGitWorkspace(at: nonGitDir.path)
+        #expect(nonGitInfo == .notGit)
+        await #expect(throws: GitWorktreeError.notAGitRepository(nonGitDir.path)) {
+            _ = try await createGitWorktree(for: nonGitDir.path, baseDirectory: worktreesBase.path)
+        }
+
+        // Initialize repo with one commit
+        try runGit(["init"], in: repoDir)
+        try runGit(["config", "user.email", "test@example.com"], in: repoDir)
+        try runGit(["config", "user.name", "Test User"], in: repoDir)
+        try Data("hello\n".utf8).write(to: repoDir.appendingPathComponent("README.md"))
+        try runGit(["add", "README.md"], in: repoDir)
+        try runGit(["commit", "-m", "Initial commit"], in: repoDir)
+
+        let mainInfo = await inspectGitWorkspace(at: repoDir.path)
+        #expect(mainInfo.isGitRepository == true)
+        #expect(mainInfo.isLinkedWorktree == false)
+
+        // Create worktree
+        let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        #expect(FileManager.default.fileExists(atPath: worktree.worktreePath))
+        #expect(worktree.branchName.hasPrefix("short-shift/"))
+
+        let wtInfo = await inspectGitWorkspace(at: worktree.worktreePath)
+        #expect(wtInfo.isGitRepository == true)
+        #expect(wtInfo.isLinkedWorktree == true)
+        #expect(wtInfo.currentBranch == worktree.branchName)
+        #expect(wtInfo.mainRepositoryRoot == worktree.repositoryRoot)
+
+        // Dirty worktree must NOT be removed
+        let dirtyFile = URL(fileURLWithPath: worktree.worktreePath).appendingPathComponent("dirty.txt")
+        try Data("unsaved".utf8).write(to: dirtyFile)
+        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: worktreesBase.path)
+        #expect(FileManager.default.fileExists(atPath: worktree.worktreePath))
+
+        // Clean worktree IS removed
+        try FileManager.default.removeItem(at: dirtyFile)
+        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: worktreesBase.path)
+        #expect(!FileManager.default.fileExists(atPath: worktree.worktreePath))
+    }
+
     @Test func applyConfigOverridesReplacesOnlyMatchingOption() {
         let options = [
             ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "m1", options: []),

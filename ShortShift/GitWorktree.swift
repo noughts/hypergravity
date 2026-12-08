@@ -1,0 +1,297 @@
+import Foundation
+
+nonisolated enum GitWorktreeError: LocalizedError, Equatable, Sendable {
+    case notAGitRepository(String)
+    case noCommitsInRepository
+    case gitCommandFailed(arguments: [String], status: Int32, stderr: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notAGitRepository(let path):
+            return "選択中のフォルダは Git リポジトリではありません: \(path)"
+        case .noCommitsInRepository:
+            return "ワークツリーを作成するには、リポジトリに少なくとも 1 つのコミットが必要です。"
+        case .gitCommandFailed(let arguments, let status, let stderr):
+            let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let command = (["git"] + arguments).joined(separator: " ")
+            if detail.isEmpty {
+                return "`\(command)` が失敗しました (exit code: \(status))。"
+            }
+            return "`\(command)` が失敗しました: \(detail)"
+        }
+    }
+}
+
+nonisolated struct GitWorktreeInfo: Equatable, Sendable {
+    let worktreePath: String
+    let branchName: String
+    let repositoryRoot: String
+}
+
+nonisolated struct GitWorkspaceInspection: Equatable, Sendable {
+    let isGitRepository: Bool
+    let repositoryRoot: String?
+    let mainRepositoryRoot: String?
+    let currentBranch: String?
+    let isLinkedWorktree: Bool
+
+    static let notGit = GitWorkspaceInspection(
+        isGitRepository: false,
+        repositoryRoot: nil,
+        mainRepositoryRoot: nil,
+        currentBranch: nil,
+        isLinkedWorktree: false
+    )
+}
+
+// MARK: - Pure Helpers
+
+private let worktreeAdjectives = [
+    "amber", "brisk", "calm", "clear", "crisp", "fern", "gold", "keen",
+    "lively", "misty", "north", "pine", "quick", "quiet", "silver", "swift"
+]
+
+private let worktreeNouns = [
+    "brook", "cedar", "crest", "falcon", "fjord", "grove", "harbor", "meadow",
+    "otter", "pebble", "ridge", "river", "sparrow", "summit", "trail", "valley"
+]
+
+nonisolated func makeWorktreeName(seed: UInt64) -> String {
+    let adjective = worktreeAdjectives[Int(seed & 0xF)]
+    let noun = worktreeNouns[Int((seed >> 4) & 0xF)]
+    let suffix = String(format: "%04x", UInt16((seed >> 8) & 0xFFFF))
+    return "\(adjective)-\(noun)-\(suffix)"
+}
+
+nonisolated func makeWorktreeBranchName(worktreeName: String) -> String {
+    "short-shift/\(worktreeName)"
+}
+
+nonisolated func sanitizeWorktreeSlug(_ raw: String) -> String {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+    let mapped = raw.unicodeScalars.map { scalar -> Character in
+        allowed.contains(scalar) ? Character(scalar) : "-"
+    }
+    let collapsed = String(mapped)
+        .split(separator: "-", omittingEmptySubsequences: true)
+        .joined(separator: "-")
+    return collapsed.isEmpty ? "repo" : collapsed
+}
+
+nonisolated func makeWorktreeDirectoryPath(
+    baseDirectory: String,
+    repositoryRoot: String,
+    worktreeName: String
+) -> String {
+    let repoName = URL(fileURLWithPath: repositoryRoot).lastPathComponent
+    let repoSlug = sanitizeWorktreeSlug(repoName)
+    return URL(fileURLWithPath: baseDirectory)
+        .appendingPathComponent(repoSlug, isDirectory: true)
+        .appendingPathComponent(worktreeName, isDirectory: true)
+        .standardizedFileURL
+        .path
+}
+
+nonisolated func isManagedWorktreePath(_ path: String, baseDirectory: String) -> Bool {
+    let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+    let normalizedBase = URL(fileURLWithPath: baseDirectory).standardizedFileURL.path
+    return normalizedPath.hasPrefix(normalizedBase + "/")
+}
+
+nonisolated func parseGitWorkspaceInspection(
+    toplevel: String,
+    gitDir: String,
+    gitCommonDir: String,
+    branch: String?
+) -> GitWorkspaceInspection {
+    let normalizedToplevel = URL(fileURLWithPath: toplevel).standardizedFileURL.path
+    let normalizedGitDir = URL(fileURLWithPath: gitDir).standardizedFileURL.path
+    let normalizedCommonDir = URL(fileURLWithPath: gitCommonDir).standardizedFileURL.path
+    let isLinked = normalizedGitDir != normalizedCommonDir
+
+    let mainRepoRoot: String
+    if URL(fileURLWithPath: normalizedCommonDir).lastPathComponent == ".git" {
+        mainRepoRoot = URL(fileURLWithPath: normalizedCommonDir)
+            .deletingLastPathComponent()
+            .standardizedFileURL
+            .path
+    } else {
+        mainRepoRoot = normalizedToplevel
+    }
+
+    let trimmedBranch = branch?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedBranch: String? = if let trimmedBranch, !trimmedBranch.isEmpty, trimmedBranch != "HEAD" {
+        trimmedBranch
+    } else {
+        nil
+    }
+
+    return GitWorkspaceInspection(
+        isGitRepository: true,
+        repositoryRoot: normalizedToplevel,
+        mainRepositoryRoot: mainRepoRoot,
+        currentBranch: resolvedBranch,
+        isLinkedWorktree: isLinked
+    )
+}
+
+nonisolated func defaultWorktreesBaseDirectory(
+    homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
+) -> String {
+    URL(fileURLWithPath: homeDirectory)
+        .appendingPathComponent(".short-shift", isDirectory: true)
+        .appendingPathComponent("worktrees", isDirectory: true)
+        .standardizedFileURL
+        .path
+}
+
+// MARK: - Side-Effecting Git Operations
+
+private nonisolated struct GitCommandOutput: Sendable {
+    let status: Int32
+    let stdout: String
+    let stderr: String
+}
+
+private nonisolated func runGitCommand(
+    arguments: [String],
+    workingDirectory: String
+) async throws -> GitCommandOutput {
+    try await Task.detached(priority: .userInitiated) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        proc.arguments = arguments
+        proc.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        proc.standardOutput = stdoutPipe
+        proc.standardError = stderrPipe
+
+        try proc.run()
+        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+
+        return GitCommandOutput(
+            status: proc.terminationStatus,
+            stdout: String(data: stdoutData, encoding: .utf8) ?? "",
+            stderr: String(data: stderrData, encoding: .utf8) ?? ""
+        )
+    }.value
+}
+
+nonisolated func inspectGitWorkspace(at path: String) async -> GitWorkspaceInspection {
+    guard FileManager.default.fileExists(atPath: path) else {
+        return .notGit
+    }
+
+    guard let revParse = try? await runGitCommand(
+        arguments: ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+        workingDirectory: path
+    ), revParse.status == 0 else {
+        return .notGit
+    }
+
+    let lines = revParse.stdout
+        .split(whereSeparator: \.isNewline)
+        .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+    guard lines.count >= 3 else {
+        return .notGit
+    }
+
+    let branchOutput = try? await runGitCommand(
+        arguments: ["rev-parse", "--abbrev-ref", "HEAD"],
+        workingDirectory: path
+    )
+    let branch = (branchOutput?.status == 0) ? branchOutput?.stdout : nil
+
+    return parseGitWorkspaceInspection(
+        toplevel: lines[0],
+        gitDir: lines[1],
+        gitCommonDir: lines[2],
+        branch: branch
+    )
+}
+
+nonisolated func createGitWorktree(
+    for workspacePath: String,
+    baseDirectory: String = defaultWorktreesBaseDirectory(),
+    inspection: GitWorkspaceInspection? = nil
+) async throws -> GitWorktreeInfo {
+    let resolvedInspection: GitWorkspaceInspection
+    if let inspection {
+        resolvedInspection = inspection
+    } else {
+        resolvedInspection = await inspectGitWorkspace(at: workspacePath)
+    }
+    guard resolvedInspection.isGitRepository,
+          let repoRoot = resolvedInspection.mainRepositoryRoot ?? resolvedInspection.repositoryRoot else {
+        throw GitWorktreeError.notAGitRepository(workspacePath)
+    }
+
+    let headCheck = try await runGitCommand(
+        arguments: ["rev-parse", "--verify", "HEAD"],
+        workingDirectory: repoRoot
+    )
+    guard headCheck.status == 0 else {
+        throw GitWorktreeError.noCommitsInRepository
+    }
+
+    let worktreeName = makeWorktreeName(seed: UInt64.random(in: 0...UInt64.max))
+    let branchName = makeWorktreeBranchName(worktreeName: worktreeName)
+    let worktreePath = makeWorktreeDirectoryPath(
+        baseDirectory: baseDirectory,
+        repositoryRoot: repoRoot,
+        worktreeName: worktreeName
+    )
+
+    let parentDir = URL(fileURLWithPath: worktreePath).deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+
+    let addArgs = ["worktree", "add", "-b", branchName, worktreePath, "HEAD"]
+    let addOutput = try await runGitCommand(arguments: addArgs, workingDirectory: repoRoot)
+    guard addOutput.status == 0 else {
+        throw GitWorktreeError.gitCommandFailed(
+            arguments: addArgs,
+            status: addOutput.status,
+            stderr: addOutput.stderr
+        )
+    }
+
+    return GitWorktreeInfo(
+        worktreePath: worktreePath,
+        branchName: branchName,
+        repositoryRoot: repoRoot
+    )
+}
+
+nonisolated func removeGitWorktreeIfClean(
+    at worktreePath: String,
+    baseDirectory: String = defaultWorktreesBaseDirectory()
+) async {
+    guard isManagedWorktreePath(worktreePath, baseDirectory: baseDirectory),
+          FileManager.default.fileExists(atPath: worktreePath) else {
+        return
+    }
+
+    let inspection = await inspectGitWorkspace(at: worktreePath)
+    guard inspection.isLinkedWorktree, let mainRepoRoot = inspection.mainRepositoryRoot else {
+        return
+    }
+
+    let removeResult = try? await runGitCommand(
+        arguments: ["worktree", "remove", worktreePath],
+        workingDirectory: mainRepoRoot
+    )
+    guard removeResult?.status == 0 else {
+        return
+    }
+
+    if let branch = inspection.currentBranch, branch.hasPrefix("short-shift/") {
+        _ = try? await runGitCommand(
+            arguments: ["branch", "-d", branch],
+            workingDirectory: mainRepoRoot
+        )
+    }
+}
