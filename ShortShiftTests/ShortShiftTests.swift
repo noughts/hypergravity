@@ -1,7 +1,10 @@
+import AppKit
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 @testable import ShortShift
 
+@Suite(.serialized)
 struct ShortShiftTests {
     @Test func parseResponseWithIntID() throws {
         let json = """
@@ -316,6 +319,48 @@ struct ShortShiftTests {
         #expect(!FileManager.default.fileExists(atPath: worktree.worktreePath))
     }
 
+    @Test func shouldLoadSessionSkipsAlreadyLoadedOrLoadingSessions() {
+        let loaded = [
+            "s-loaded": SessionState(sessionId: "s-loaded", cwd: "/tmp", isRunning: true)
+        ]
+        let loading: Set<String> = ["s-loading"]
+
+        #expect(shouldLoadSession(sessionId: "s-new", loadedSessions: loaded, loadingSessionIds: loading) == true)
+        #expect(shouldLoadSession(sessionId: "s-loaded", loadedSessions: loaded, loadingSessionIds: loading) == false)
+        #expect(shouldLoadSession(sessionId: "s-loading", loadedSessions: loaded, loadingSessionIds: loading) == false)
+    }
+
+    @Test func permissionRequestQueueAppendsDeduplicatesAndRemovesById() {
+        let req1 = ACPPermissionRequest(
+            requestID: .int(1),
+            sessionId: "s-1",
+            toolCallId: "t-1",
+            toolName: "run_command",
+            title: "ls",
+            argsText: "ls",
+            options: []
+        )
+        let req2 = ACPPermissionRequest(
+            requestID: .int(2),
+            sessionId: "s-1",
+            toolCallId: "t-2",
+            toolName: "run_command",
+            title: "pwd",
+            argsText: "pwd",
+            options: []
+        )
+
+        var state = SessionState(sessionId: "s-1", cwd: "/tmp", isRunning: true)
+        state = appendPermissionRequest(req1, to: state)
+        state = appendPermissionRequest(req1, to: state)
+        state = appendPermissionRequest(req2, to: state)
+        #expect(state.pendingPermissions.map(\.id) == ["int-1", "int-2"])
+        #expect(state.isRunning == true)
+
+        state = removePermissionRequest(id: "int-1", from: state)
+        #expect(state.pendingPermissions.map(\.id) == ["int-2"])
+    }
+
     @Test func applyConfigOverridesReplacesOnlyMatchingOption() {
         let options = [
             ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "m1", options: []),
@@ -324,6 +369,179 @@ struct ShortShiftTests {
         let updated = applyConfigOverrides(options, overrides: ["mode": "auto"])
         #expect(updated[0].currentValue == "m1")
         #expect(updated[1].currentValue == "auto")
+    }
+
+    @Test func parsePromptCapabilitiesDefaultsAndValues() {
+        #expect(parsePromptCapabilities(from: nil) == ACPPromptCapabilities())
+
+        let caps = parsePromptCapabilities(from: .object([
+            "image": .bool(true),
+            "audio": .bool(false),
+            "embeddedContext": .bool(true)
+        ]))
+        #expect(caps.image == true)
+        #expect(caps.audio == false)
+        #expect(caps.embeddedContext == true)
+    }
+
+    @Test func buildAndEncodePromptContentBlocksWithImages() {
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47])
+        let image = ACPImageContent(
+            id: "img-1",
+            data: pngBytes,
+            mimeType: "image/png",
+            uri: "file:///tmp/sample.png",
+            filename: "sample.png"
+        )
+
+        let combined = buildPromptContentBlocks(text: "  Describe this  ", images: [image])
+        #expect(combined == [.image(image), .text("Describe this")])
+
+        let encoded = combined.map(encodeContentBlock)
+        #expect(encoded[0] == .object([
+            "type": .string("image"),
+            "data": .string(pngBytes.base64EncodedString()),
+            "mimeType": .string("image/png"),
+            "uri": .string("file:///tmp/sample.png")
+        ]))
+        #expect(encoded[1] == .object([
+            "type": .string("text"),
+            "text": .string("Describe this")
+        ]))
+
+        let imageOnly = buildPromptContentBlocks(text: "   \n  ", images: [image])
+        #expect(imageOnly == [.image(image)])
+    }
+
+    @Test func parseUserMessageImageChunkAndApplyToTimeline() {
+        let rawBytes = Data([1, 2, 3, 4])
+        let json = """
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "image",
+                "data": "\(rawBytes.base64EncodedString())",
+                "mimeType": "image/png",
+                "uri": "file:///tmp/photo.png"
+              }
+            }
+          }
+        }
+        """
+
+        let message = parseACPMessage(from: Data(json.utf8))
+        guard case .sessionUpdate(let sid, let update) = message else {
+            Issue.record("Expected sessionUpdate")
+            return
+        }
+        #expect(sid == "s-1")
+
+        var state = SessionState(sessionId: "s-1", cwd: "/tmp")
+        state = applySessionUpdate(update, to: state)
+        state = applySessionUpdate(.userMessageChunk(.text("Check this")), to: state)
+
+        #expect(state.timeline.count == 1)
+        if case .userMessage(_, let text, let images) = state.timeline[0] {
+            #expect(text == "Check this")
+            #expect(images.count == 1)
+            #expect(images[0].data == rawBytes)
+            #expect(images[0].mimeType == "image/png")
+            #expect(images[0].uri == "file:///tmp/photo.png")
+            #expect(images[0].filename == "photo.png")
+        } else {
+            Issue.record("Expected merged userMessage with image and text")
+        }
+    }
+
+    @Test func normalizeImagePayloadPreservesPNGAndConvertsTIFF() throws {
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 8,
+            pixelsHigh: 8,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let pngData = try #require(bitmap.representation(using: .png, properties: [:]))
+        let tiffData = try #require(bitmap.representation(using: .tiff, properties: [:]))
+
+        let normalizedPNG = normalizeImagePayload(pngData, contentType: .png, filename: "a.png")
+        #expect(normalizedPNG?.mimeType == "image/png")
+        #expect(normalizedPNG?.data == pngData)
+        #expect(normalizedPNG?.filename == "a.png")
+
+        let normalizedTIFF = normalizeImagePayload(tiffData, contentType: .tiff, filename: "clip.png")
+        #expect(normalizedTIFF?.mimeType == "image/png")
+        #expect(normalizedTIFF?.data.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
+
+        #expect(normalizeImagePayload(Data("not an image".utf8), contentType: .png) == nil)
+        #expect(normalizeImagePayload(Data(), contentType: .png) == nil)
+    }
+
+    @Test func canSendPromptAllowsImageOnlyWhenReady() {
+        let image = ACPImageContent(data: Data([1, 2, 3]), mimeType: "image/png")
+        #expect(canSendPrompt(isReady: false, text: "hi", images: []) == false)
+        #expect(canSendPrompt(isReady: true, text: "   ", images: []) == false)
+        #expect(canSendPrompt(isReady: true, text: "", images: [image]) == true)
+        #expect(canSendPrompt(isReady: true, text: "hello", images: []) == true)
+    }
+
+    @Test func orderedConfigOptionUpdatesPlacesModelFirst() {
+        let desired = [
+            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "xhigh", options: []),
+            ACPConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "auto", options: []),
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-neon", options: [])
+        ]
+
+        let updates = orderedConfigOptionUpdates(from: desired)
+        #expect(updates == [
+            ConfigOptionUpdate(configId: "model", value: "gemini-4-neon"),
+            ConfigOptionUpdate(configId: "thought_level", value: "xhigh"),
+            ConfigOptionUpdate(configId: "mode", value: "auto")
+        ])
+    }
+
+    @Test func shouldApplyConfigOptionUpdateChecksCurrentValueAndAllowedChoices() {
+        let current = [
+            ACPConfigOption(
+                id: "model",
+                name: "Model",
+                category: "model",
+                type: "select",
+                currentValue: "gemini-4-carbon",
+                options: [
+                    ACPConfigChoice(value: "gemini-4-carbon", name: "Gemini 4 Carbon", description: nil),
+                    ACPConfigChoice(value: "gemini-4-neon", name: "Gemini 4 Neon", description: nil)
+                ]
+            ),
+            ACPConfigOption(
+                id: "thought_level",
+                name: "Thinking Level",
+                category: "thought_level",
+                type: "select",
+                currentValue: "medium",
+                options: [
+                    ACPConfigChoice(value: "low", name: "Low", description: nil),
+                    ACPConfigChoice(value: "medium", name: "Medium", description: nil),
+                    ACPConfigChoice(value: "high", name: "High", description: nil)
+                ]
+            )
+        ]
+
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "model", value: "gemini-4-neon"), to: current) == true)
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "model", value: "gemini-4-carbon"), to: current) == false)
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "thought_level", value: "xhigh"), to: current) == false)
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "thought_level", value: "high"), to: current) == true)
+        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "unknown", value: "x"), to: current) == false)
     }
 
     @Test func parseToolCallExtractsLocationsAndPreservesOnUpdate() {
@@ -485,7 +703,8 @@ struct ShortShiftTests {
         #expect(segments[1].isActive == false)
     }
 
-    @Test func acpProcessClientEndToEndRoundTrip() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func acpProcessClientEndToEndRoundTrip() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard let agyPath = resolveAgyExecutablePath(
@@ -496,11 +715,35 @@ struct ShortShiftTests {
             return
         }
 
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 16,
+            pixelsHigh: 16,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 16 * 4,
+            bitsPerPixel: 32
+        ))
+        if let ptr = bitmap.bitmapData {
+            for i in 0..<(16 * 16) {
+                ptr[i * 4 + 0] = 255
+                ptr[i * 4 + 1] = 0
+                ptr[i * 4 + 2] = 0
+                ptr[i * 4 + 3] = 255
+            }
+        }
+        let pngData = try #require(bitmap.representation(using: .png, properties: [:]))
+        let redImage = ACPImageContent(data: pngData, mimeType: "image/png", filename: "red.png")
+
         let client = ACPProcessClient(executablePath: agyPath)
         try await client.start()
 
         let initResult = try await client.initialize()
         #expect(!initResult.serverName.isEmpty)
+        #expect(initResult.promptCapabilities.image == true)
 
         let created = try await client.newSession(cwd: "/tmp")
         #expect(!created.sessionId.isEmpty)
@@ -508,22 +751,118 @@ struct ShortShiftTests {
 
         let collectorTask = Task<String, Never> {
             var collected = ""
-            for await event in client.events {
-                if case .sessionUpdate(let sid, let update) = event,
-                   sid == created.sessionId,
-                   case .agentMessageChunk(let chunk) = update {
-                    collected += chunk
+            for await envelope in client.events {
+                switch envelope.event {
+                case .sessionUpdate(let sid, let update):
+                    if sid == created.sessionId,
+                       case .agentMessageChunk(let chunk) = update {
+                        collected += chunk
+                    }
+                case .permissionRequest(let req):
+                    if let option = req.options.first {
+                        try? await client.respondToPermission(requestID: req.requestID, optionId: option.optionId)
+                    }
+                case .terminated:
+                    break
                 }
             }
             return collected
         }
 
         try await client.sendPrompt(sessionId: created.sessionId, text: "Reply with just the single word: pong")
+        try await client.sendPrompt(
+            sessionId: created.sessionId,
+            text: "What color is this image? Reply in one English word.",
+            images: [redImage]
+        )
         await client.stop()
         let collectedText = await collectorTask.value
 
         #expect(collectedText.lowercased().contains("pong"))
+        #expect(collectedText.lowercased().contains("red"))
 
         try await client.deleteConversation(sessionId: created.sessionId)
+    }
+
+    @Test @MainActor func newSessionAppliesDraftConfigOptionsIncludingInheritedAndModelDependentValues() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        let store = ShortShiftStore()
+        defer { store.disconnect() }
+
+        await store.connect()
+        guard case .ready = store.connectionState else {
+            Issue.record("Failed to connect to agy")
+            return
+        }
+
+        var createdSessionIds: [String] = []
+        defer {
+            let ids = createdSessionIds
+            if !ids.isEmpty, let agyPath = resolveAgyExecutablePath(
+                environment: env,
+                homeDirectory: home,
+                isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+            ) {
+                let cleanupClient = ACPProcessClient(executablePath: agyPath)
+                Task {
+                    for sid in ids {
+                        try? await cleanupClient.deleteConversation(sessionId: sid)
+                    }
+                }
+            }
+        }
+
+        // 1. Start a new draft, explicitly override model and mode, and create session.
+        store.startNewSessionDraft()
+        store.setConfigOption(configId: "model", value: "gemini-4-neon")
+        store.setConfigOption(configId: "mode", value: "auto")
+        await store.createNewSession(cwd: "/tmp")
+
+        guard let firstSession = store.activeSession else {
+            Issue.record("Expected firstSession to be created")
+            return
+        }
+        createdSessionIds.append(firstSession.sessionId)
+
+        let firstValues = Dictionary(uniqueKeysWithValues: firstSession.configOptions.map { ($0.id, $0.currentValue) })
+        #expect(firstValues["model"] == "gemini-4-neon")
+        #expect(firstValues["mode"] == "auto")
+
+        // 2. Start another draft (inherits model=gemini-4-neon, mode=auto visually without touching them),
+        //    only change thought_level to model-dependent "xhigh", and create session.
+        store.startNewSessionDraft()
+        store.setConfigOption(configId: "thought_level", value: "xhigh")
+        await store.createNewSession(cwd: "/tmp")
+
+        guard let secondSession = store.activeSession else {
+            Issue.record("Expected secondSession to be created")
+            return
+        }
+        createdSessionIds.append(secondSession.sessionId)
+
+        let secondValues = Dictionary(uniqueKeysWithValues: secondSession.configOptions.map { ($0.id, $0.currentValue) })
+        #expect(secondValues["model"] == "gemini-4-neon")
+        #expect(secondValues["thought_level"] == "xhigh")
+        #expect(secondValues["mode"] == "auto")
+
+        // Clean up synchronously before test returns
+        for sid in createdSessionIds {
+            if let summary = store.sessions.first(where: { $0.sessionId == sid }) {
+                await store.deleteSession(summary)
+            } else {
+                let dummy = ACPSessionSummary(sessionId: sid, cwd: "/tmp", title: "", updatedAt: nil)
+                await store.deleteSession(dummy)
+            }
+        }
+        createdSessionIds.removeAll()
     }
 }
