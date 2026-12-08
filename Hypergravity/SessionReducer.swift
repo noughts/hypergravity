@@ -574,3 +574,11 @@ private nonisolated func uniqueFileNames(from calls: [ToolCallState]) -> [String
     }
     return names
 }
+
+/// Thinking ブロックのヘッダーに表示する1行目。空白のみなら nil。
+nonisolated func thoughtHeadline(_ text: String) -> String? {
+    text.split(whereSeparator: \.isNewline)
+        .lazy
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .first { !$0.isEmpty }
+}
