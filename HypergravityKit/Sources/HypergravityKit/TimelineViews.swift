@@ -423,15 +423,16 @@ private struct ThoughtBlockView: View {
         }
     }
 
-    /// 未翻訳の行を順に訳し、訳せた行から表示する（副作用: 翻訳の実行）。
+    /// 行を順に訳し、すべて訳し終えてから一度に表示する（副作用: 翻訳の実行）。
+    /// 訳せた行から反映するとそのたびに高さが変わるため、表示の切り替えは 1 回にまとめる。
     /// `translate(batch:)` は書式付きの文字列を渡しても書式と `skipsTranslation` を無視するため、行ごとに訳す。
     private func translate(with session: TranslationSession) async {
-        for line in thoughtLines(text) where translations[line] == nil {
+        var translated: [String: AttributedString] = [:]
+        for line in thoughtLines(text) where translated[line] == nil {
             guard !Task.isCancelled else { return }
-            if let translated = try? await session.translate(translationSource(line)).attributedTargetText {
-                translations[line] = translated
-            }
+            translated[line] = try? await session.translate(translationSource(line)).attributedTargetText
         }
+        translations = translated
     }
 }
 
