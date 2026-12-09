@@ -1,9 +1,14 @@
 import Foundation
 
-nonisolated struct GitHubRepositoryRef: Equatable, Sendable {
+nonisolated struct GitHubRepositoryRef: Equatable, Hashable, Sendable {
     let host: String
     let owner: String
     let name: String
+}
+
+nonisolated struct PullRequestQueryTarget: Equatable, Sendable {
+    let cwd: String
+    let fallbackBranch: String?
 }
 
 nonisolated enum PullRequestStatus: Equatable, Sendable {
@@ -118,14 +123,18 @@ private nonisolated struct GraphQLPullRequestResponse: Decodable {
     }
 }
 
-/// GraphQL の `pullRequests` 応答からブランチを代表する PR を 1 件選ぶ。
-/// 優先順: OPEN（ドラフト・マージキュー含む） > MERGED > CLOSED（同区分内は updatedAt 降順で先頭）。
-nonisolated func parsePullRequestGraphQLResponse(_ data: Data) -> GitHubPullRequest? {
-    guard let decoded = try? JSONDecoder().decode(GraphQLPullRequestResponse.self, from: data),
-          let nodes = decoded.data?.repository?.pullRequests?.nodes,
-          !nodes.isEmpty else {
-        return nil
+private nonisolated struct BatchGraphQLPullRequestResponse: Decodable {
+    let data: DataNode?
+
+    struct DataNode: Decodable {
+        let repository: [String: GraphQLPullRequestResponse.PullRequestConnection?]?
     }
+}
+
+private nonisolated func selectRepresentativePullRequest(
+    from nodes: [GraphQLPullRequestResponse.PullRequestNode]
+) -> GitHubPullRequest? {
+    guard !nodes.isEmpty else { return nil }
 
     let parsed: [GitHubPullRequest] = nodes.compactMap { node in
         guard let url = URL(string: node.url) else { return nil }
@@ -151,6 +160,103 @@ nonisolated func parsePullRequestGraphQLResponse(_ data: Data) -> GitHubPullRequ
         return mergedPR
     }
     return parsed.first
+}
+
+/// GraphQL の `pullRequests` 応答からブランチを代表する PR を 1 件選ぶ。
+/// 優先順: OPEN（ドラフト・マージキュー含む） > MERGED > CLOSED（同区分内は updatedAt 降順で先頭）。
+nonisolated func parsePullRequestGraphQLResponse(_ data: Data) -> GitHubPullRequest? {
+    guard let decoded = try? JSONDecoder().decode(GraphQLPullRequestResponse.self, from: data),
+          let nodes = decoded.data?.repository?.pullRequests?.nodes else {
+        return nil
+    }
+    return selectRepresentativePullRequest(from: nodes)
+}
+
+nonisolated struct BatchPullRequestGraphQLQuery: Equatable, Sendable {
+    let query: String
+    let variables: [(name: String, value: String)]
+    let branchByAlias: [String: String]
+
+    static func == (lhs: BatchPullRequestGraphQLQuery, rhs: BatchPullRequestGraphQLQuery) -> Bool {
+        lhs.query == rhs.query
+            && lhs.branchByAlias == rhs.branchByAlias
+            && lhs.variables.count == rhs.variables.count
+            && zip(lhs.variables, rhs.variables).allSatisfy { $0.name == $1.name && $0.value == $1.value }
+    }
+}
+
+/// 複数ブランチの PR を 1 回の GraphQL リクエストで取得するクエリと変数マップを生成する。
+nonisolated func buildBatchPullRequestGraphQLQuery(branches: [String]) -> BatchPullRequestGraphQLQuery? {
+    var uniqueBranches: [String] = []
+    var seen = Set<String>()
+    for branch in branches where !branch.isEmpty && seen.insert(branch).inserted {
+        uniqueBranches.append(branch)
+    }
+    guard !uniqueBranches.isEmpty else { return nil }
+
+    var variableDecls: [String] = ["$owner: String!", "$repo: String!"]
+    var fields: [String] = []
+    var variables: [(name: String, value: String)] = []
+    var branchByAlias: [String: String] = [:]
+
+    for (index, branch) in uniqueBranches.enumerated() {
+        let alias = "b\(index)"
+        variableDecls.append("$\(alias): String!")
+        variables.append((name: alias, value: branch))
+        branchByAlias[alias] = branch
+        fields.append("""
+            \(alias): pullRequests(headRefName: $\(alias), first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) {
+              nodes {
+                number
+                title
+                url
+                state
+                isDraft
+                headRefName
+                mergeQueueEntry {
+                  state
+                  position
+                }
+              }
+            }
+        """)
+    }
+
+    let query = """
+    query(\(variableDecls.joined(separator: ", "))) {
+      repository(owner: $owner, name: $repo) {
+    \(fields.joined(separator: "\n"))
+      }
+    }
+    """
+
+    return BatchPullRequestGraphQLQuery(
+        query: query,
+        variables: variables,
+        branchByAlias: branchByAlias
+    )
+}
+
+/// バッチ GraphQL 応答からブランチ名ごとの代表 PR を抽出する。
+nonisolated func parseBatchPullRequestGraphQLResponse(
+    _ data: Data,
+    branchByAlias: [String: String]
+) -> [String: GitHubPullRequest] {
+    guard let decoded = try? JSONDecoder().decode(BatchGraphQLPullRequestResponse.self, from: data),
+          let repository = decoded.data?.repository else {
+        return [:]
+    }
+
+    var results: [String: GitHubPullRequest] = [:]
+    for (alias, connection) in repository {
+        guard let branch = branchByAlias[alias],
+              let nodes = connection?.nodes,
+              let pr = selectRepresentativePullRequest(from: nodes) else {
+            continue
+        }
+        results[branch] = pr
+    }
+    return results
 }
 
 private nonisolated func isOpenPullRequestStatus(_ status: PullRequestStatus) -> Bool {
@@ -283,4 +389,123 @@ nonisolated func fetchGitHubPullRequest(
     }
 
     return parsePullRequestGraphQLResponse(data)
+}
+
+private nonisolated let batchPullRequestChunkSize = 25
+
+/// 副作用: 複数ワークスペースの現在ブランチとリモート URL を参照し、
+/// 同一リポジトリのブランチをまとめて `gh api graphql` で PR 状態を一括取得する。
+/// 戻り値のキーは `normalizeWorkspacePath(cwd)`。
+nonisolated func fetchGitHubPullRequests(
+    for targets: [PullRequestQueryTarget]
+) async -> [String: GitHubPullRequest] {
+    guard let ghPath = findGitHubCLIPath(), !targets.isEmpty else {
+        return [:]
+    }
+
+    var fallbackByCwd: [String: String?] = [:]
+    var uniqueCwds: [String] = []
+    for target in targets {
+        let normalized = normalizeWorkspacePath(target.cwd)
+        guard !normalized.isEmpty else { continue }
+        if fallbackByCwd[normalized] == nil {
+            uniqueCwds.append(normalized)
+            fallbackByCwd[normalized] = target.fallbackBranch
+        } else if fallbackByCwd[normalized] == .some(nil), let fallback = target.fallbackBranch, !fallback.isEmpty {
+            fallbackByCwd[normalized] = fallback
+        }
+    }
+    guard !uniqueCwds.isEmpty else { return [:] }
+
+    struct ResolvedTarget: Sendable {
+        let cwd: String
+        let repo: GitHubRepositoryRef
+        let branch: String
+    }
+
+    let resolvedTargets: [ResolvedTarget] = await withTaskGroup(of: ResolvedTarget?.self) { group in
+        for cwd in uniqueCwds {
+            let fallbackBranch = fallbackByCwd[cwd] ?? nil
+            group.addTask {
+                guard FileManager.default.fileExists(atPath: cwd) else { return nil }
+                let inspection = await inspectGitWorkspace(at: cwd)
+                guard let branch = inspection.currentBranch ?? fallbackBranch,
+                      !branch.isEmpty,
+                      let remoteURL = await inspectGitRemoteURL(at: cwd),
+                      let repoRef = parseGitHubRepositoryRef(fromRemoteURL: remoteURL) else {
+                    return nil
+                }
+                return ResolvedTarget(cwd: cwd, repo: repoRef, branch: branch)
+            }
+        }
+        var items: [ResolvedTarget] = []
+        for await item in group {
+            if let item { items.append(item) }
+        }
+        return items
+    }
+    guard !resolvedTargets.isEmpty else { return [:] }
+
+    var targetsByRepo: [GitHubRepositoryRef: [ResolvedTarget]] = [:]
+    for target in resolvedTargets {
+        targetsByRepo[target.repo, default: []].append(target)
+    }
+
+    var prByRepoAndBranch: [GitHubRepositoryRef: [String: GitHubPullRequest]] = [:]
+    await withTaskGroup(of: (GitHubRepositoryRef, [String: GitHubPullRequest]).self) { group in
+        for (repo, repoTargets) in targetsByRepo {
+            let workingDirectory = repoTargets[0].cwd
+            var uniqueBranches: [String] = []
+            var seenBranches = Set<String>()
+            for target in repoTargets where seenBranches.insert(target.branch).inserted {
+                uniqueBranches.append(target.branch)
+            }
+
+            for start in stride(from: 0, to: uniqueBranches.count, by: batchPullRequestChunkSize) {
+                let end = min(start + batchPullRequestChunkSize, uniqueBranches.count)
+                let chunk = Array(uniqueBranches[start..<end])
+                group.addTask {
+                    guard let batch = buildBatchPullRequestGraphQLQuery(branches: chunk) else {
+                        return (repo, [:])
+                    }
+                    var arguments = [
+                        "api", "graphql",
+                        "--hostname", repo.host,
+                        "-f", "query=\(batch.query)",
+                        "-f", "owner=\(repo.owner)",
+                        "-f", "repo=\(repo.name)"
+                    ]
+                    for variable in batch.variables {
+                        arguments.append(contentsOf: ["-f", "\(variable.name)=\(variable.value)"])
+                    }
+                    guard let output = try? await runProcess(
+                        executablePath: ghPath,
+                        arguments: arguments,
+                        workingDirectory: workingDirectory
+                    ), output.status == 0,
+                          let data = output.stdout.data(using: .utf8) else {
+                        return (repo, [:])
+                    }
+                    let parsed = parseBatchPullRequestGraphQLResponse(data, branchByAlias: batch.branchByAlias)
+                    return (repo, parsed)
+                }
+            }
+        }
+
+        for await (repo, chunkResults) in group {
+            var existing = prByRepoAndBranch[repo] ?? [:]
+            for (branch, pr) in chunkResults {
+                existing[branch] = pr
+            }
+            prByRepoAndBranch[repo] = existing
+        }
+    }
+
+    var results: [String: GitHubPullRequest] = [:]
+    for target in resolvedTargets {
+        if let pr = prByRepoAndBranch[target.repo]?[target.branch] {
+            results[target.cwd] = pr
+        }
+    }
+    return results
 }
