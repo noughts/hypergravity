@@ -17,16 +17,19 @@ struct MCPServersView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                searchAndFilters
-                content
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    header
+                    searchAndFilters
+                    content
+                }
+                .frame(maxWidth: 820, alignment: .leading)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 24)
+                // Fill at least the viewport so empty states can center vertically.
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
             }
-            .frame(maxWidth: 820, alignment: .leading)
-            .padding(.horizontal, 32)
-            .padding(.vertical, 24)
-            .frame(maxWidth: .infinity, alignment: .center)
         }
         .onAppear(perform: reload)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -147,7 +150,7 @@ struct MCPServersView: View {
             } description: {
                 Text("Add MCP servers with `agy mcp add` or edit \(abbreviateHomePath(configURL.path)).")
             }
-            .padding(.top, 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline) {
@@ -164,13 +167,13 @@ struct MCPServersView: View {
                 if filteredServers.isEmpty {
                     if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         ContentUnavailableView.search(text: searchText)
-                            .padding(.top, 24)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ContentUnavailableView(
                             "No Matching MCP Servers",
                             systemImage: "powerplug"
                         )
-                        .padding(.top, 24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else {
                     VStack(spacing: 0) {
