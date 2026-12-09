@@ -339,6 +339,12 @@ struct ContentView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
+                if let steps = pinnedChecklist(in: session.timeline, isRunning: session.isRunning) {
+                    ChecklistView(steps: steps, initiallyExpanded: true)
+                        .timelineCard()
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
                 Divider()
                 composerArea(
                     configOptions: session.configOptions,
@@ -970,7 +976,6 @@ func abbreviateHomePath(_ path: String) -> String {
                             newText: "a\nB\nc\nD\nE\nF\n"
                         )
                     ],
-                    inputText: nil,
                     outputText: nil
                 )
             ),

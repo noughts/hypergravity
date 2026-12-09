@@ -179,6 +179,17 @@
         }
       }
     },
+    "All steps finished" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのステップが終了"
+          }
+        }
+      }
+    },
     "Antigravity CLI (agy) was not found. Make sure it is installed at ~/.local/bin/agy." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -413,6 +424,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更"
+          }
+        }
+      }
+    },
+    "Check background task %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドタスク %@ の状態を確認"
           }
         }
       }
@@ -1326,6 +1348,17 @@
         }
       }
     },
+    "In Progress" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作業中"
+          }
+        }
+      }
+    },
     "Input" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1373,6 +1406,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "agy がすべてのセッションで従う指示です。保存先: %@"
+          }
+        }
+      }
+    },
+    "List background tasks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドタスクを一覧表示"
           }
         }
       }
@@ -1442,6 +1486,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "MCP サーバー"
+          }
+        }
+      }
+    },
+    "Managed %lld background tasks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Managed %lld background task"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Managed %lld background tasks"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のバックグラウンドタスクを操作"
           }
         }
       }
@@ -1698,6 +1771,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "出力"
+          }
+        }
+      }
+    },
+    "Pending" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未着手"
           }
         }
       }
@@ -2151,6 +2235,17 @@
         }
       }
     },
+    "Send input to background task %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドタスク %@ に入力を送信"
+          }
+        }
+      }
+    },
     "Session" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2255,6 +2350,17 @@
         }
       }
     },
+    "Skipped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキップ"
+          }
+        }
+      }
+    },
     "Starting Antigravity CLI..." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2285,6 +2391,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "生成を停止"
+          }
+        }
+      }
+    },
+    "Stop background task %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドタスク %@ を停止"
           }
         }
       }
