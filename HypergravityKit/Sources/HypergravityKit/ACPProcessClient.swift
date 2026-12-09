@@ -300,14 +300,16 @@ actor ACPProcessClient {
         return ACPSessionCreatedResult(sessionId: resolvedId, configOptions: configOptions)
     }
 
-    func sendPrompt(sessionId: String, text: String, images: [ACPImageContent] = []) async throws {
+    @discardableResult
+    func sendPrompt(sessionId: String, text: String, images: [ACPImageContent] = []) async throws -> ACPPromptResponse {
         let contentBlocks = buildPromptContentBlocks(text: text, images: images)
-        guard !contentBlocks.isEmpty else { return }
+        guard !contentBlocks.isEmpty else { return ACPPromptResponse() }
         let params: JSONValue = .object([
             "sessionId": .string(sessionId),
             "prompt": .array(contentBlocks.map(encodeContentBlock))
         ])
-        _ = try await sendRequest(method: "session/prompt", params: params)
+        let result = try await sendRequest(method: "session/prompt", params: params)
+        return parsePromptResponse(from: result)
     }
 
     func cancelSession(sessionId: String) throws {

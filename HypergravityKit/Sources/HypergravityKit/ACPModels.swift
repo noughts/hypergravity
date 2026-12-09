@@ -210,6 +210,41 @@ nonisolated struct ACPUsage: Equatable, Sendable, Codable {
     }
 }
 
+nonisolated struct ACPPromptUsage: Equatable, Sendable, Codable {
+    let inputTokens: Int
+    let outputTokens: Int
+    let thoughtTokens: Int?
+    let cachedReadTokens: Int?
+    let cachedWriteTokens: Int?
+    let totalTokens: Int
+
+    init(
+        inputTokens: Int,
+        outputTokens: Int,
+        thoughtTokens: Int? = nil,
+        cachedReadTokens: Int? = nil,
+        cachedWriteTokens: Int? = nil,
+        totalTokens: Int
+    ) {
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.thoughtTokens = thoughtTokens
+        self.cachedReadTokens = cachedReadTokens
+        self.cachedWriteTokens = cachedWriteTokens
+        self.totalTokens = totalTokens
+    }
+}
+
+nonisolated struct ACPPromptResponse: Equatable, Sendable {
+    let stopReason: String?
+    let usage: ACPPromptUsage?
+
+    init(stopReason: String? = nil, usage: ACPPromptUsage? = nil) {
+        self.stopReason = stopReason
+        self.usage = usage
+    }
+}
+
 nonisolated struct ACPFileDiff: Equatable, Sendable, Codable {
     let path: String
     let oldText: String?
@@ -476,6 +511,29 @@ nonisolated func parseSessionCapabilities(from value: JSONValue?) -> ACPSessionC
     let obj = value?.objectValue
     let supportsClose = obj?["close"].map { $0 != .null } ?? false
     return ACPSessionCapabilities(close: supportsClose)
+}
+
+nonisolated func parsePromptResponse(from value: JSONValue?) -> ACPPromptResponse {
+    guard let obj = value?.objectValue else {
+        return ACPPromptResponse()
+    }
+    let stopReason = obj["stopReason"]?.stringValue
+    let usage: ACPPromptUsage? = obj["usage"]?.objectValue.flatMap { usageObj in
+        guard let inputTokens = usageObj["inputTokens"]?.intValue,
+              let outputTokens = usageObj["outputTokens"]?.intValue,
+              let totalTokens = usageObj["totalTokens"]?.intValue else {
+            return nil
+        }
+        return ACPPromptUsage(
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            thoughtTokens: usageObj["thoughtTokens"]?.intValue,
+            cachedReadTokens: usageObj["cachedReadTokens"]?.intValue,
+            cachedWriteTokens: usageObj["cachedWriteTokens"]?.intValue,
+            totalTokens: totalTokens
+        )
+    }
+    return ACPPromptResponse(stopReason: stopReason, usage: usage)
 }
 
 nonisolated func buildPromptContentBlocks(
