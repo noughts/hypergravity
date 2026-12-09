@@ -2,6 +2,21 @@ import Foundation
 import NaturalLanguage
 import Translation
 
+/// 思考ブロックの翻訳方式。設定画面で選ぶ。
+enum ThoughtTranslationStrategy: String {
+    /// Apple Intelligence による、より自然な翻訳。
+    case highFidelity
+    /// 従来の翻訳モデルによる、速い翻訳。
+    case lowLatency
+
+    var sessionStrategy: TranslationSession.Strategy {
+        switch self {
+        case .highFidelity: .highFidelity
+        case .lowLatency: .lowLatency
+        }
+    }
+}
+
 /// ユーザーのシステム言語（優先言語の先頭）。
 nonisolated func systemLanguage() -> Locale.Language {
     Locale.Language(identifier: Locale.preferredLanguages.first ?? Locale.current.identifier)

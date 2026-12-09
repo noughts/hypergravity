@@ -33,6 +33,11 @@ final class HypergravityStore {
             userDefaults.set(groupToolCalls, forKey: "Hypergravity.groupToolCalls")
         }
     }
+    var thoughtTranslationStrategy: ThoughtTranslationStrategy {
+        didSet {
+            userDefaults.set(thoughtTranslationStrategy.rawValue, forKey: "Hypergravity.thoughtTranslationStrategy")
+        }
+    }
     /// agy を --dangerously-skip-permissions 付きで起動する。起動フラグなので変更時は agy を再起動する
     var skipPermissionPrompts: Bool {
         didSet {
@@ -122,6 +127,8 @@ final class HypergravityStore {
         } else {
             self.groupToolCalls = true
         }
+        self.thoughtTranslationStrategy = userDefaults.string(forKey: "Hypergravity.thoughtTranslationStrategy")
+            .flatMap(ThoughtTranslationStrategy.init(rawValue:)) ?? .highFidelity
         self.skipPermissionPrompts = userDefaults.bool(forKey: "Hypergravity.skipPermissionPrompts")
         let savedDefaultModel = userDefaults.string(forKey: "Hypergravity.defaultModel")
         self.defaultModel = (savedDefaultModel?.isEmpty == false) ? savedDefaultModel : nil

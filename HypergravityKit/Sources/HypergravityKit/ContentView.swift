@@ -501,7 +501,7 @@ struct ContentView: View {
                         ForEach(entries) { entry in
                             switch entry {
                             case .item(let item):
-                                TimelineItemView(item: item)
+                                TimelineItemView(item: item, thoughtTranslationStrategy: store.thoughtTranslationStrategy)
                                     .id(entry.id)
                             case .toolCallGroup(_, let toolCalls):
                                 ToolCallGroupView(toolCalls: toolCalls)

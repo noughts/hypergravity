@@ -1763,6 +1763,21 @@ struct HypergravityKitTests {
         #expect(third.defaultThoughtLevel == nil)
     }
 
+    @Test @MainActor func thoughtTranslationStrategyDefaultsToHighFidelityAndPersists() {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let first = HypergravityStore(userDefaults: defaults)
+        #expect(first.thoughtTranslationStrategy == .highFidelity)
+
+        first.thoughtTranslationStrategy = .lowLatency
+        #expect(HypergravityStore(userDefaults: defaults).thoughtTranslationStrategy == .lowLatency)
+
+        defaults.set("unknown", forKey: "Hypergravity.thoughtTranslationStrategy")
+        #expect(HypergravityStore(userDefaults: defaults).thoughtTranslationStrategy == .highFidelity)
+    }
+
     @Test @MainActor func newSessionAppliesConfiguredDefaultModelAndThoughtLevel() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path

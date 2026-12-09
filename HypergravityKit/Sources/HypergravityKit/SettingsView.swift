@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 struct SettingsView: View {
     @Bindable var store: HypergravityStore
@@ -48,6 +49,8 @@ struct SettingsView: View {
             } header: {
                 Text("New Session Defaults")
             }
+
+            ThoughtTranslationSection(strategy: $store.thoughtTranslationStrategy)
 
             Section {
                 Toggle(isOn: $store.skipPermissionPrompts) {
@@ -138,5 +141,81 @@ private struct GlobalRulesSection: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// 思考ブロックの翻訳方式と、その方式で使う言語データ。言語データの状態は Translation が持ち、ここでは表示とダウンロードの依頼だけを行う。
+private struct ThoughtTranslationSection: View {
+    /// agy の Thinking は英語で届くため、英語からシステム言語への言語データを扱う。
+    private static let source = Locale.Language(identifier: "en")
+    private static let target = systemLanguage()
+    private static let needsTranslation = source.languageCode != target.languageCode
+
+    @Binding var strategy: ThoughtTranslationStrategy
+    @State private var status: LanguageAvailability.Status?
+    @State private var downloadConfiguration: TranslationSession.Configuration?
+
+    var body: some View {
+        Section {
+            Picker("Translation Quality", selection: $strategy) {
+                Text("High Fidelity").tag(ThoughtTranslationStrategy.highFidelity)
+                Text("Low Latency").tag(ThoughtTranslationStrategy.lowLatency)
+            }
+
+            Text("High Fidelity uses Apple Intelligence for more natural translations. Low Latency is faster.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if Self.needsTranslation {
+                LabeledContent {
+                    languageDataStatus
+                } label: {
+                    Text(verbatim: "\(languageName(Self.source)) → \(languageName(Self.target))")
+                }
+            }
+        } header: {
+            Text("Thinking Translation")
+        }
+        .task(id: strategy) { await refreshStatus() }
+        .translationTask(downloadConfiguration) { session in
+            // ダウンロードの確認と進行状況は Translation が表示する。
+            try? await session.prepareTranslation()
+            await refreshStatus()
+            downloadConfiguration = nil
+        }
+    }
+
+    @ViewBuilder private var languageDataStatus: some View {
+        switch status {
+        case .installed:
+            Label("Downloaded", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.secondary)
+        case .supported:
+            Button("Download", action: download)
+        case .unsupported:
+            Text("Not Supported")
+                .foregroundStyle(.secondary)
+        default:
+            ProgressView()
+                .controlSize(.small)
+        }
+    }
+
+    /// 選択中の方式の言語データを取得済みか確かめる（副作用: 言語データの状態取得）。
+    private func refreshStatus() async {
+        guard Self.needsTranslation else { return }
+        status = await LanguageAvailability(preferredStrategy: strategy.sessionStrategy)
+            .status(from: Self.source, to: Self.target)
+    }
+
+    /// `.translationTask` を実行させ、Translation にダウンロードの確認を出させる。
+    private func download() {
+        downloadConfiguration = TranslationSession.Configuration(
+            source: Self.source, target: Self.target, preferredStrategy: strategy.sessionStrategy
+        )
+    }
+
+    private func languageName(_ language: Locale.Language) -> String {
+        Locale.current.localizedString(forIdentifier: language.minimalIdentifier) ?? language.minimalIdentifier
     }
 }

@@ -3,6 +3,7 @@ import Translation
 
 struct TimelineItemView: View {
     let item: TimelineItem
+    let thoughtTranslationStrategy: ThoughtTranslationStrategy
 
     var body: some View {
         switch item {
@@ -11,7 +12,7 @@ struct TimelineItemView: View {
         case .agentMessage(_, let text, let timestamp):
             AgentMessageView(text: text, timestamp: timestamp)
         case .agentThought(_, let text, let timestamp):
-            ThoughtBlockView(text: text, timestamp: timestamp)
+            ThoughtBlockView(text: text, timestamp: timestamp, strategy: thoughtTranslationStrategy)
         case .toolCall(let state, let timestamp):
             ToolCallCardView(toolCall: state, timestamp: timestamp)
         case .plan(_, let entries, let timestamp):
@@ -354,6 +355,7 @@ private struct MarkdownTableView: View {
 private struct ThoughtBlockView: View {
     let text: String
     let timestamp: Date?
+    let strategy: ThoughtTranslationStrategy
     /// 行の原文 → Translation による訳文。
     @State private var translations: [String: AttributedString] = [:]
     @State private var showsOriginal = false
@@ -401,7 +403,8 @@ private struct ThoughtBlockView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .task(id: text) { await prepareTranslation() }
+        // 設定で翻訳方式が変わったら、まだ訳していないブロックの準備をやり直す。
+        .task(id: [text, strategy.rawValue]) { await prepareTranslation() }
         .translationTask(translationConfiguration) { session in await translate(with: session) }
     }
 
@@ -410,8 +413,10 @@ private struct ThoughtBlockView: View {
         guard !hasTranslation else { return }
         let target = systemLanguage()
         guard let source = thoughtSourceLanguage(text, differentFrom: target) else { return }
-        let configuration = TranslationSession.Configuration(source: source, target: target, preferredStrategy: .highFidelity)
-        switch await LanguageAvailability(preferredStrategy: .highFidelity).status(from: source, to: target) {
+        let configuration = TranslationSession.Configuration(
+            source: source, target: target, preferredStrategy: strategy.sessionStrategy
+        )
+        switch await LanguageAvailability(preferredStrategy: configuration.preferredStrategy).status(from: source, to: target) {
         case .installed: translationConfiguration = configuration
         case .supported: pendingConfiguration = configuration
         default: return
