@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 struct TimelineItemView: View {
     let item: TimelineItem
@@ -171,15 +172,7 @@ private struct AgentMessageView: View {
 }
 
 private func inlineMarkdownText(_ source: String) -> Text {
-    if let attributed = try? AttributedString(
-        markdown: source,
-        options: AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace
-        )
-    ) {
-        return Text(attributed)
-    }
-    return Text(source)
+    Text(inlineMarkdown(source))
 }
 
 /// Markdown の `![alt](url)` を画像として表示する。クリックすると本文中のリンクと同じく確認のうえ開く
@@ -317,15 +310,15 @@ private struct MarkdownTableView: View {
 private struct ThoughtBlockView: View {
     let text: String
     let timestamp: Date?
-    /// 段落の原文 → オンデバイスモデルによる訳文。
-    @State private var translations: [String: String] = [:]
+    /// 行の原文 → Translation による訳文。
+    @State private var translations: [String: AttributedString] = [:]
     @State private var showsOriginal = false
+    /// 翻訳を実行する設定。nil の間は `.translationTask` が動かない。
+    @State private var translationConfiguration: TranslationSession.Configuration?
+    /// 言語データが未ダウンロードのとき、ボタンで始める翻訳の設定。
+    @State private var pendingConfiguration: TranslationSession.Configuration?
 
     private var hasTranslation: Bool { !translations.isEmpty }
-
-    private var displayText: String {
-        translatedThought(thoughtParagraphs(text), translations: showsOriginal ? [:] : translations)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -336,7 +329,7 @@ private struct ThoughtBlockView: View {
                 TimelineTimestampText(timestamp: timestamp)
             }
 
-            inlineMarkdownText(displayText)
+            Text(translatedThought(text, translations: showsOriginal ? [:] : translations))
                 .lineSpacing(3)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
@@ -348,23 +341,46 @@ private struct ThoughtBlockView: View {
                 }
                 .buttonStyle(.link)
                 .font(.caption)
+            } else if let pendingConfiguration {
+                // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
+                Button("Translate", systemImage: "translate") {
+                    if translationConfiguration == nil {
+                        translationConfiguration = pendingConfiguration
+                    } else {
+                        translationConfiguration?.invalidate()
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .task(id: text) { await translateIfNeeded() }
+        .task(id: text) { await prepareTranslation() }
+        .translationTask(translationConfiguration) { session in await translate(with: session) }
     }
 
-    /// システム言語でない Thinking をオンデバイスモデルで段落ごとに翻訳する。
-    private func translateIfNeeded() async {
-        let language = systemLanguage()
-        guard thoughtNeedsTranslation(text, into: language),
-              canTranslateWithSystemModel(into: language) else { return }
-        for paragraph in thoughtParagraphs(text) where translations[paragraph] == nil {
+    /// システム言語でない Thinking の翻訳を準備する。言語データがあればすぐ訳し、なければボタンを出す（副作用: 言語データの状態取得）。
+    private func prepareTranslation() async {
+        guard !hasTranslation else { return }
+        let target = systemLanguage()
+        guard let source = thoughtSourceLanguage(text, differentFrom: target) else { return }
+        let configuration = TranslationSession.Configuration(source: source, target: target, preferredStrategy: .highFidelity)
+        switch await LanguageAvailability(preferredStrategy: .highFidelity).status(from: source, to: target) {
+        case .installed: translationConfiguration = configuration
+        case .supported: pendingConfiguration = configuration
+        default: return
+        }
+    }
+
+    /// 未翻訳の行を順に訳し、訳せた行から表示する（副作用: 翻訳の実行）。
+    /// `translate(batch:)` は書式付きの文字列を渡しても書式と `skipsTranslation` を無視するため、行ごとに訳す。
+    private func translate(with session: TranslationSession) async {
+        for line in thoughtLines(text) where translations[line] == nil {
             guard !Task.isCancelled else { return }
-            if let translated = try? await translateWithSystemModel(paragraph, into: language) {
-                translations[paragraph] = translated
+            if let translated = try? await session.translate(translationSource(line)).attributedTargetText {
+                translations[line] = translated
             }
         }
     }

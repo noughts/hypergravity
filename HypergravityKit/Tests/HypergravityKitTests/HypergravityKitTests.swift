@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import Translation
 import UniformTypeIdentifiers
 @testable import HypergravityKit
 
@@ -1111,24 +1112,33 @@ struct HypergravityKitTests {
         #expect(ungrouped == items.map { .item($0) })
     }
 
-    @Test func thoughtNeedsTranslationComparesDetectedLanguageWithTarget() {
+    @Test func thoughtSourceLanguageReturnsDetectedLanguageOnlyWhenItDiffersFromTarget() {
         let japanese = Locale.Language(identifier: "ja-JP")
         let english = "I need to inspect the reducer before changing how thought chunks are merged."
-        #expect(thoughtNeedsTranslation(english, into: japanese))
-        #expect(!thoughtNeedsTranslation(english, into: Locale.Language(identifier: "en-US")))
-        #expect(!thoughtNeedsTranslation("思考チャンクの結合方法を変える前にリデューサーを確認する。", into: japanese))
-        #expect(!thoughtNeedsTranslation("", into: japanese))
+        #expect(thoughtSourceLanguage(english, differentFrom: japanese)?.languageCode == "en")
+        #expect(thoughtSourceLanguage(english, differentFrom: Locale.Language(identifier: "en-US")) == nil)
+        #expect(thoughtSourceLanguage("思考チャンクの結合方法を変える前にリデューサーを確認する。", differentFrom: japanese) == nil)
+        #expect(thoughtSourceLanguage("", differentFrom: japanese) == nil)
     }
 
-    @Test func thoughtParagraphsSplitOnBlankLinesAndDropEmptyOnes() {
-        #expect(thoughtParagraphs("First line\nsame paragraph\n\n\n  Second  \n\n") == ["First line\nsame paragraph", "Second"])
-        #expect(thoughtParagraphs(" \n\n ") == [])
+    @Test func thoughtLinesDropBlankLines() {
+        #expect(thoughtLines("**Plan**\n\nFirst step:\n- read\n  \n- edit\n") == ["**Plan**", "First step:", "- read", "- edit"])
+        #expect(thoughtLines(" \n\n ") == [])
     }
 
-    @Test func translatedThoughtKeepsUntranslatedParagraphs() {
-        let paragraphs = ["Planning", "Reading files"]
-        #expect(translatedThought(paragraphs, translations: ["Planning": "計画中"]) == "計画中\n\nReading files")
-        #expect(translatedThought(paragraphs, translations: [:]) == "Planning\n\nReading files")
+    @Test func translationSourceSkipsOnlyCodeSpans() {
+        let source = translationSource("Open `Store.swift` **now**")
+        let skipped = source.runs.filter { $0.translation.skipsTranslation == true }.map { String(source[$0.range].characters) }
+        #expect(String(source.characters) == "Open Store.swift now")
+        #expect(skipped == ["Store.swift"])
+    }
+
+    @Test func translatedThoughtReplacesTranslatedLinesAndKeepsLineBreaks() {
+        let text = "**Planning**\n\nReading files"
+        let translated = translatedThought(text, translations: ["**Planning**": inlineMarkdown("**計画中**")])
+        #expect(String(translated.characters) == "計画中\n\nReading files")
+        #expect(translated.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
+        #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
     }
 
     @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {

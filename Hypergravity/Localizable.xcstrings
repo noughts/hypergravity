@@ -1225,7 +1225,7 @@
       }
     },
     "Show Translation" : {
-      "comment" : "Button that shows the on-device translation of thinking text",
+      "comment" : "Button that shows the translation of thinking text",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1381,6 +1381,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ツール呼び出し"
+          }
+        }
+      }
+    },
+    "Translate" : {
+      "comment" : "Button that downloads translation languages if needed and translates the thinking text",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Translate"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻訳"
           }
         }
       }
