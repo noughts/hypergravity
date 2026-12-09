@@ -1701,6 +1701,23 @@
         }
       }
     },
+    "New messages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New messages"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新着メッセージ"
+          }
+        }
+      }
+    },
     "No MCP Servers Configured" : {
       "extractionState" : "stale",
       "localizations" : {

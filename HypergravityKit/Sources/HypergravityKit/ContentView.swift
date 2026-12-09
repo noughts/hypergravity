@@ -405,7 +405,12 @@ struct ContentView: View {
                 ProgressView("Starting Antigravity CLI...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let session = store.activeSession {
-                timelineView(session: session)
+                TimelineScrollView(
+                    session: session,
+                    groupToolCalls: store.groupToolCalls,
+                    thoughtTranslationStrategy: store.thoughtTranslationStrategy
+                )
+                .id(session.sessionId)
                 if !session.pendingPermissions.isEmpty || !session.pendingElicitations.isEmpty {
                     VStack(spacing: 8) {
                         ForEach(session.pendingPermissions) { request in
@@ -615,73 +620,6 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func timelineView(session: SessionState) -> some View {
-        let entries = groupTimelineItems(session.timeline, groupToolCalls: store.groupToolCalls)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if session.timeline.isEmpty {
-                        emptyConversationPlaceholder(cwd: session.cwd)
-                    } else {
-                        ForEach(entries) { entry in
-                            switch entry {
-                            case .item(let item):
-                                TimelineItemView(
-                                    item: item,
-                                    thoughtTranslationStrategy: store.thoughtTranslationStrategy,
-                                    cwd: session.cwd
-                                )
-                                    .id(entry.id)
-                            case .toolCallGroup(_, let toolCalls):
-                                ToolCallGroupView(toolCalls: toolCalls, cwd: session.cwd)
-                                    .id(entry.id)
-                            }
-                        }
-                    }
-
-                    if session.isRunning {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("Thinking...")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.top, 4)
-                        .id("running-indicator")
-                    }
-
-                    Color.clear
-                        .frame(height: 1)
-                        .id("bottom-anchor")
-                }
-                .padding(16)
-            }
-            .onChange(of: session.timeline.last) { _, _ in
-                proxy.scrollTo("bottom-anchor", anchor: .bottom)
-            }
-        }
-    }
-
-    private func emptyConversationPlaceholder(cwd: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text("Hypergravity")
-                .font(.title2.weight(.semibold))
-            Text("Working directory: \(cwd)")
-                .font(.callout.monospaced())
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Text("Type a prompt below or start with / for CLI commands.")
-                .font(.body)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 80)
     }
 
     private func composerArea(
