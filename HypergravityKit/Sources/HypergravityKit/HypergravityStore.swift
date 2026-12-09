@@ -111,6 +111,10 @@ final class HypergravityStore {
     /// agy keeps closed sessions in its `session/list` response until the ACP process restarts,
     /// even after `agy conversations clean` removed them from disk. Hide them from the list.
     private var deletedSessionIds: Set<String> = []
+    /// `session/new` 直後は `agy` が最初のプロンプト受信まで `session/list` に含めないため、
+    /// `session/list` に現れるまでの間だけ作成したセッション ID を新しい順で保持する。
+    private var pendingSessionListIds: [String] = []
+    private var sessionsRefreshGeneration: UInt64 = 0
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
@@ -309,6 +313,8 @@ final class HypergravityStore {
         isCreatingSession = false
         minConfigEventSequence.removeAll()
         deletedSessionIds.removeAll()
+        pendingSessionListIds.removeAll()
+        sessionsRefreshGeneration &+= 1
         agentDefaultConfigOptions.removeAll()
         configOptionsByModel.removeAll()
         if let existing = client {
@@ -319,8 +325,19 @@ final class HypergravityStore {
 
     func refreshSessions() async {
         guard let client else { return }
+        sessionsRefreshGeneration &+= 1
+        let generation = sessionsRefreshGeneration
         do {
-            sessions = try await client.listSessions().filter { !deletedSessionIds.contains($0.sessionId) }
+            let listed = try await client.listSessions()
+            guard generation == sessionsRefreshGeneration else { return }
+            let reconciled = reconcileSessionSummaries(
+                listed: listed,
+                pendingIds: pendingSessionListIds,
+                loadedSessions: loadedSessions,
+                deletedIds: deletedSessionIds
+            )
+            sessions = reconciled.sessions
+            pendingSessionListIds = reconciled.remainingPendingIds
             await resolveSessionWorkspaceRoots(for: sessions)
         } catch where isAuthenticationRequiredError(error) {
             connectionState = .failed(error.localizedDescription)
@@ -429,6 +446,13 @@ final class HypergravityStore {
                 isWorktree: isWorktree
             )
             activeSessionId = created.sessionId
+            pendingSessionListIds.insert(created.sessionId, at: 0)
+            sessions = reconcileSessionSummaries(
+                listed: sessions,
+                pendingIds: pendingSessionListIds,
+                loadedSessions: loadedSessions,
+                deletedIds: deletedSessionIds
+            ).sessions
             await refreshSessions()
             return created.sessionId
         } catch {
@@ -530,6 +554,7 @@ final class HypergravityStore {
             }
             try await client.deleteConversation(sessionId: summary.sessionId)
             deletedSessionIds.insert(summary.sessionId)
+            pendingSessionListIds.removeAll { $0 == summary.sessionId }
             activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
             loadedSessions.removeValue(forKey: summary.sessionId)
             loadingSessionIds.remove(summary.sessionId)
@@ -930,15 +955,14 @@ final class HypergravityStore {
                 }
             }
 
-            if case .sessionInfoUpdate(let newTitle, let newUpdatedAt) = update,
-               let idx = sessions.firstIndex(where: { $0.sessionId == sessionId }) {
-                let old = sessions[idx]
-                sessions[idx] = ACPSessionSummary(
-                    sessionId: old.sessionId,
-                    cwd: old.cwd,
-                    title: newTitle ?? old.title,
-                    updatedAt: newUpdatedAt ?? old.updatedAt,
-                    additionalDirectories: old.additionalDirectories
+            if case .sessionInfoUpdate(let newTitle, let newUpdatedAt) = update {
+                sessions = applySessionInfoUpdateToSummaries(
+                    sessionId: sessionId,
+                    title: newTitle,
+                    updatedAt: newUpdatedAt,
+                    to: sessions,
+                    loadedSession: loadedSessions[sessionId],
+                    deletedIds: deletedSessionIds
                 )
             }
 
