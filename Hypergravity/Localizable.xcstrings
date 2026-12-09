@@ -47,6 +47,35 @@
         }
       }
     },
+    "%lld responses" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld response"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld responses"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のレスポンス"
+          }
+        }
+      }
+    },
     "%lld tools" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1740,6 +1769,23 @@
         }
       }
     },
+    "No response metrics yet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No response metrics yet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "レスポンスの計測はまだありません"
+          }
+        }
+      }
+    },
     "Not Supported" : {
       "comment" : "Status showing that the translation languages are not supported",
       "extractionState" : "stale",
@@ -1901,6 +1947,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未着手"
+          }
+        }
+      }
+    },
+    "Performance" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Performance"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パフォーマンス"
           }
         }
       }
@@ -2576,6 +2639,23 @@
         }
       }
     },
+    "TTFT" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TTFT"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TTFT"
+          }
+        }
+      }
+    },
     "The repository must have at least one commit to create a worktree." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2675,6 +2755,91 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "この操作は取り消せません。"
+          }
+        }
+      }
+    },
+    "Time to first token" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time to first token"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最初のトークンまでの時間"
+          }
+        }
+      }
+    },
+    "Time to first token (latest: %@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time to first token (latest: %@)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最初のトークンまでの時間（直近: %@）"
+          }
+        }
+      }
+    },
+    "Tokens per second" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tokens per second"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1秒あたりの出力トークン数"
+          }
+        }
+      }
+    },
+    "Tokens per second (latest: %@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tokens per second (latest: %@)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1秒あたりの出力トークン数（直近: %@）"
+          }
+        }
+      }
+    },
+    "Tokens/s" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tokens/s"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トークン/秒"
           }
         }
       }

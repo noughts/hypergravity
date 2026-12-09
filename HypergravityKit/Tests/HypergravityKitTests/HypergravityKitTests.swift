@@ -2904,6 +2904,125 @@ struct SessionRailTests {
         #expect(thumbnailDisplaySize(for: CGSize(width: 64, height: 64)) == CGSize(width: 64, height: 64))
     }
 
+    @Test func parsePromptResponseExtractsUsageAndStopReason() {
+        let json = """
+        {"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":2160,"outputTokens":479,"cachedReadTokens":11335,"cachedWriteTokens":0,"thoughtTokens":231,"totalTokens":13974}}}
+        """
+        guard case .response(_, let result, nil) = parseACPMessage(from: Data(json.utf8)) else {
+            Issue.record("Expected JSON-RPC response")
+            return
+        }
+        let parsed = parsePromptResponse(from: result)
+        #expect(parsed.stopReason == "end_turn")
+        #expect(
+            parsed.usage == ACPPromptUsage(
+                inputTokens: 2160,
+                outputTokens: 479,
+                thoughtTokens: 231,
+                cachedReadTokens: 11335,
+                cachedWriteTokens: 0,
+                totalTokens: 13974
+            )
+        )
+
+        let emptyParsed = parsePromptResponse(from: .object(["stopReason": .string("cancelled")]))
+        #expect(emptyParsed.stopReason == "cancelled")
+        #expect(emptyParsed.usage == nil)
+    }
+
+    @Test func responseMetricsTracksTTFTAndWeightedTokensPerSecondAcrossTurns() {
+        var state = SessionState(sessionId: "s-perf", cwd: "/repo")
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 1ターン目: 非トークンイベントやリプレイ (receivedAt == nil) は TTFT に影響しない
+        state = beginPromptMetrics(in: state, sentAt: t0)
+        state = applySessionUpdate(
+            .sessionInfoUpdate(title: "Title"),
+            to: state,
+            receivedAt: t0.addingTimeInterval(0.5)
+        )
+        state = applySessionUpdate(
+            .agentMessageChunk("replayed"),
+            to: state,
+            receivedAt: nil
+        )
+        #expect(state.responseMetrics.averageTimeToFirstToken == nil)
+
+        // 最初の thought チャンクで TTFT が確定し、後続チャンクでは上書きされない
+        state = applySessionUpdate(
+            .agentThoughtChunk("Thinking..."),
+            to: state,
+            receivedAt: t0.addingTimeInterval(1.5)
+        )
+        state = applySessionUpdate(
+            .agentMessageChunk("Answer"),
+            to: state,
+            receivedAt: t0.addingTimeInterval(2.5)
+        )
+        #expect(state.responseMetrics.averageTimeToFirstToken == 1.5)
+        #expect(state.responseMetrics.averageTokensPerSecond == nil)
+
+        // ターン完了: generationDuration = 5.5 - 1.5 = 4.0s, outputTokens = 400 -> 100 tok/s
+        state = finishPromptMetrics(
+            in: state,
+            completedAt: t0.addingTimeInterval(5.5),
+            usage: ACPPromptUsage(inputTokens: 1000, outputTokens: 400, totalTokens: 1400)
+        )
+        #expect(state.responseMetrics.responseCount == 1)
+        #expect(state.responseMetrics.averageTimeToFirstToken == 1.5)
+        #expect(state.responseMetrics.averageTokensPerSecond == 100.0)
+
+        // 2ターン目: toolCall が最初のトークンになるケース
+        let t1 = t0.addingTimeInterval(10.0)
+        state = beginPromptMetrics(in: state, sentAt: t1)
+        let tool = ToolCallState(
+            toolCallId: "tool-1",
+            name: "read_file",
+            title: "Read",
+            kind: "read",
+            status: .inProgress,
+            outputText: nil
+        )
+        state = applySessionUpdate(.toolCall(tool), to: state, receivedAt: t1.addingTimeInterval(0.5))
+        // 進行中の TTFT も平均に反映: (1.5 + 0.5) / 2 = 1.0s
+        #expect(state.responseMetrics.averageTimeToFirstToken == 1.0)
+        #expect(state.responseMetrics.latestTimeToFirstToken == 0.5)
+
+        // ターン完了: generationDuration = 2.5 - 0.5 = 2.0s, outputTokens = 100 -> 50 tok/s
+        // セッション全体の加重平均 TPS = (400 + 100) / (4.0 + 2.0) = 500 / 6.0
+        state = finishPromptMetrics(
+            in: state,
+            completedAt: t1.addingTimeInterval(2.5),
+            usage: ACPPromptUsage(inputTokens: 1500, outputTokens: 100, totalTokens: 1600)
+        )
+        #expect(state.responseMetrics.responseCount == 2)
+        #expect(state.responseMetrics.averageTimeToFirstToken == 1.0)
+        #expect(state.responseMetrics.latestTokensPerSecond == 50.0)
+        if let avgTPS = state.responseMetrics.averageTokensPerSecond {
+            #expect(abs(avgTPS - (500.0 / 6.0)) < 0.001)
+        } else {
+            Issue.record("Expected averageTokensPerSecond")
+        }
+
+        // エラー等でキャンセルされた進行中ターンは既存サンプルを保ったまま破棄される
+        state = beginPromptMetrics(in: state, sentAt: t1.addingTimeInterval(10.0))
+        state = cancelPromptMetrics(in: state)
+        #expect(state.responseMetrics.activePrompt == nil)
+        #expect(state.responseMetrics.responseCount == 2)
+    }
+
+    @Test func formatPerformanceMetricsHandlesBoundaries() {
+        #expect(formatTimeToFirstToken(0) == "0 ms")
+        #expect(formatTimeToFirstToken(0.425) == "425 ms")
+        #expect(formatTimeToFirstToken(0.9996) == "1.00 s")
+        #expect(formatTimeToFirstToken(1.42) == "1.42 s")
+        #expect(formatTimeToFirstToken(12.34) == "12.3 s")
+
+        #expect(formatTokensPerSecond(0) == "0.0 tok/s")
+        #expect(formatTokensPerSecond(84.56) == "84.6 tok/s")
+        #expect(formatTokensPerSecond(165.4) == "165.4 tok/s")
+    }
+
     @Test func windowNavigationTitleReflectsActiveSessionAndState() {
         #expect(
             windowNavigationTitle(

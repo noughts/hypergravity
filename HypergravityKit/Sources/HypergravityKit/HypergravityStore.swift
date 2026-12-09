@@ -580,6 +580,7 @@ final class HypergravityStore {
                         configOptions: updated.configOptions,
                         availableCommands: updated.availableCommands,
                         usage: updated.usage,
+                        responseMetrics: updated.responseMetrics,
                         pendingPermissions: updated.pendingPermissions,
                         pendingElicitations: updated.pendingElicitations,
                         isRunning: updated.isRunning,
@@ -662,25 +663,39 @@ final class HypergravityStore {
                     self.activePromptTasks.removeValue(forKey: sessionId)
                 }
 
+                let sentAt = Date()
                 let userItem = TimelineItem.userMessage(
                     id: "user-\(UUID().uuidString)",
                     text: trimmed,
                     images: imagesToSend,
-                    timestamp: Date()
+                    timestamp: sentAt
                 )
-                self.loadedSessions[sessionId] = session.updating(
-                    timeline: session.timeline + [userItem],
-                    isRunning: true,
-                    errorMessage: .some(nil)
+                self.loadedSessions[sessionId] = beginPromptMetrics(
+                    in: session.updating(
+                        timeline: session.timeline + [userItem],
+                        isRunning: true,
+                        errorMessage: .some(nil)
+                    ),
+                    sentAt: sentAt
                 )
 
                 do {
-                    try await client.sendPrompt(
+                    let response = try await client.sendPrompt(
                         sessionId: sessionId,
                         text: trimmed,
                         images: imagesToSend
                     )
+                    if let current = self.loadedSessions[sessionId] {
+                        self.loadedSessions[sessionId] = finishPromptMetrics(
+                            in: current,
+                            completedAt: Date(),
+                            usage: response.usage
+                        )
+                    }
                 } catch {
+                    if let current = self.loadedSessions[sessionId] {
+                        self.loadedSessions[sessionId] = cancelPromptMetrics(in: current)
+                    }
                     self.appendError(error.localizedDescription, for: sessionId)
                 }
 
@@ -1035,7 +1050,7 @@ final class HypergravityStore {
             let message = ACPClientError.processTerminated(code: code, stderr: stderr).localizedDescription
             connectionState = .failed(message)
             for (sessionId, current) in loadedSessions {
-                loadedSessions[sessionId] = current.updating(
+                loadedSessions[sessionId] = cancelPromptMetrics(in: current).updating(
                     pendingPermissions: [],
                     pendingElicitations: [],
                     isRunning: false,

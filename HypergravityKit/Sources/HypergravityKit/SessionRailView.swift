@@ -67,6 +67,10 @@ struct SessionRailView: View {
 
                 Divider()
 
+                SessionPerformanceSection(metrics: session.responseMetrics)
+
+                Divider()
+
                 SessionChangesSection(
                     summary: displayedChanges,
                     cwd: session.cwd,
@@ -559,6 +563,93 @@ private struct ContextUsageBar: View {
     }
 }
 
+// MARK: - Performance Section
+
+private struct SessionPerformanceSection: View {
+    let metrics: SessionResponseMetrics
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Performance")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if metrics.responseCount > 1 {
+                    Text("\(metrics.responseCount) responses")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else if !metrics.hasAnyMetrics {
+                    Text("—")
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if metrics.hasAnyMetrics {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "timer")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16, alignment: .center)
+                        Text("TTFT")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        if let ttft = metrics.averageTimeToFirstToken {
+                            Text(formatTimeToFirstToken(ttft))
+                                .font(.body.monospacedDigit())
+                                .lineLimit(1)
+                        } else {
+                            Text("—")
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .help(ttftHelpText)
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "speedometer")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16, alignment: .center)
+                        Text("Tokens/s")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        if let tps = metrics.averageTokensPerSecond {
+                            Text(formatTokensPerSecond(tps))
+                                .font(.body.monospacedDigit())
+                                .lineLimit(1)
+                        } else {
+                            Text("—")
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .help(tpsHelpText)
+                }
+            } else {
+                Text("No response metrics yet")
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private var ttftHelpText: String {
+        if metrics.responseCount > 1,
+           let latest = metrics.latestTimeToFirstToken {
+            return String(localized: "Time to first token (latest: \(formatTimeToFirstToken(latest)))")
+        }
+        return String(localized: "Time to first token")
+    }
+
+    private var tpsHelpText: String {
+        if metrics.responseCount > 1,
+           let latest = metrics.latestTokensPerSecond {
+            return String(localized: "Tokens per second (latest: \(formatTokensPerSecond(latest)))")
+        }
+        return String(localized: "Tokens per second")
+    }
+}
+
 // MARK: - Changes Section
 
 private struct SessionChangesSection: View {
@@ -790,6 +881,12 @@ private func copyToPasteboard(_ text: String) {
             ACPSlashCommand(name: "plan", description: "Create an implementation plan")
         ],
         usage: ACPUsage(used: 168_000, size: 1_048_576, cost: ACPCost(amount: 0.24, currency: "USD")),
+        responseMetrics: SessionResponseMetrics(
+            samples: [
+                ResponseMetricsSample(timeToFirstToken: 1.42, outputTokens: 480, generationDuration: 4.5),
+                ResponseMetricsSample(timeToFirstToken: 0.86, outputTokens: 310, generationDuration: 2.8)
+            ]
+        ),
         gitBranch: "hypergravity/brisk-summit-ab5f",
         isWorktree: true
     )

@@ -33,6 +33,81 @@ nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
     }
 }
 
+nonisolated struct ActivePromptMetrics: Equatable, Sendable {
+    let sentAt: Date
+    let firstTokenAt: Date?
+
+    var timeToFirstToken: TimeInterval? {
+        firstTokenAt.map { max(0, $0.timeIntervalSince(sentAt)) }
+    }
+}
+
+nonisolated struct ResponseMetricsSample: Equatable, Sendable {
+    let timeToFirstToken: TimeInterval?
+    let outputTokens: Int?
+    let generationDuration: TimeInterval?
+
+    var tokensPerSecond: Double? {
+        guard let outputTokens, outputTokens > 0,
+              let generationDuration, generationDuration > 0 else {
+            return nil
+        }
+        return Double(outputTokens) / generationDuration
+    }
+}
+
+nonisolated struct SessionResponseMetrics: Equatable, Sendable {
+    let activePrompt: ActivePromptMetrics?
+    let samples: [ResponseMetricsSample]
+
+    init(activePrompt: ActivePromptMetrics? = nil, samples: [ResponseMetricsSample] = []) {
+        self.activePrompt = activePrompt
+        self.samples = samples
+    }
+
+    var responseCount: Int {
+        samples.count
+    }
+
+    /// 完了済みターンと進行中ターン（最初のトークン到着済み）の TTFT 平均。
+    var averageTimeToFirstToken: TimeInterval? {
+        var values = samples.compactMap(\.timeToFirstToken)
+        if let activeTTFT = activePrompt?.timeToFirstToken {
+            values.append(activeTTFT)
+        }
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    var latestTimeToFirstToken: TimeInterval? {
+        activePrompt?.timeToFirstToken ?? samples.reversed().compactMap(\.timeToFirstToken).first
+    }
+
+    /// セッション全体の加重平均 TPS（総出力トークン数 / 総生成時間）。
+    var averageTokensPerSecond: Double? {
+        var totalTokens = 0
+        var totalDuration: TimeInterval = 0
+        for sample in samples {
+            guard let tokens = sample.outputTokens, tokens > 0,
+                  let duration = sample.generationDuration, duration > 0 else {
+                continue
+            }
+            totalTokens += tokens
+            totalDuration += duration
+        }
+        guard totalTokens > 0, totalDuration > 0 else { return nil }
+        return Double(totalTokens) / totalDuration
+    }
+
+    var latestTokensPerSecond: Double? {
+        samples.reversed().compactMap(\.tokensPerSecond).first
+    }
+
+    var hasAnyMetrics: Bool {
+        averageTimeToFirstToken != nil || averageTokensPerSecond != nil
+    }
+}
+
 nonisolated struct SessionState: Equatable, Sendable {
     let sessionId: String
     let cwd: String
@@ -43,6 +118,7 @@ nonisolated struct SessionState: Equatable, Sendable {
     let configOptions: [ACPConfigOption]
     let availableCommands: [ACPSlashCommand]
     let usage: ACPUsage?
+    let responseMetrics: SessionResponseMetrics
     let pendingPermissions: [ACPPermissionRequest]
     let pendingElicitations: [ACPElicitationRequest]
     let isRunning: Bool
@@ -60,6 +136,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         configOptions: [ACPConfigOption] = [],
         availableCommands: [ACPSlashCommand] = [],
         usage: ACPUsage? = nil,
+        responseMetrics: SessionResponseMetrics = SessionResponseMetrics(),
         pendingPermissions: [ACPPermissionRequest] = [],
         pendingElicitations: [ACPElicitationRequest] = [],
         isRunning: Bool = false,
@@ -76,6 +153,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         self.configOptions = configOptions
         self.availableCommands = availableCommands
         self.usage = usage
+        self.responseMetrics = responseMetrics
         self.pendingPermissions = pendingPermissions
         self.pendingElicitations = pendingElicitations
         self.isRunning = isRunning
@@ -92,6 +170,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         configOptions: [ACPConfigOption]? = nil,
         availableCommands: [ACPSlashCommand]? = nil,
         usage: ACPUsage?? = nil,
+        responseMetrics: SessionResponseMetrics? = nil,
         pendingPermissions: [ACPPermissionRequest]? = nil,
         pendingElicitations: [ACPElicitationRequest]? = nil,
         isRunning: Bool? = nil,
@@ -109,6 +188,7 @@ nonisolated struct SessionState: Equatable, Sendable {
             configOptions: configOptions ?? self.configOptions,
             availableCommands: availableCommands ?? self.availableCommands,
             usage: usage ?? self.usage,
+            responseMetrics: responseMetrics ?? self.responseMetrics,
             pendingPermissions: pendingPermissions ?? self.pendingPermissions,
             pendingElicitations: pendingElicitations ?? self.pendingElicitations,
             isRunning: isRunning ?? self.isRunning,
@@ -354,6 +434,8 @@ nonisolated func applySessionUpdate(
         return state
     }
 
+    let responseMetrics = recordFirstTokenIfNeeded(update, receivedAt: receivedAt, in: state.responseMetrics)
+
     return SessionState(
         sessionId: state.sessionId,
         cwd: state.cwd,
@@ -364,6 +446,7 @@ nonisolated func applySessionUpdate(
         configOptions: configOptions,
         availableCommands: availableCommands,
         usage: usage,
+        responseMetrics: responseMetrics,
         pendingPermissions: state.pendingPermissions,
         pendingElicitations: state.pendingElicitations,
         isRunning: state.isRunning,
@@ -371,6 +454,99 @@ nonisolated func applySessionUpdate(
         gitBranch: state.gitBranch,
         isWorktree: state.isWorktree
     )
+}
+
+nonisolated func beginPromptMetrics(
+    in state: SessionState,
+    sentAt: Date
+) -> SessionState {
+    let nextMetrics = SessionResponseMetrics(
+        activePrompt: ActivePromptMetrics(sentAt: sentAt, firstTokenAt: nil),
+        samples: state.responseMetrics.samples
+    )
+    return state.updating(responseMetrics: nextMetrics)
+}
+
+nonisolated func recordFirstTokenIfNeeded(
+    _ update: ACPSessionUpdate,
+    receivedAt: Date?,
+    in metrics: SessionResponseMetrics
+) -> SessionResponseMetrics {
+    guard let receivedAt,
+          let active = metrics.activePrompt,
+          active.firstTokenAt == nil,
+          isFirstTokenSessionUpdate(update) else {
+        return metrics
+    }
+    return SessionResponseMetrics(
+        activePrompt: ActivePromptMetrics(sentAt: active.sentAt, firstTokenAt: receivedAt),
+        samples: metrics.samples
+    )
+}
+
+private nonisolated func isFirstTokenSessionUpdate(_ update: ACPSessionUpdate) -> Bool {
+    switch update {
+    case .agentMessageChunk(let chunk), .agentThoughtChunk(let chunk):
+        return !chunk.isEmpty
+    case .toolCall:
+        return true
+    default:
+        return false
+    }
+}
+
+nonisolated func finishPromptMetrics(
+    in state: SessionState,
+    completedAt: Date,
+    usage: ACPPromptUsage?
+) -> SessionState {
+    guard let active = state.responseMetrics.activePrompt else {
+        return state
+    }
+    let ttft = active.timeToFirstToken
+    let outputTokens = usage.flatMap { $0.outputTokens > 0 ? $0.outputTokens : nil }
+    let referenceStart = active.firstTokenAt ?? active.sentAt
+    let rawDuration = completedAt.timeIntervalSince(referenceStart)
+    let generationDuration: TimeInterval? = rawDuration > 0 ? rawDuration : nil
+
+    var samples = state.responseMetrics.samples
+    if ttft != nil || (outputTokens != nil && generationDuration != nil) {
+        samples.append(
+            ResponseMetricsSample(
+                timeToFirstToken: ttft,
+                outputTokens: outputTokens,
+                generationDuration: generationDuration
+            )
+        )
+    }
+
+    return state.updating(
+        responseMetrics: SessionResponseMetrics(activePrompt: nil, samples: samples)
+    )
+}
+
+nonisolated func cancelPromptMetrics(in state: SessionState) -> SessionState {
+    guard state.responseMetrics.activePrompt != nil else {
+        return state
+    }
+    return state.updating(
+        responseMetrics: SessionResponseMetrics(activePrompt: nil, samples: state.responseMetrics.samples)
+    )
+}
+
+nonisolated func formatTimeToFirstToken(_ seconds: TimeInterval) -> String {
+    let clamped = max(0, seconds)
+    if clamped < 0.9995 {
+        return "\(Int((clamped * 1000).rounded())) ms"
+    }
+    if clamped < 10.0 {
+        return String(format: "%.2f s", clamped)
+    }
+    return String(format: "%.1f s", clamped)
+}
+
+nonisolated func formatTokensPerSecond(_ tokensPerSecond: Double) -> String {
+    String(format: "%.1f tok/s", max(0, tokensPerSecond))
 }
 
 nonisolated func formatTimelineTimestamp(
