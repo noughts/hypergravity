@@ -647,6 +647,137 @@ struct HypergravityKitTests {
         #expect(!FileManager.default.fileExists(atPath: worktree.worktreePath))
     }
 
+    @Test func resolveWorktreeBaseRefPrefersRemoteDefaultBranchThenFallbacks() {
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: "refs/remotes/origin/develop\n",
+                existingRefs: ["refs/remotes/origin/develop", "refs/remotes/origin/main", "refs/heads/main"]
+            ) == "refs/remotes/origin/develop"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: nil,
+                existingRefs: ["refs/remotes/origin/main", "refs/heads/main"]
+            ) == "refs/remotes/origin/main"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: "refs/remotes/origin/deleted",
+                existingRefs: ["refs/remotes/origin/master", "refs/heads/main"]
+            ) == "refs/remotes/origin/master"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: nil,
+                existingRefs: ["refs/heads/main", "refs/heads/master"]
+            ) == "refs/heads/main"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: nil,
+                existingRefs: ["refs/heads/master"]
+            ) == "refs/heads/master"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: nil,
+                existingRefs: []
+            ) == "HEAD"
+        )
+    }
+
+    @Test func createGitWorktreeFetchesOriginAndBranchesFromLatestRemoteMain() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktree-remote-\(UUID().uuidString)", isDirectory: true)
+        let originBareDir = tempRoot.appendingPathComponent("origin.git", isDirectory: true)
+        let upstreamCloneDir = tempRoot.appendingPathComponent("upstream", isDirectory: true)
+        let localCloneDir = tempRoot.appendingPathComponent("local", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        @discardableResult
+        func runGit(_ args: [String], in dir: URL) throws -> String {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            proc.arguments = args
+            proc.currentDirectoryURL = dir
+            let outPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            #expect(proc.terminationStatus == 0)
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // Create bare origin with default branch `main`
+        try runGit(["init", "--bare", "--initial-branch=main", originBareDir.path], in: tempRoot)
+
+        // Push initial commit to origin/main
+        try runGit(["clone", originBareDir.path, upstreamCloneDir.path], in: tempRoot)
+        try runGit(["config", "user.email", "test@example.com"], in: upstreamCloneDir)
+        try runGit(["config", "user.name", "Test User"], in: upstreamCloneDir)
+        try Data("v1\n".utf8).write(to: upstreamCloneDir.appendingPathComponent("file.txt"))
+        try runGit(["add", "file.txt"], in: upstreamCloneDir)
+        try runGit(["commit", "-m", "v1"], in: upstreamCloneDir)
+        try runGit(["push", "-u", "origin", "main"], in: upstreamCloneDir)
+
+        // Clone locally and switch to a diverged feature branch
+        try runGit(["clone", originBareDir.path, localCloneDir.path], in: tempRoot)
+        try runGit(["config", "user.email", "test@example.com"], in: localCloneDir)
+        try runGit(["config", "user.name", "Test User"], in: localCloneDir)
+        try runGit(["checkout", "-b", "feature/local-only"], in: localCloneDir)
+        try Data("local feature\n".utf8).write(to: localCloneDir.appendingPathComponent("feature.txt"))
+        try runGit(["add", "feature.txt"], in: localCloneDir)
+        try runGit(["commit", "-m", "local feature"], in: localCloneDir)
+
+        // Advance origin/main from upstream without fetching in localCloneDir
+        try Data("v2 from remote\n".utf8).write(to: upstreamCloneDir.appendingPathComponent("file.txt"))
+        try runGit(["add", "file.txt"], in: upstreamCloneDir)
+        try runGit(["commit", "-m", "v2 remote"], in: upstreamCloneDir)
+        try runGit(["push", "origin", "main"], in: upstreamCloneDir)
+        let latestRemoteCommit = try runGit(["rev-parse", "HEAD"], in: upstreamCloneDir)
+
+        // Creating a worktree from localCloneDir should fetch origin and branch from latest origin/main
+        let worktree = try await createGitWorktree(for: localCloneDir.path, baseDirectory: worktreesBase.path)
+        let worktreeURL = URL(fileURLWithPath: worktree.worktreePath)
+        let worktreeCommit = try runGit(["rev-parse", "HEAD"], in: worktreeURL)
+        #expect(worktreeCommit == latestRemoteCommit)
+
+        let content = try String(contentsOf: worktreeURL.appendingPathComponent("file.txt"), encoding: .utf8)
+        #expect(content == "v2 from remote\n")
+        #expect(!FileManager.default.fileExists(atPath: worktreeURL.appendingPathComponent("feature.txt").path))
+
+        // New worktree branch must not track origin/main (--no-track)
+        let upstreamCheck = Process()
+        upstreamCheck.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        upstreamCheck.arguments = ["rev-parse", "--abbrev-ref", "@{upstream}"]
+        upstreamCheck.currentDirectoryURL = worktreeURL
+        upstreamCheck.standardOutput = Pipe()
+        upstreamCheck.standardError = Pipe()
+        try upstreamCheck.run()
+        upstreamCheck.waitUntilExit()
+        #expect(upstreamCheck.terminationStatus != 0)
+
+        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: worktreesBase.path)
+
+        // Unreachable origin should fail with gitCommandFailed on fetch
+        try runGit(["remote", "set-url", "origin", "/nonexistent/origin.git"], in: localCloneDir)
+        do {
+            _ = try await createGitWorktree(for: localCloneDir.path, baseDirectory: worktreesBase.path)
+            Issue.record("Expected createGitWorktree to throw when git fetch origin fails")
+        } catch let error as GitWorktreeError {
+            guard case .gitCommandFailed(let args, _, _) = error else {
+                Issue.record("Unexpected GitWorktreeError: \(error)")
+                return
+            }
+            #expect(args == ["fetch", "origin"])
+        }
+    }
+
     @Test func shouldLoadSessionSkipsAlreadyLoadedOrLoadingSessions() {
         let loaded = [
             "s-loaded": SessionState(sessionId: "s-loaded", cwd: "/tmp", isRunning: true)
