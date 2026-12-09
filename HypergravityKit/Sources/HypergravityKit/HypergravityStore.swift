@@ -770,23 +770,6 @@ final class HypergravityStore {
         }
     }
 
-    func chooseFavoriteWorkspaceFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "Add Favorite")
-        panel.directoryURL = URL(fileURLWithPath: selectedWorkspacePath)
-
-        if panel.runModal() == .OK, let url = panel.url {
-            addFavoriteWorkspace(url.path)
-            selectWorkspaceDirectory(url.path)
-            if activeSession != nil {
-                startNewSessionDraft()
-            }
-        }
-    }
-
     func applySlashCommand(_ command: ACPSlashCommand) {
         composerText = "/\(command.name) "
     }
