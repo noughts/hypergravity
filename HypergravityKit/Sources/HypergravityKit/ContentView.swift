@@ -25,6 +25,14 @@ struct ContentView: View {
         canShowSessionRail && store.showSessionRail
     }
 
+    private var windowTitle: String {
+        windowNavigationTitle(
+            isShowingMCPServers: isShowingMCPServers,
+            isConnected: store.isConnected,
+            activeSessionTitle: store.activeSession?.title
+        )
+    }
+
     var body: some View {
         NavigationSplitView {
             sidebar
@@ -46,7 +54,14 @@ struct ContentView: View {
                     .frame(width: 280)
                 }
             }
+            .navigationTitle(windowTitle)
             .toolbar {
+                if store.isLoadingSession {
+                    ToolbarItem(placement: .automatic) {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         store.showSessionRail.toggle()
@@ -317,8 +332,6 @@ struct ContentView: View {
                 ProgressView("Starting Antigravity CLI...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let session = store.activeSession {
-                sessionHeader(session: session)
-                Divider()
                 timelineView(session: session)
                 if !session.pendingPermissions.isEmpty || !session.pendingElicitations.isEmpty {
                     VStack(spacing: 8) {
@@ -355,21 +368,6 @@ struct ContentView: View {
 
     private var newSessionView: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("New Session")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if store.isLoadingSession {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-
-            Divider()
-
             VStack(spacing: 12) {
                 Spacer()
 
@@ -544,23 +542,6 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func sessionHeader(session: SessionState) -> some View {
-        HStack(spacing: 12) {
-            Text(session.title)
-                .font(.title3.weight(.semibold))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-
-            if store.isLoadingSession {
-                ProgressView()
-                    .controlSize(.small)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
     }
 
     private func timelineView(session: SessionState) -> some View {
@@ -882,6 +863,25 @@ private struct NewSessionOptionsCard: View {
                 .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
         )
     }
+}
+
+/// ウィンドウのタイトルバーに表示するタイトルを決定する。
+nonisolated func windowNavigationTitle(
+    isShowingMCPServers: Bool,
+    isConnected: Bool,
+    activeSessionTitle: String?
+) -> String {
+    if isShowingMCPServers {
+        return String(localized: "MCP Servers")
+    }
+    guard isConnected else {
+        return "Hypergravity"
+    }
+    guard let activeSessionTitle else {
+        return String(localized: "New Session")
+    }
+    let trimmed = activeSessionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? "Hypergravity" : trimmed
 }
 
 /// 表示用にホームディレクトリを `~` に縮める。
