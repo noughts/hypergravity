@@ -17,16 +17,55 @@ struct ContentView: View {
     @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
     @State private var keyDownMonitor: Any?
 
+    private var canShowSessionRail: Bool {
+        store.activeSession != nil && !isShowingMCPServers
+    }
+
+    private var sessionRailBinding: Binding<Bool> {
+        Binding(
+            get: { canShowSessionRail && store.showSessionRail },
+            set: { newValue in
+                guard canShowSessionRail else { return }
+                store.showSessionRail = newValue
+            }
+        )
+    }
+
     var body: some View {
         NavigationSplitView {
             sidebar
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
             detail
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            store.showSessionRail.toggle()
+                        } label: {
+                            Image(systemName: "sidebar.right")
+                        }
+                        .help(store.showSessionRail ? LocalizedStringKey("Hide Session Rail") : LocalizedStringKey("Show Session Rail"))
+                        .accessibilityLabel(store.showSessionRail ? Text("Hide Session Rail") : Text("Show Session Rail"))
+                        .disabled(!canShowSessionRail)
+                    }
+                }
+        }
+        .inspector(isPresented: sessionRailBinding) {
+            if let session = store.activeSession {
+                SessionRailView(
+                    session: session,
+                    repositoryName: store.repositoryName(for: session.cwd),
+                    skipPermissionPrompts: store.skipPermissionPrompts
+                ) { configId, value in
+                    store.setConfigOption(configId: configId, value: value)
+                }
+                .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
+            }
         }
         .task {
-            // Xcode のユニットテストホストとして起動されたときは agy を起動しない
-            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            // Xcode のユニットテストホストや Preview 実行時は agy を起動しない
+            let env = ProcessInfo.processInfo.environment
+            if env["XCTestConfigurationFilePath"] == nil && env["XCODE_RUNNING_FOR_PREVIEWS"] != "1" {
                 await store.connect()
             }
             isComposerFocused = true
@@ -529,7 +568,7 @@ struct ContentView: View {
 
             Spacer()
 
-            if let usage = session.usage, usage.size > 0 {
+            if !store.showSessionRail, let usage = session.usage, usage.size > 0 {
                 Text(formatTokenUsage(usage))
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -888,4 +927,77 @@ func abbreviateHomePath(_ path: String) -> String {
         return "~" + path.dropFirst(home.count)
     }
     return path
+}
+
+#Preview("Main Window with Session Rail") {
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    let sessionId = "0294816f-9d90-4ded-bc6b-f09088871e1c"
+    let cwd = "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f"
+
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.26",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    store.sessions = [
+        ACPSessionSummary(
+            sessionId: sessionId,
+            cwd: cwd,
+            title: "Add Session Rail",
+            updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120))
+        )
+    ]
+    store.loadedSessions[sessionId] = SessionState(
+        sessionId: sessionId,
+        cwd: cwd,
+        title: "Add Session Rail",
+        updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120)),
+        timeline: [
+            .userMessage(id: "u1", text: "Add a session rail on the right side showing context usage and changed line counts."),
+            .toolCall(
+                ToolCallState(
+                    toolCallId: "t1",
+                    name: "edit_file",
+                    title: "Edit ContentView.swift",
+                    kind: "edit",
+                    status: .completed,
+                    locations: ["\(cwd)/HypergravityKit/Sources/HypergravityKit/ContentView.swift"],
+                    diffs: [
+                        ACPFileDiff(
+                            path: "\(cwd)/HypergravityKit/Sources/HypergravityKit/ContentView.swift",
+                            oldText: "a\nb\nc\nd\ne\n",
+                            newText: "a\nB\nc\nD\nE\nF\n"
+                        )
+                    ],
+                    inputText: nil,
+                    outputText: nil
+                )
+            ),
+            .agentMessage(id: "a1", text: "Added the ACP-compliant session rail inspector to the right side of the window.")
+        ],
+        configOptions: [
+            ACPConfigOption(
+                id: "model",
+                name: "Model",
+                category: "model",
+                type: "select",
+                currentValue: "gemini-3-pro",
+                options: [
+                    ACPConfigChoice(value: "gemini-3-pro", name: "Gemini 3 Pro", description: nil)
+                ]
+            )
+        ],
+        availableCommands: [
+            ACPSlashCommand(name: "compact", description: "Compact conversation history")
+        ],
+        usage: ACPUsage(used: 168_000, size: 1_048_576),
+        gitBranch: "hypergravity/brisk-summit-ab5f",
+        isWorktree: true
+    )
+    store.activeSessionId = sessionId
+
+    return ContentView(store: store)
+        .font(.title3)
+        .frame(width: 1200, height: 740)
 }
