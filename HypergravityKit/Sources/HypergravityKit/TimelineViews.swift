@@ -686,7 +686,7 @@ private struct ToolCallThumbnailStripView: View {
     @State private var previewURL: URL?
 
     private var previewableURLs: [URL] {
-        thumbnails.compactMap(\.fileURL)
+        thumbnails.compactMap(\.fileURL).filter(isReadableLocalFile)
     }
 
     var body: some View {
@@ -767,9 +767,21 @@ private struct ToolCallThumbnailView: View {
     }
 }
 
+/// 副作用: 指定した URL が読み取り可能なローカルファイルかどうかを確認する。
+private nonisolated func isReadableLocalFile(_ url: URL) -> Bool {
+    guard url.isFileURL else { return false }
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+          !isDirectory.boolValue else {
+        return false
+    }
+    return FileManager.default.isReadableFile(atPath: url.path)
+}
+
 /// 副作用: ローカル画像ファイルからサムネイル用の `NSImage` を読み込む。
-private nonisolated func loadLocalThumbnailImage(from url: URL, maxPixelSize: Int = 400) -> NSImage? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+nonisolated func loadLocalThumbnailImage(from url: URL, maxPixelSize: Int = 400) -> NSImage? {
+    guard isReadableLocalFile(url),
+          let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
         return nil
     }
     let options: [CFString: Any] = [
