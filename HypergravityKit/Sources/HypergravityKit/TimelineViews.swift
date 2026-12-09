@@ -1,4 +1,5 @@
 import ImageIO
+import QuickLook
 import SwiftUI
 import Translation
 
@@ -682,25 +683,35 @@ private struct ToolCallCardView: View {
 
 private struct ToolCallThumbnailStripView: View {
     let thumbnails: [ToolCallThumbnail]
+    @State private var previewURL: URL?
+
+    private var previewableURLs: [URL] {
+        thumbnails.compactMap(\.fileURL)
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(thumbnails) { thumbnail in
-                    ToolCallThumbnailView(thumbnail: thumbnail)
+                    ToolCallThumbnailView(thumbnail: thumbnail) { url in
+                        previewURL = url
+                    }
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .quickLookPreview($previewURL, in: previewableURLs)
     }
 }
 
 private struct ToolCallThumbnailView: View {
     let thumbnail: ToolCallThumbnail
+    let onPreview: (URL) -> Void
     @State private var loadedImage: NSImage?
 
-    init(thumbnail: ToolCallThumbnail) {
+    init(thumbnail: ToolCallThumbnail, onPreview: @escaping (URL) -> Void) {
         self.thumbnail = thumbnail
+        self.onPreview = onPreview
         _loadedImage = State(initialValue: Self.loadImage(for: thumbnail))
     }
 
@@ -730,7 +741,7 @@ private struct ToolCallThumbnailView: View {
 
         if let url = thumbnail.fileURL {
             Button {
-                NSWorkspace.shared.open(url)
+                onPreview(url)
             } label: {
                 styled
             }
