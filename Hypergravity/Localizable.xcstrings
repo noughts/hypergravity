@@ -728,6 +728,42 @@
         }
       }
     },
+    "Download" : {
+      "comment" : "Button that downloads the translation languages",
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード"
+          }
+        }
+      }
+    },
+    "Downloaded" : {
+      "comment" : "Status showing that the translation languages are downloaded",
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloaded"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード済み"
+          }
+        }
+      }
+    },
     "Edited %@" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1106,6 +1142,42 @@
         }
       }
     },
+    "High Fidelity" : {
+      "comment" : "Translation option that uses Apple Intelligence for more natural translations",
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "High Fidelity"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高品質"
+          }
+        }
+      }
+    },
+    "High Fidelity uses Apple Intelligence for more natural translations. Low Latency is faster." : {
+      "comment" : "Explanation of the translation options in Settings",
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "High Fidelity uses Apple Intelligence for more natural translations. Low Latency is faster."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高品質は Apple Intelligence を使い、より自然に翻訳します。高速はより速く翻訳します。"
+          }
+        }
+      }
+    },
     "Image" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1208,6 +1280,24 @@
         }
       }
     },
+    "Low Latency" : {
+      "comment" : "Translation option that uses the faster traditional translation models",
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Low Latency"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高速"
+          }
+        }
+      }
+    },
     "MCP Servers" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1306,6 +1396,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "一致する MCP サーバーがありません"
+          }
+        }
+      }
+    },
+    "Not Supported" : {
+      "comment" : "Status showing that the translation languages are not supported",
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not Supported"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非対応"
           }
         }
       }
@@ -2033,6 +2141,24 @@
         }
       }
     },
+    "Thinking Translation" : {
+      "comment" : "Settings section header for translating thinking blocks",
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thinking Translation"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "思考の翻訳"
+          }
+        }
+      }
+    },
     "Thinking..." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2115,6 +2241,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "翻訳"
+          }
+        }
+      }
+    },
+    "Translation Quality" : {
+      "comment" : "Picker that chooses how thinking blocks are translated",
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Translation Quality"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻訳方式"
           }
         }
       }
