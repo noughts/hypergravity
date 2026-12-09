@@ -126,6 +126,89 @@ nonisolated func shouldLoadSession(
     loadedSessions[sessionId] == nil && !loadingSessionIds.contains(sessionId)
 }
 
+/// `session/list` の結果と、このクライアントで新規作成済みだがまだ `session/list` に載っていないセッションを統合する。
+/// `session/list` に現れたセッションは `remainingPendingIds` から取り除き、ACP 側の情報を優先する。
+nonisolated func reconcileSessionSummaries(
+    listed: [ACPSessionSummary],
+    pendingIds: [String],
+    loadedSessions: [String: SessionState],
+    deletedIds: Set<String>
+) -> (sessions: [ACPSessionSummary], remainingPendingIds: [String]) {
+    let filteredListed = listed.filter { !deletedIds.contains($0.sessionId) }
+    let listedIds = Set(filteredListed.map(\.sessionId))
+
+    var seenPending = Set<String>()
+    var remainingPendingIds: [String] = []
+    var prepended: [ACPSessionSummary] = []
+
+    for sessionId in pendingIds {
+        guard !deletedIds.contains(sessionId),
+              !listedIds.contains(sessionId),
+              seenPending.insert(sessionId).inserted,
+              let state = loadedSessions[sessionId] else {
+            continue
+        }
+        remainingPendingIds.append(sessionId)
+        prepended.append(
+            ACPSessionSummary(
+                sessionId: state.sessionId,
+                cwd: state.cwd,
+                title: state.title,
+                updatedAt: state.updatedAt,
+                additionalDirectories: state.additionalDirectories
+            )
+        )
+    }
+
+    return (sessions: prepended + filteredListed, remainingPendingIds: remainingPendingIds)
+}
+
+/// `session_info_update` で受け取ったタイトルや更新日時をセッション一覧へ反映する。
+/// まだ一覧に存在せず `loadedSession` がある（かつ削除済みでない）場合は先頭に追加する。
+nonisolated func applySessionInfoUpdateToSummaries(
+    sessionId: String,
+    title: String?,
+    updatedAt: String? = nil,
+    to sessions: [ACPSessionSummary],
+    loadedSession: SessionState?,
+    deletedIds: Set<String>
+) -> [ACPSessionSummary] {
+    guard !deletedIds.contains(sessionId) else {
+        return sessions
+    }
+    let normalizedTitle: String? = title.flatMap {
+        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+    }
+    guard normalizedTitle != nil || updatedAt != nil else {
+        return sessions
+    }
+
+    if let idx = sessions.firstIndex(where: { $0.sessionId == sessionId }) {
+        let old = sessions[idx]
+        var updated = sessions
+        updated[idx] = ACPSessionSummary(
+            sessionId: old.sessionId,
+            cwd: old.cwd,
+            title: normalizedTitle ?? old.title,
+            updatedAt: updatedAt ?? old.updatedAt,
+            additionalDirectories: old.additionalDirectories
+        )
+        return updated
+    }
+
+    guard let loadedSession else {
+        return sessions
+    }
+    let summary = ACPSessionSummary(
+        sessionId: loadedSession.sessionId,
+        cwd: loadedSession.cwd,
+        title: normalizedTitle ?? loadedSession.title,
+        updatedAt: updatedAt ?? loadedSession.updatedAt,
+        additionalDirectories: loadedSession.additionalDirectories
+    )
+    return [summary] + sessions
+}
+
 nonisolated func appendPermissionRequest(
     _ request: ACPPermissionRequest,
     to state: SessionState

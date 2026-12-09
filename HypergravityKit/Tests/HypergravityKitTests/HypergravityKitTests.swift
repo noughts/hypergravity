@@ -1607,6 +1607,182 @@ struct HypergravityKitTests {
         await second.deleteSession(summary)
     }
 
+    @Test func reconcileSessionSummariesPrependsUnlistedCreatedSessionsAndPromotesListedOnes() {
+        let existing = ACPSessionSummary(
+            sessionId: "existing-1",
+            cwd: "/repo/a",
+            title: "Existing",
+            updatedAt: "2026-12-09T10:00:00Z"
+        )
+        let loadedPendingNewer = SessionState(sessionId: "new-2", cwd: "/repo/c", title: "New Conversation")
+        let loadedPendingOlder = SessionState(sessionId: "new-1", cwd: "/repo/b", title: "Draft Title")
+        let loadedRemovedExternally = SessionState(sessionId: "gone-1", cwd: "/repo/d", title: "Removed Elsewhere")
+        let loadedSessions: [String: SessionState] = [
+            loadedPendingNewer.sessionId: loadedPendingNewer,
+            loadedPendingOlder.sessionId: loadedPendingOlder,
+            loadedRemovedExternally.sessionId: loadedRemovedExternally
+        ]
+
+        // まだ session/list に載っていない新規セッションだけ先頭に並び、pending でない未掲載セッションは残らない
+        let beforeListed = reconcileSessionSummaries(
+            listed: [existing],
+            pendingIds: ["new-2", "new-1", "new-2"],
+            loadedSessions: loadedSessions,
+            deletedIds: []
+        )
+        #expect(beforeListed.sessions.map(\.sessionId) == ["new-2", "new-1", "existing-1"])
+        #expect(beforeListed.sessions[0].cwd == "/repo/c")
+        #expect(beforeListed.sessions[1].title == "Draft Title")
+        #expect(beforeListed.remainingPendingIds == ["new-2", "new-1"])
+
+        // ACP の session/list に載ったセッションは ACP 側の情報を採用し、pending から卒業する
+        let promoted = ACPSessionSummary(
+            sessionId: "new-1",
+            cwd: "/repo/b",
+            title: "Server Title",
+            updatedAt: "2026-12-09T11:00:00Z"
+        )
+        let afterListed = reconcileSessionSummaries(
+            listed: [promoted, existing],
+            pendingIds: beforeListed.remainingPendingIds,
+            loadedSessions: loadedSessions,
+            deletedIds: []
+        )
+        #expect(afterListed.sessions.map(\.sessionId) == ["new-2", "new-1", "existing-1"])
+        #expect(afterListed.sessions[1] == promoted)
+        #expect(afterListed.remainingPendingIds == ["new-2"])
+
+        // 削除済みセッションは listed からも pending からも除外される
+        let afterDelete = reconcileSessionSummaries(
+            listed: [promoted, existing],
+            pendingIds: ["new-2", "new-1"],
+            loadedSessions: loadedSessions,
+            deletedIds: ["new-2", "new-1"]
+        )
+        #expect(afterDelete.sessions.map(\.sessionId) == ["existing-1"])
+        #expect(afterDelete.remainingPendingIds.isEmpty)
+    }
+
+    @Test func applySessionInfoUpdateToSummariesUpdatesExistingOrPrependsLoadedSession() {
+        let existing = ACPSessionSummary(
+            sessionId: "s-1",
+            cwd: "/repo/a",
+            title: "New Conversation",
+            updatedAt: "2026-12-09T10:00:00Z"
+        )
+        let updatedExisting = applySessionInfoUpdateToSummaries(
+            sessionId: "s-1",
+            title: "Generated Title",
+            to: [existing],
+            loadedSession: nil,
+            deletedIds: []
+        )
+        #expect(updatedExisting == [
+            ACPSessionSummary(
+                sessionId: "s-1",
+                cwd: "/repo/a",
+                title: "Generated Title",
+                updatedAt: "2026-12-09T10:00:00Z"
+            )
+        ])
+
+        // 一覧にまだ無い loadedSession は先頭に追加される
+        let loaded = SessionState(sessionId: "s-2", cwd: "/repo/b", title: "New Conversation")
+        let prepended = applySessionInfoUpdateToSummaries(
+            sessionId: "s-2",
+            title: "Fresh Title",
+            to: [existing],
+            loadedSession: loaded,
+            deletedIds: []
+        )
+        #expect(prepended.map(\.sessionId) == ["s-2", "s-1"])
+        #expect(prepended[0].title == "Fresh Title")
+        #expect(prepended[0].cwd == "/repo/b")
+
+        // 空タイトルや削除済みセッションは無視される
+        #expect(
+            applySessionInfoUpdateToSummaries(
+                sessionId: "s-1",
+                title: "   ",
+                to: [existing],
+                loadedSession: nil,
+                deletedIds: []
+            ) == [existing]
+        )
+        #expect(
+            applySessionInfoUpdateToSummaries(
+                sessionId: "s-2",
+                title: "Ignored",
+                to: [existing],
+                loadedSession: loaded,
+                deletedIds: ["s-2"]
+            ) == [existing]
+        )
+    }
+
+    @Test @MainActor func newlyCreatedSessionAppearsInSessionListImmediatelyAndSurvivesRefresh() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        defer { store.disconnect() }
+        await store.connect()
+        guard case .ready = store.connectionState else {
+            Issue.record("Failed to connect to agy")
+            return
+        }
+
+        store.startNewSessionDraft()
+        guard let sessionId = await store.createNewSession(cwd: "/tmp") else {
+            Issue.record("Expected session to be created")
+            return
+        }
+
+        // session/new 直後（プロンプト送信前）でも一覧の先頭に表示される
+        #expect(store.sessions.first?.sessionId == sessionId)
+        #expect(store.sessions.first?.cwd == "/tmp")
+
+        // refreshSessions を呼んでも一覧から消えない
+        await store.refreshSessions()
+        #expect(store.sessions.first?.sessionId == sessionId)
+        #expect(store.sessions.filter { $0.sessionId == sessionId }.count == 1)
+
+        // 1 ターン実行後は重複せずに ACP 側のタイトルで一覧に表示される
+        store.composerText = "reply with just OK"
+        store.sendCurrentPrompt()
+        let isTurnFinished = {
+            let session = store.loadedSessions[sessionId]
+            let hasReply = session?.timeline.contains { if case .agentMessage = $0 { true } else { false } } ?? false
+            return hasReply && session?.isRunning == false
+        }
+        var waited = 0
+        while !isTurnFinished() && waited < 600 {
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        await store.refreshSessions()
+        let matching = store.sessions.filter { $0.sessionId == sessionId }
+        #expect(matching.count == 1)
+        if let summary = matching.first {
+            #expect(!summary.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            await store.deleteSession(summary)
+        } else {
+            await store.deleteSession(ACPSessionSummary(sessionId: sessionId, cwd: "/tmp", title: "", updatedAt: nil))
+        }
+        #expect(!store.sessions.contains { $0.sessionId == sessionId })
+    }
+
     @Test @MainActor func deletedSessionStaysOutOfSessionListAfterRefresh() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
