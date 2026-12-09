@@ -1031,8 +1031,7 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
     /// 開いているリスト項目のマーカーのインデント（入れ子の深さを決める）
     var listIndents: [Int] = []
     var codeLines: [String] = []
-    var inCodeBlock = false
-    var codeLanguage = ""
+    var openFence: CodeFence?
 
     func flushProse() {
         let joined = proseLines.joined(separator: "\n").trimmingCharacters(in: .newlines)
@@ -1061,20 +1060,18 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
 
     while index < lines.count {
         let line = lines[index]
-        if line.hasPrefix("```") {
-            if inCodeBlock {
-                blocks.append(.code(language: codeLanguage, content: codeLines.joined(separator: "\n")))
+        if let fence = openFence {
+            if isCodeFenceClose(line, matching: fence) {
+                blocks.append(.code(language: fence.language, content: codeLines.joined(separator: "\n")))
                 codeLines.removeAll()
-                codeLanguage = ""
-                inCodeBlock = false
+                openFence = nil
             } else {
-                flushOpenBlocks()
-                codeLanguage = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                inCodeBlock = true
+                codeLines.append(stripLeadingIndent(line, upTo: fence.indent))
             }
             index += 1
-        } else if inCodeBlock {
-            codeLines.append(line)
+        } else if let fence = parseCodeFenceOpen(line) {
+            flushOpenBlocks()
+            openFence = fence
             index += 1
         } else if index + 1 < lines.count,
                   let (headers, alignments) = parseMarkdownTableHeader(
@@ -1088,7 +1085,7 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
                 let rowLine = lines[index]
                 let trimmed = rowLine.trimmingCharacters(in: .whitespaces)
                 if trimmed.isEmpty
-                    || rowLine.hasPrefix("```")
+                    || parseCodeFenceOpen(rowLine) != nil
                     || parseMarkdownHeading(rowLine) != nil
                     || isThematicBreak(rowLine)
                     || !rowLine.contains("|") {
@@ -1151,13 +1148,69 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
         }
     }
 
-    if inCodeBlock {
-        blocks.append(.code(language: codeLanguage, content: codeLines.joined(separator: "\n")))
+    if let fence = openFence {
+        blocks.append(.code(language: fence.language, content: codeLines.joined(separator: "\n")))
     } else {
         flushOpenBlocks()
     }
 
     return blocks
+}
+
+private nonisolated struct CodeFence: Equatable {
+    let character: Character
+    let length: Int
+    let indent: Int
+    let language: String
+}
+
+/// インデントされたものを含むコードフェンス開始行（```` ``` ```` / `~~~`、3 文字以上）を解釈する
+private nonisolated func parseCodeFenceOpen(_ line: String) -> CodeFence? {
+    let leading = line.prefix(while: { $0 == " " || $0 == "\t" })
+    let rest = line.dropFirst(leading.count)
+    guard let fenceChar = rest.first, fenceChar == "`" || fenceChar == "~" else { return nil }
+    let fenceRun = rest.prefix(while: { $0 == fenceChar })
+    guard fenceRun.count >= 3 else { return nil }
+    let info = rest.dropFirst(fenceRun.count)
+    // CommonMark 4.5: バッククォートフェンスの info string にバッククォートは含めない（```inline``` の誤検出を防ぐ）
+    if fenceChar == "`", info.contains("`") {
+        return nil
+    }
+    let indent = leading.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+    let language = info.trimmingCharacters(in: .whitespaces)
+    return CodeFence(character: fenceChar, length: fenceRun.count, indent: indent, language: language)
+}
+
+/// 開いているコードフェンスを閉じる行か判定する（同じ文字が開始時以上の長さで続き、残りは空白のみ）
+private nonisolated func isCodeFenceClose(_ line: String, matching fence: CodeFence) -> Bool {
+    let rest = line.drop(while: { $0 == " " || $0 == "\t" })
+    let fenceRun = rest.prefix(while: { $0 == fence.character })
+    guard fenceRun.count >= fence.length else { return false }
+    return rest.dropFirst(fenceRun.count).allSatisfy(\.isWhitespace)
+}
+
+/// コードフェンスの開始インデントに合わせて、行頭から最大 `columns` カラム分の空白を取り除く
+private nonisolated func stripLeadingIndent(_ line: String, upTo columns: Int) -> String {
+    guard columns > 0 else { return line }
+    var remaining = columns
+    var index = line.startIndex
+    while index < line.endIndex, remaining > 0 {
+        switch line[index] {
+        case " ":
+            remaining -= 1
+            index = line.index(after: index)
+        case "\t":
+            index = line.index(after: index)
+            if remaining >= 4 {
+                remaining -= 4
+            } else {
+                return String(repeating: " ", count: 4 - remaining) + line[index...]
+            }
+        default:
+            return String(line[index...])
+        }
+    }
+    return String(line[index...])
 }
 
 private nonisolated func parseMarkdownTableHeader(
@@ -1480,5 +1533,27 @@ private struct ToolCallImageThumbnailsPreview: View {
 
 #Preview("Tool Call Image Thumbnails") {
     ToolCallImageThumbnailsPreview()
+}
+
+#Preview("Indented Code Block in List") {
+    AgentMessageView(
+        text: """
+        - **Guided Generation（`@Generable` / `@Guide` マクロ）**
+          - 自由文をパースする必要がなく、Swift の構造体でそのまま候補配列を受け取れます。
+          ```swift
+          import FoundationModels
+
+          @Generable
+          struct SuggestedPrompts {
+              @Guide(description: "ユーザーが次に送りそうな短い返信・指示の候補", .count(3))
+              var suggestions: [String]
+          }
+          ```
+          - `streamResponse(to:generating:)` を使えば、候補が 1 件ずつ生成されるたびに段階的に表示することもできます。
+        """,
+        timestamp: Date()
+    )
+    .padding(20)
+    .frame(width: 640)
 }
 #endif
