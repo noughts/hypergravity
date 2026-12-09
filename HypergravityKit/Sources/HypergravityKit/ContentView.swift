@@ -345,25 +345,6 @@ struct ContentView: View {
                         .padding(.vertical, 6)
 
                     Button {
-                        store.chooseFavoriteWorkspaceFolder()
-                        isComposerFocused = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "star")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 16)
-                            Text("Add Favorite Folder...")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
                         store.chooseWorkspaceFolder()
                         isComposerFocused = true
                     } label: {

@@ -65,40 +65,6 @@
         }
       }
     },
-    "Add Favorite" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add Favorite"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "お気に入りに追加"
-          }
-        }
-      }
-    },
-    "Add Favorite Folder..." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add Favorite Folder..."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "お気に入りにフォルダを追加..."
-          }
-        }
-      }
-    },
     "Add MCP servers with `agy mcp add` or edit %@." : {
       "extractionState" : "stale",
       "localizations" : {
