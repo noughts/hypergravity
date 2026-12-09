@@ -3,17 +3,16 @@ import SwiftUI
 
 struct MCPServersView: View {
     private let configURL: URL
-    @State private var servers: [MCPServerEntry] = []
+    /// 読み込み前は nil。グローバル設定のセクションが先頭、続いてプラグインのセクションが並ぶ
+    @State private var sections: [MCPConfigSection]?
+    @State private var pluginsErrorMessage: String?
+    /// 変えると `.task(id:)` が前回の読み込みを取り消して読み込み直す
+    @State private var reloadToken = 0
     @State private var searchText = ""
     @State private var selectedFilter: MCPServerFilter = .all
-    @State private var errorMessage: String?
 
     init(configURL: URL = mcpConfigFileURL()) {
         self.configURL = configURL
-    }
-
-    private var filteredServers: [MCPServerEntry] {
-        filterMCPServers(servers, filter: selectedFilter, query: searchText)
     }
 
     var body: some View {
@@ -21,16 +20,18 @@ struct MCPServersView: View {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 searchAndFilters
-                content
+                if let sections {
+                    content(sections: sections)
+                }
             }
             .frame(maxWidth: 820, alignment: .leading)
             .padding(.horizontal, 32)
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .onAppear(perform: reload)
+        .task(id: reloadToken) { await reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            reload()
+            reloadToken += 1
         }
     }
 
@@ -42,7 +43,7 @@ struct MCPServersView: View {
             Spacer()
 
             Button {
-                reload()
+                reloadToken += 1
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
@@ -51,13 +52,13 @@ struct MCPServersView: View {
 
             Menu {
                 Button {
-                    openConfigFile()
+                    openConfigFile(configURL)
                 } label: {
                     Label("Open mcp_config.json", systemImage: "doc.text")
                 }
 
                 Button {
-                    revealConfigFile()
+                    revealConfigFile(configURL)
                 } label: {
                     Label("Reveal in Finder", systemImage: "folder")
                 }
@@ -125,67 +126,38 @@ struct MCPServersView: View {
     }
 
     @ViewBuilder
-    private var content: some View {
-        if let errorMessage {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Failed to load MCP configuration", systemImage: "exclamationmark.triangle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.red)
-                Text(errorMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                Color.red.opacity(0.08),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-        } else if servers.isEmpty {
+    private func content(sections: [MCPConfigSection]) -> some View {
+        let hasConfiguredServers = sections.contains { !$0.servers.isEmpty || $0.loadError != nil }
+        let visibleSections = filterMCPConfigSections(sections, filter: selectedFilter, query: searchText)
+
+        if let pluginsErrorMessage {
+            MCPErrorBanner(title: "Failed to load plugins", message: pluginsErrorMessage)
+        }
+
+        if !hasConfiguredServers {
             ContentUnavailableView {
                 Label("No MCP Servers Configured", systemImage: "powerplug")
             } description: {
                 Text("Add MCP servers with `agy mcp add` or edit \(abbreviateHomePath(configURL.path)).")
             }
             .padding(.top, 40)
+        } else if visibleSections.isEmpty {
+            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ContentUnavailableView.search(text: searchText)
+                    .padding(.top, 24)
+            } else {
+                ContentUnavailableView(
+                    "No Matching MCP Servers",
+                    systemImage: "powerplug"
+                )
+                .padding(.top, 24)
+            }
         } else {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Configured Servers")
-                        .font(.headline)
-                    Spacer()
-                    Text(abbreviateHomePath(configURL.path))
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-
-                if filteredServers.isEmpty {
-                    if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        ContentUnavailableView.search(text: searchText)
-                            .padding(.top, 24)
-                    } else {
-                        ContentUnavailableView(
-                            "No Matching MCP Servers",
-                            systemImage: "powerplug"
-                        )
-                        .padding(.top, 24)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(Array(filteredServers.enumerated()), id: \.element.id) { index, server in
-                            MCPServerRowView(
-                                server: server,
-                                onOpenConfig: openConfigFile
-                            )
-                            if index < filteredServers.count - 1 {
-                                Divider()
-                                    .padding(.leading, 48)
-                            }
-                        }
-                    }
-                }
+            ForEach(visibleSections) { section in
+                MCPConfigSectionView(
+                    section: section,
+                    onOpenConfig: { openConfigFile(section.configURL) }
+                )
             }
         }
     }
@@ -198,26 +170,32 @@ struct MCPServersView: View {
         }
     }
 
-    private func reload() {
+    /// 副作用: グローバル設定と、agy が認識しているプラグインの設定を読み込む
+    private func reload() async {
+        let globalSection = loadMCPConfigSection(configURL: configURL, plugin: nil)
         do {
-            servers = try loadMCPServers(at: configURL)
-            errorMessage = nil
+            let plugins = try await loadAgyPlugins(agyPath: resolveDefaultAgyExecutablePath())
+            guard !Task.isCancelled else { return }
+            sections = [globalSection] + plugins.map { loadMCPConfigSection(configURL: $0.mcpConfigURL, plugin: $0) }
+            pluginsErrorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            guard !Task.isCancelled else { return }
+            sections = [globalSection]
+            pluginsErrorMessage = error.localizedDescription
         }
     }
 
-    private func openConfigFile() {
-        let target = configURL.resolvingSymlinksInPath()
+    private func openConfigFile(_ url: URL) {
+        let target = url.resolvingSymlinksInPath()
         if FileManager.default.fileExists(atPath: target.path) {
             NSWorkspace.shared.open(target)
         } else {
-            revealConfigFile()
+            revealConfigFile(url)
         }
     }
 
-    private func revealConfigFile() {
-        let target = configURL.resolvingSymlinksInPath()
+    private func revealConfigFile(_ url: URL) {
+        let target = url.resolvingSymlinksInPath()
         if FileManager.default.fileExists(atPath: target.path) {
             NSWorkspace.shared.activateFileViewerSelecting([target])
         } else {
@@ -226,15 +204,100 @@ struct MCPServersView: View {
     }
 }
 
+private struct MCPConfigSectionView: View {
+    let section: MCPConfigSection
+    let onOpenConfig: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let plugin = section.plugin {
+                    Text(plugin.name)
+                        .font(.headline)
+                    MCPTag(title: "Plugin")
+                    if !plugin.enabled {
+                        MCPTag(title: "Disabled")
+                    }
+                } else {
+                    Text("Global")
+                        .font(.headline)
+                }
+                Spacer()
+                Text(abbreviateHomePath(section.configURL.path))
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(section.configURL.path)
+            }
+
+            if let loadError = section.loadError {
+                MCPErrorBanner(title: "Failed to load MCP configuration", message: loadError)
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(section.servers.enumerated()), id: \.element.id) { index, server in
+                    MCPServerRowView(
+                        server: server,
+                        isActive: server.isEnabled && section.isEnabled,
+                        onOpenConfig: onOpenConfig
+                    )
+                    if index < section.servers.count - 1 {
+                        Divider()
+                            .padding(.leading, 48)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct MCPTag: View {
+    let title: LocalizedStringKey
+
+    var body: some View {
+        Text(title)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+    }
+}
+
+private struct MCPErrorBanner: View {
+    let title: LocalizedStringKey
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: "exclamationmark.triangle.fill")
+                .font(.headline)
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color.red.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+    }
+}
+
 private struct MCPServerRowView: View {
     let server: MCPServerEntry
+    /// サーバー自体とその設定元（プラグイン）がともに有効か
+    let isActive: Bool
     let onOpenConfig: () -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: server.isLocal ? "terminal" : "globe")
                 .font(.body)
-                .foregroundStyle(server.isEnabled ? .primary : .secondary)
+                .foregroundStyle(isActive ? .primary : .secondary)
                 .frame(width: 36, height: 36)
                 .background(
                     Color.primary.opacity(0.06),
@@ -245,20 +308,12 @@ private struct MCPServerRowView: View {
                 HStack(spacing: 8) {
                     Text(server.name)
                         .font(.body.weight(.medium))
-                        .foregroundStyle(server.isEnabled ? .primary : .secondary)
+                        .foregroundStyle(isActive ? .primary : .secondary)
                         .lineLimit(1)
 
                     if server.isDisabled {
-                        Text("Disabled")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Color.primary.opacity(0.08),
-                                in: Capsule()
-                            )
-                    } else {
+                        MCPTag(title: "Disabled")
+                    } else if isActive {
                         Circle()
                             .fill(.green)
                             .frame(width: 6, height: 6)
@@ -318,7 +373,7 @@ private struct MCPServerRowView: View {
             .fixedSize()
         }
         .padding(.vertical, 12)
-        .opacity(server.isEnabled ? 1 : 0.7)
+        .opacity(isActive ? 1 : 0.7)
     }
 
     private func copySummary() {

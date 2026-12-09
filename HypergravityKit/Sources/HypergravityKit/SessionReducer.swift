@@ -313,6 +313,18 @@ nonisolated func resolveAgyExecutablePath(
     return nil
 }
 
+/// 副作用: 現在のプロセス環境とホームディレクトリから agy の実行ファイルを探す。
+nonisolated func resolveDefaultAgyExecutablePath() throws -> String {
+    guard let path = resolveAgyExecutablePath(
+        environment: ProcessInfo.processInfo.environment,
+        homeDirectory: FileManager.default.homeDirectoryForCurrentUser.path,
+        isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+    ) else {
+        throw ACPClientError.executableNotFound
+    }
+    return path
+}
+
 /// agy の ACP サーバー起動引数。権限確認のスキップは ACP のモードに無く、起動フラグでしか指定できない
 nonisolated func agyACPArguments(skipPermissions: Bool) -> [String] {
     skipPermissions ? ["acp", "--dangerously-skip-permissions"] : ["acp"]

@@ -191,13 +191,7 @@ final class HypergravityStore {
         disconnect()
         connectionState = .connecting
 
-        let env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        guard let agyPath = resolveAgyExecutablePath(
-            environment: env,
-            homeDirectory: home,
-            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
-        ) else {
+        guard let agyPath = try? resolveDefaultAgyExecutablePath() else {
             connectionState = .failed(ACPClientError.executableNotFound.localizedDescription)
             return
         }

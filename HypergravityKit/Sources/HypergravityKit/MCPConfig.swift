@@ -38,15 +38,6 @@ nonisolated struct MCPServerEntry: Identifiable, Equatable, Sendable {
             url
         }
     }
-
-    var extraKeyCount: Int {
-        switch transport {
-        case .stdio(_, _, let env):
-            env.count
-        case .http(_, let headers):
-            headers.count
-        }
-    }
 }
 
 /// agy のグローバル MCP 設定ファイル（`~/.gemini/config/mcp_config.json`）のパス。
@@ -59,14 +50,40 @@ nonisolated func mcpConfigFileURL(
         .appendingPathComponent("mcp_config.json")
 }
 
+/// 1 つの `mcp_config.json` から読み込んだ MCP サーバーの一覧。
+/// agy はグローバルの `mcp_config.json` と、プラグインごとの `mcp_config.json` を読む。`plugin` が nil ならグローバル設定。
+nonisolated struct MCPConfigSection: Identifiable, Equatable, Sendable {
+    let plugin: AgyPlugin?
+    let configURL: URL
+    var servers: [MCPServerEntry]
+    let loadError: String?
+
+    var id: URL { configURL }
+    var isEnabled: Bool { plugin?.enabled ?? true }
+}
+
+/// `agy plugin list --json` が返すプラグイン 1 件。
+nonisolated struct AgyPlugin: Decodable, Equatable, Sendable {
+    let name: String
+    let enabled: Bool
+    let path: String
+
+    var mcpConfigURL: URL {
+        URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("mcp_config.json")
+    }
+}
+
 /// `mcp_config.json` の生データを `MCPServerEntry` の一覧（名前順）に変換する純粋関数。
+/// agy と同じく、コメントや末尾のカンマを含む JSON5 を受け付ける。
 nonisolated func parseMCPConfig(data: Data) throws -> [MCPServerEntry] {
     if let text = String(data: data, encoding: .utf8),
        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         return []
     }
 
-    let decoded = try JSONDecoder().decode(RawMCPConfigFile.self, from: data)
+    let decoder = JSONDecoder()
+    decoder.allowsJSON5 = true
+    let decoded = try decoder.decode(RawMCPConfigFile.self, from: data)
     guard let rawServers = decoded.mcpServers else {
         return []
     }
@@ -105,13 +122,51 @@ nonisolated func parseMCPConfig(data: Data) throws -> [MCPServerEntry] {
     }
 }
 
-/// 副作用: `mcp_config.json` を読み込む。ファイルが無ければ空配列を返す。
-nonisolated func loadMCPServers(at url: URL = mcpConfigFileURL()) throws -> [MCPServerEntry] {
+/// 副作用: `mcp_config.json` を読み込み、読み込みエラーはセクションに含めて返す。
+nonisolated func loadMCPConfigSection(configURL: URL, plugin: AgyPlugin?) -> MCPConfigSection {
+    var servers: [MCPServerEntry] = []
+    var loadError: String?
     do {
-        let data = try Data(contentsOf: url)
-        return try parseMCPConfig(data: data)
+        servers = try parseMCPConfig(data: Data(contentsOf: configURL))
     } catch CocoaError.fileReadNoSuchFile {
-        return []
+    } catch {
+        loadError = error.localizedDescription
+    }
+    if let plugin {
+        // agy に合わせ、プラグインの MCP サーバー名を `<plugin>_<server>` で表示する
+        servers = servers.map { MCPServerEntry(id: "\(plugin.name)_\($0.id)", transport: $0.transport, isDisabled: $0.isDisabled) }
+    }
+    return MCPConfigSection(plugin: plugin, configURL: configURL, servers: servers, loadError: loadError)
+}
+
+/// `agy plugin list --json` の出力をプラグインの一覧（名前順）に変換する純粋関数。
+nonisolated func parseAgyPluginList(data: Data) throws -> [AgyPlugin] {
+    try JSONDecoder().decode([AgyPlugin].self, from: data)
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+}
+
+/// 副作用: `agy plugin list --json` を実行し、agy が認識しているプラグインの一覧を返す。
+/// プラグインの探索と有効・無効の判定は agy に任せる。
+nonisolated func loadAgyPlugins(agyPath: String) async throws -> [AgyPlugin] {
+    let output = try await runProcess(executablePath: agyPath, arguments: ["plugin", "list", "--json"])
+    guard output.status == 0 else {
+        throw ACPClientError.processTerminated(code: output.status, stderr: output.stderr)
+    }
+    return try parseAgyPluginList(data: Data(output.stdout.utf8))
+}
+
+/// 種別フィルタと検索クエリで各セクションのサーバーを絞り込み、表示するものが無いセクションを除く純粋関数。
+nonisolated func filterMCPConfigSections(
+    _ sections: [MCPConfigSection],
+    filter: MCPServerFilter,
+    query: String
+) -> [MCPConfigSection] {
+    sections.compactMap { section in
+        let servers = filterMCPServers(section.servers, filter: filter, query: query)
+        guard !servers.isEmpty || section.loadError != nil else { return nil }
+        var filtered = section
+        filtered.servers = servers
+        return filtered
     }
 }
 
