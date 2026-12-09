@@ -55,3 +55,18 @@
 - **UITest は書かないし実行しない**: macOS の UITest（XCUITest）はテスト実行時にアプリを前面起動し、ユーザーの開発操作をブロックしてしまうため、UITest ターゲットは追加せず、UITest も書かない・実行しない。テストは `HypergravityKit` パッケージの `HypergravityKitTests`（ユニットテスト／統合テスト）で行う。
 - **構成**: アプリ本体のコード（ロジック・Store・View）はローカル Swift Package `HypergravityKit/` に置き、Xcode のアプリターゲット `Hypergravity` は `@main` のエントリポイントだけを持つ。テストはアプリを起動せずに `cd HypergravityKit && swift test` で実行する（Xcode で実行する場合は `HypergravityKit/Package.swift` を開く）。
 - **ローカライズ**: 文字列カタログはアプリターゲットの `Hypergravity/Localizable.xcstrings` にあり、実行時は `Bundle.main` から引かれる。パッケージ内のコードからは Xcode が文字列を自動抽出しないので、新しい文字列はカタログに手で追加する。訳文を検証するテストは書かない。
+
+### UI・実機動作確認（Xcode MCP / agent-desktop）
+
+UI を変更したときは、ユニットテストに加えて以下の方法で実際の描画と操作を確認する。
+
+- **Xcode MCP**:
+  - `DeviceInteraction*` 系ツールは iOS / watchOS / tvOS シミュレータ専用であり、macOS アプリには使えない。
+  - macOS アプリのビルド確認には `XcodeOpenWorkspace` → `BuildProject`（または `xcodebuild -project Hypergravity.xcodeproj -scheme Hypergravity -configuration Debug build CODE_SIGNING_ALLOWED=NO`）を使う。
+  - SwiftUI ビュー単体の描画確認には `#Preview` に対する `RenderPreview`（日本語確認は `previewLocalizationOverride: "ja"`）を利用する。作業後は `XcodeCloseWorkspace` でワークスペースを閉じる。
+- **`agent-desktop`（実アプリの操作・スクリーンショット確認）**:
+  - 事前に `agent-desktop status` で `accessibility` と `screen_recording` が `granted` であることを確認する。未許可の場合はユーザーへ `agent-desktop permissions --guide` での許可を依頼する。
+  - ユーザーが操作中の既存 Hypergravity を妨げないよう、Debug ビルドした `Hypergravity.app` を `open -n -g <path/to/Hypergravity.app>` で別インスタンス・バックグラウンド起動する。
+  - `agent-desktop list-windows --app Hypergravity` で検証用ウインドウの `--window-id`（と PID）を特定し、以降の操作は必ず `--window-id <id>` を指定して既存ウインドウに触れないようにする。
+  - `agent-desktop snapshot --window-id <id> -i --compact` で `@ref` を取得し、`agent-desktop click <@ref>` で操作、`agent-desktop screenshot --window-id <id> <output.png>` で実際の画面を目視確認する。
+  - 検証後は、テストで変更した `UserDefaults` などの状態を元に戻し、検証用に起動したプロセスを終了する。
