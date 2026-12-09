@@ -56,9 +56,14 @@ nonisolated func translationSource(_ line: String) -> AttributedString {
 }
 
 /// 翻訳済みの行を訳文に差し替えた表示用テキスト。未翻訳の行は原文のまま。
+/// 思考が改行で終わってもブロックの下に余白が出ないよう、末尾の空白だけの行は除く。
 nonisolated func translatedThought(_ text: String, translations: [String: AttributedString]) -> AttributedString {
+    var lines = text.components(separatedBy: "\n")
+    while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+        lines.removeLast()
+    }
     var result = AttributedString()
-    for (index, line) in text.components(separatedBy: "\n").enumerated() {
+    for (index, line) in lines.enumerated() {
         if index > 0 { result.append(AttributedString("\n")) }
         result.append(translations[line] ?? inlineMarkdown(line))
     }

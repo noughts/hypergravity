@@ -1283,6 +1283,13 @@ struct HypergravityKitTests {
         #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
     }
 
+    @Test func translatedThoughtDropsTrailingBlankLines() {
+        let text = "Planning\n\nReading files\n\n  \n"
+        #expect(String(translatedThought(text, translations: ["Reading files": AttributedString("ファイルを読む")]).characters) == "Planning\n\nファイルを読む")
+        #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
+        #expect(String(translatedThought("\n \n", translations: [:]).characters) == "")
+    }
+
     @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {
         let calls = [
             ToolCallState(
