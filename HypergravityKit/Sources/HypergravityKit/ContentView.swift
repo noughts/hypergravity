@@ -139,6 +139,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard shouldPollPullRequests else { return }
             prRefreshTrigger += 1
+            Task { await store.refreshQuotaUsage() }
         }
         .onAppear {
             installPasteMonitor()
@@ -325,6 +326,7 @@ struct ContentView: View {
                     Task {
                         await store.refreshSessions()
                         await store.refreshPullRequests()
+                        await store.refreshQuotaUsage()
                     }
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -382,6 +384,12 @@ struct ContentView: View {
                 .font(.callout)
             }
             Spacer(minLength: 0)
+            if let quotaUsage = store.quotaUsage {
+                QuotaIndicatorView(usage: quotaUsage) {
+                    guard shouldPollPullRequests else { return }
+                    Task { await store.refreshQuotaUsage() }
+                }
+            }
         }
     }
 

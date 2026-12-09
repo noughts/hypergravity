@@ -90,6 +90,7 @@ final class HypergravityStore {
     }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
+    var quotaUsage: QuotaUsage?
     var composerText: String = ""
     var composerImages: [ACPImageContent] = []
     var transientErrorMessage: String?
@@ -117,6 +118,7 @@ final class HypergravityStore {
     private var pendingSessionListIds: [String] = []
     private var sessionsRefreshGeneration: UInt64 = 0
     private var pullRequestRefreshGeneration: UInt64 = 0
+    private var quotaRefreshGeneration: UInt64 = 0
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
@@ -309,6 +311,17 @@ final class HypergravityStore {
         }
     }
 
+    func refreshQuotaUsage() async {
+        quotaRefreshGeneration &+= 1
+        let generation = quotaRefreshGeneration
+        guard let agyPath = try? resolveDefaultAgyExecutablePath() else { return }
+        let fetched = await fetchAgyQuotaUsage(executablePath: agyPath)
+        guard generation == quotaRefreshGeneration, !Task.isCancelled, let fetched else { return }
+        if quotaUsage != fetched {
+            quotaUsage = fetched
+        }
+    }
+
     func connect() async {
         // 再接続後も開いていたセッションを開き直す
         let previousSessionId = activeSessionId
@@ -336,6 +349,7 @@ final class HypergravityStore {
                 promptCapabilities: initResult.promptCapabilities,
                 sessionCapabilities: initResult.sessionCapabilities
             )
+            Task { await refreshQuotaUsage() }
             await refreshSessions()
             if case .failed = connectionState {
                 return
@@ -370,7 +384,9 @@ final class HypergravityStore {
         pendingSessionListIds.removeAll()
         sessionsRefreshGeneration &+= 1
         pullRequestRefreshGeneration &+= 1
+        quotaRefreshGeneration &+= 1
         pullRequestsByCwd.removeAll()
+        quotaUsage = nil
         agentDefaultConfigOptions.removeAll()
         configOptionsByModel.removeAll()
         if let existing = client {
@@ -711,6 +727,7 @@ final class HypergravityStore {
                     )
                 }
                 await self.refreshSessions()
+                Task { await self.refreshQuotaUsage() }
             }
             self.activePromptTasks[sessionId] = promptTask
         }
