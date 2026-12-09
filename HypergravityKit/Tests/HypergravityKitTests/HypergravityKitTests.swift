@@ -3109,6 +3109,24 @@ struct SessionRailTests {
         #expect(thumbnailDisplaySize(for: CGSize(width: 64, height: 64)) == CGSize(width: 64, height: 64))
     }
 
+    @Test func loadLocalThumbnailImageReturnsNilForMissingFileOrDirectoryAndLoadsExistingImage() throws {
+        let missingURL = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-missing-\(UUID().uuidString).png")
+        #expect(loadLocalThumbnailImage(from: missingURL) == nil)
+        #expect(loadLocalThumbnailImage(from: FileManager.default.temporaryDirectory) == nil)
+
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let pngData = try #require(Data(base64Encoded: pngBase64))
+        let existingURL = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-existing-\(UUID().uuidString).png")
+        try pngData.write(to: existingURL)
+        defer { try? FileManager.default.removeItem(at: existingURL) }
+
+        let loaded = loadLocalThumbnailImage(from: existingURL)
+        #expect(loaded != nil)
+        #expect(loaded?.size == NSSize(width: 1, height: 1))
+    }
+
     @Test func parsePromptResponseExtractsUsageAndStopReason() {
         let json = """
         {"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":2160,"outputTokens":479,"cachedReadTokens":11335,"cachedWriteTokens":0,"thoughtTokens":231,"totalTokens":13974}}}
