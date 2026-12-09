@@ -3290,4 +3290,64 @@ struct SessionRailTests {
             ) == String(localized: "MCP Servers")
         )
     }
+
+    @Test func partitionSessionsByArchiveSplitsPreservingOrder() {
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp", title: "One", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp", title: "Two", updatedAt: nil)
+        let s3 = ACPSessionSummary(sessionId: "s3", cwd: "/tmp", title: "Three", updatedAt: nil)
+        let all = [s1, s2, s3]
+
+        let noneArchived = partitionSessionsByArchive(all, archivedIds: [])
+        #expect(noneArchived.active.map(\.sessionId) == ["s1", "s2", "s3"])
+        #expect(noneArchived.archived.isEmpty)
+
+        let mixed = partitionSessionsByArchive(all, archivedIds: ["s2", "unknown"])
+        #expect(mixed.active.map(\.sessionId) == ["s1", "s3"])
+        #expect(mixed.archived.map(\.sessionId) == ["s2"])
+
+        let allArchived = partitionSessionsByArchive(all, archivedIds: ["s1", "s2", "s3"])
+        #expect(allArchived.active.isEmpty)
+        #expect(allArchived.archived.map(\.sessionId) == ["s1", "s2", "s3"])
+    }
+
+    @Test func prunedArchivedSessionIdsRemovesStaleEntries() {
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp", title: "One", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp", title: "Two", updatedAt: nil)
+
+        #expect(prunedArchivedSessionIds(["s1", "stale"], validSessions: [s1, s2]) == ["s1"])
+        #expect(prunedArchivedSessionIds([], validSessions: [s1, s2]).isEmpty)
+        #expect(prunedArchivedSessionIds(["s1"], validSessions: []).isEmpty)
+    }
+
+    @Test @MainActor func storeArchiveAndUnarchivePersistsAndClearsActiveSession() async {
+        let suiteName = "HypergravityTests.Archive.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp/a", title: "First", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp/b", title: "Second", updatedAt: nil)
+        store.sessions = [s1, s2]
+        store.loadedSessions["s1"] = SessionState(sessionId: "s1", cwd: "/tmp/a", title: "First", updatedAt: nil)
+        store.activeSessionId = "s1"
+
+        await store.archiveSession(s1)
+
+        #expect(store.archivedSessionIds == ["s1"])
+        #expect(store.activeSessions.map(\.sessionId) == ["s2"])
+        #expect(store.archivedSessions.map(\.sessionId) == ["s1"])
+        #expect(store.loadedSessions["s1"] == nil)
+        #expect(store.activeSessionId == nil)
+
+        let restoredStore = HypergravityStore(userDefaults: defaults)
+        #expect(restoredStore.archivedSessionIds == ["s1"])
+
+        store.unarchiveSession(s1)
+
+        #expect(store.archivedSessionIds.isEmpty)
+        #expect(store.activeSessions.map(\.sessionId) == ["s1", "s2"])
+        #expect(store.archivedSessions.isEmpty)
+        #expect(store.activeSessionId == nil)
+        #expect(defaults.stringArray(forKey: "Hypergravity.archivedSessionIds") == nil)
+    }
 }

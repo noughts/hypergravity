@@ -244,6 +244,33 @@ nonisolated func reconcileSessionSummaries(
     return (sessions: prepended + filteredListed, remainingPendingIds: remainingPendingIds)
 }
 
+/// セッション一覧を未アーカイブとアーカイブ済みに順序を保って分割する。
+nonisolated func partitionSessionsByArchive(
+    _ sessions: [ACPSessionSummary],
+    archivedIds: Set<String>
+) -> (active: [ACPSessionSummary], archived: [ACPSessionSummary]) {
+    var active: [ACPSessionSummary] = []
+    var archived: [ACPSessionSummary] = []
+    for session in sessions {
+        if archivedIds.contains(session.sessionId) {
+            archived.append(session)
+        } else {
+            active.append(session)
+        }
+    }
+    return (active: active, archived: archived)
+}
+
+/// 現在のセッション一覧に存在しなくなったアーカイブ済み ID を取り除く。
+nonisolated func prunedArchivedSessionIds(
+    _ archivedIds: Set<String>,
+    validSessions: [ACPSessionSummary]
+) -> Set<String> {
+    guard !archivedIds.isEmpty else { return archivedIds }
+    let validIds = Set(validSessions.map(\.sessionId))
+    return archivedIds.intersection(validIds)
+}
+
 /// `session_info_update` で受け取ったタイトルや更新日時をセッション一覧へ反映する。
 /// まだ一覧に存在せず `loadedSession` がある（かつ削除済みでない）場合は先頭に追加する。
 nonisolated func applySessionInfoUpdateToSummaries(
