@@ -248,11 +248,6 @@ struct HypergravityKitTests {
         #expect(filterSlashCommands(commands, for: "/plan do something").isEmpty)
     }
 
-    @Test func formatTokenUsageCompact() {
-        #expect(formatTokenUsage(ACPUsage(used: 9_677, size: 1_048_576)) == "9.7k / 1.0M (1%)")
-        #expect(formatTokenUsage(ACPUsage(used: 0, size: 0)) == "")
-    }
-
     @Test func splitMarkdownBlocksSeparatesHeadingsAndCodeFences() {
         let md = """
         ### Result

@@ -470,11 +470,6 @@ nonisolated func formatTokenCountPair(_ usage: ACPUsage) -> String {
     return "\(formatCompactCount(usage.used)) / \(formatCompactCount(usage.size))"
 }
 
-nonisolated func formatTokenUsage(_ usage: ACPUsage) -> String {
-    guard usage.size > 0 else { return "" }
-    return "\(formatTokenCountPair(usage)) (\(usagePercent(usage))%)"
-}
-
 nonisolated func formatSessionCost(
     _ cost: ACPCost,
     locale: Locale = .autoupdatingCurrent
