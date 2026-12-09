@@ -3399,4 +3399,32 @@ struct SessionRailTests {
         #expect(store.activeSessionId == nil)
         #expect(defaults.stringArray(forKey: "Hypergravity.archivedSessionIds") == nil)
     }
+
+    @Test @MainActor func connectStaysOnNewSessionDraftWhenNoPreviousSession() async {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        defer { store.disconnect() }
+
+        await store.connect()
+        guard case .ready = store.connectionState else {
+            Issue.record("Failed to connect to agy")
+            return
+        }
+
+        #expect(store.activeSessionId == nil)
+        #expect(store.activeSession == nil)
+    }
 }
