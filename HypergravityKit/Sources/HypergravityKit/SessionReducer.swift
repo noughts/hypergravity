@@ -806,8 +806,9 @@ nonisolated func groupTimelineItems(
     _ items: [TimelineItem],
     groupToolCalls: Bool
 ) -> [TimelineDisplayEntry] {
+    let visibleItems = items.filter { !isChecklistTimelineItem($0) }
     guard groupToolCalls else {
-        return items.map { .item($0) }
+        return visibleItems.map { .item($0) }
     }
 
     var entries: [TimelineDisplayEntry] = []
@@ -819,9 +820,8 @@ nonisolated func groupTimelineItems(
         pendingTools.removeAll()
     }
 
-    for item in items {
-        // update_steps はステップの区切りなので、グループに埋もれさせず単独で表示する。
-        if case .toolCall(let state, _) = item, agySteps(of: state) == nil {
+    for item in visibleItems {
+        if case .toolCall(let state, _) = item {
             pendingTools.append(state)
         } else {
             flushPendingTools()

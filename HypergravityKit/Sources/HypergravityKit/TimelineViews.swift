@@ -16,13 +16,13 @@ struct TimelineItemView: View {
         case .agentThought(_, let text, let timestamp):
             ThoughtBlockView(text: text, timestamp: timestamp, strategy: thoughtTranslationStrategy)
         case .toolCall(let state, let timestamp):
-            if let steps = agySteps(of: state) {
-                ChecklistView(steps: steps, timestamp: timestamp)
+            if state.name == "update_steps" {
+                EmptyView()
             } else {
                 ToolCallCardView(toolCall: state, timestamp: timestamp, cwd: cwd)
             }
-        case .plan(_, let entries, let timestamp):
-            ChecklistView(steps: checklistSteps(from: entries), timestamp: timestamp)
+        case .plan:
+            EmptyView()
         case .error(_, let text, let timestamp):
             ErrorBannerView(text: text, timestamp: timestamp)
         }

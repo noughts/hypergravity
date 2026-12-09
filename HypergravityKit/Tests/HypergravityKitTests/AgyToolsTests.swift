@@ -99,18 +99,23 @@ struct AgyToolsTests {
         #expect(action(["Action": .string("unknown")]) == nil)
     }
 
-    @Test func updateStepsBreaksToolCallGroups() {
-        let entries = groupTimelineItems([
+    @Test func checklistItemsAreExcludedFromTimelineEntries() {
+        let items: [TimelineItem] = [
             toolCallItem("a", name: "run_command"),
             toolCallItem("s", name: "update_steps", rawInput: stepsInput([("A", "in_progress")])),
+            .plan(id: "p", entries: [PlanEntry(id: "1", content: "A", status: "in_progress")]),
             toolCallItem("b", name: "read_file"),
             toolCallItem("c", name: "manage_task")
-        ], groupToolCalls: true)
+        ]
 
-        #expect(entries.map(\.id) == ["tool-group-a", "tool-s", "tool-group-b"])
-        if case .toolCallGroup(_, let calls) = entries.last {
-            #expect(calls.map(\.toolCallId) == ["b", "c"])
+        let grouped = groupTimelineItems(items, groupToolCalls: true)
+        #expect(grouped.map(\.id) == ["tool-group-a"])
+        if case .toolCallGroup(_, let calls) = grouped.first {
+            #expect(calls.map(\.toolCallId) == ["a", "b", "c"])
         }
+
+        let ungrouped = groupTimelineItems(items, groupToolCalls: false)
+        #expect(ungrouped.map(\.id) == ["tool-a", "tool-b", "tool-c"])
     }
 
     @Test func manageTaskCallsAreSummarizedAsBackgroundTasks() {
