@@ -103,12 +103,23 @@ nonisolated struct TimelineScrollState: Equatable, Sendable {
 }
 
 struct TimelineScrollView: View {
+    /// UI 再描画を伴わないスクロール追跡状態（`body` の再評価トリガーから分離する）
+    private final class ScrollTracker {
+        var state: TimelineScrollState
+        var isUserScrolling = false
+        var followScrollTask: Task<Void, Never>?
+
+        init(state: TimelineScrollState) {
+            self.state = state
+        }
+    }
+
     let session: SessionState
     let groupToolCalls: Bool
     let thoughtTranslationStrategy: ThoughtTranslationStrategy
 
-    @State private var scrollState: TimelineScrollState
-    @State private var isUserScrolling = false
+    @State private var tracker: ScrollTracker
+    @State private var hasUnreadMessages: Bool
 
     init(
         session: SessionState,
@@ -119,7 +130,25 @@ struct TimelineScrollView: View {
         self.session = session
         self.groupToolCalls = groupToolCalls
         self.thoughtTranslationStrategy = thoughtTranslationStrategy
-        _scrollState = State(initialValue: initialScrollState)
+        _tracker = State(initialValue: ScrollTracker(state: initialScrollState))
+        _hasUnreadMessages = State(initialValue: initialScrollState.hasUnreadMessages)
+    }
+
+    private func updateScrollState(_ next: TimelineScrollState) {
+        tracker.state = next
+        if hasUnreadMessages != next.hasUnreadMessages {
+            hasUnreadMessages = next.hasUnreadMessages
+        }
+    }
+
+    private func scheduleFollowScrollToBottom(using proxy: ScrollViewProxy) {
+        guard tracker.followScrollTask == nil else { return }
+        tracker.followScrollTask = Task {
+            await Task.yield()
+            tracker.followScrollTask = nil
+            guard !Task.isCancelled, tracker.state.isPinnedToBottom else { return }
+            proxy.scrollTo("bottom-anchor", anchor: .bottom)
+        }
     }
 
     var body: some View {
@@ -167,14 +196,14 @@ struct TimelineScrollView: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .onScrollPhaseChange { _, newPhase, context in
                 let userScrolling = newPhase == .interacting || newPhase == .decelerating
-                isUserScrolling = userScrolling
+                tracker.isUserScrolling = userScrolling
                 let metrics = TimelineScrollMetrics(
                     visibleMinY: Double(context.geometry.visibleRect.minY),
                     visibleMaxY: Double(context.geometry.visibleRect.maxY),
                     contentHeight: Double(context.geometry.contentSize.height),
                     bottomInset: Double(context.geometry.contentInsets.bottom)
                 )
-                scrollState = scrollState.updatingScrollMetrics(metrics, isUserScrolling: userScrolling)
+                updateScrollState(tracker.state.updatingScrollMetrics(metrics, isUserScrolling: userScrolling))
             }
             .onScrollGeometryChange(for: TimelineScrollMetrics.self) { geometry in
                 TimelineScrollMetrics(
@@ -184,9 +213,9 @@ struct TimelineScrollView: View {
                     bottomInset: Double(geometry.contentInsets.bottom)
                 )
             } action: { oldMetrics, newMetrics in
-                scrollState = scrollState.updatingScrollMetrics(newMetrics, isUserScrolling: isUserScrolling)
-                if scrollState.shouldFollowContentGrowth(from: oldMetrics, to: newMetrics) {
-                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                updateScrollState(tracker.state.updatingScrollMetrics(newMetrics, isUserScrolling: tracker.isUserScrolling))
+                if tracker.state.shouldFollowContentGrowth(from: oldMetrics, to: newMetrics) {
+                    scheduleFollowScrollToBottom(using: proxy)
                 }
             }
             .task(id: session.timeline.last) {
@@ -197,9 +226,11 @@ struct TimelineScrollView: View {
                 } else {
                     isUserMessage = false
                 }
-                let result = scrollState.receivingTimelineUpdate(isUserMessage: isUserMessage)
-                scrollState = result.state
+                let result = tracker.state.receivingTimelineUpdate(isUserMessage: isUserMessage)
+                updateScrollState(result.state)
                 if result.shouldScrollToBottom {
+                    tracker.followScrollTask?.cancel()
+                    tracker.followScrollTask = nil
                     if isUserMessage {
                         withAnimation(.easeOut(duration: 0.2)) {
                             proxy.scrollTo("bottom-anchor", anchor: .bottom)
@@ -210,14 +241,20 @@ struct TimelineScrollView: View {
                 }
             }
             .onChange(of: session.isRunning) { _, isRunning in
-                if isRunning && scrollState.isPinnedToBottom {
+                if isRunning && tracker.state.isPinnedToBottom {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
             }
+            .onDisappear {
+                tracker.followScrollTask?.cancel()
+                tracker.followScrollTask = nil
+            }
             .overlay(alignment: .bottom) {
-                if scrollState.hasUnreadMessages {
+                if hasUnreadMessages {
                     newMessagesPillButton {
-                        scrollState = scrollState.jumpingToBottom()
+                        tracker.followScrollTask?.cancel()
+                        tracker.followScrollTask = nil
+                        updateScrollState(tracker.state.jumpingToBottom())
                         withAnimation(.easeOut(duration: 0.25)) {
                             proxy.scrollTo("bottom-anchor", anchor: .bottom)
                         }
@@ -226,7 +263,7 @@ struct TimelineScrollView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.snappy(duration: 0.22), value: scrollState.hasUnreadMessages)
+            .animation(.snappy(duration: 0.22), value: hasUnreadMessages)
         }
     }
 
