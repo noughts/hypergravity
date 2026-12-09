@@ -379,7 +379,8 @@ final class HypergravityStore {
                 return
             }
             if activeSession == nil,
-               let target = sessions.first(where: { $0.sessionId == previousSessionId }) ?? activeSessions.first {
+               let previousSessionId,
+               let target = sessions.first(where: { $0.sessionId == previousSessionId }) {
                 await selectSession(target)
             }
         } catch {
