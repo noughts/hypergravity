@@ -181,12 +181,9 @@ nonisolated func applySessionUpdate(
         }
 
     case .agentThoughtChunk(let chunk):
+        // agy は思考を1セクションずつ1チャンクで送るため、連結せずチャンクごとに1ブロックにする。
         guard !chunk.isEmpty else { return state }
-        if case .agentThought(let id, let existing, let timestamp) = timeline.last {
-            timeline[timeline.count - 1] = .agentThought(id: id, text: existing + chunk, timestamp: timestamp)
-        } else {
-            timeline.append(.agentThought(id: "thought-\(timeline.count)", text: chunk, timestamp: receivedAt))
-        }
+        timeline.append(.agentThought(id: "thought-\(timeline.count)", text: chunk, timestamp: receivedAt))
 
     case .toolCall(let incoming), .toolCallUpdate(let incoming):
         if let index = timeline.firstIndex(where: { item in

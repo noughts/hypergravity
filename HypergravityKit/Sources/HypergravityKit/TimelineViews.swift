@@ -248,9 +248,10 @@ private struct ThoughtDisclosureView: View {
     private var hasTranslation: Bool { !translations.isEmpty }
 
     var body: some View {
-        let displayText = hasTranslation && !showsOriginal
-            ? translatedThought(thoughtParagraphs(text), translations: translations)
-            : text
+        let displayText = translatedThought(
+            thoughtParagraphs(text),
+            translations: showsOriginal ? [:] : translations
+        )
         let headerTitle = thoughtHeaderTitle(
             displayText,
             isExpanded: isExpanded,
@@ -301,9 +302,7 @@ private struct ThoughtDisclosureView: View {
     }
 
     /// システム言語でない Thinking をオンデバイスモデルで段落ごとに翻訳する。
-    /// ストリーミング中はテキストが落ち着くまで待ち、翻訳済みの段落は再翻訳しない。
     private func translateIfNeeded() async {
-        do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
         let language = systemLanguage()
         guard thoughtNeedsTranslation(text, into: language),
               canTranslateWithSystemModel(into: language) else { return }
