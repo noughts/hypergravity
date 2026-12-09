@@ -82,19 +82,15 @@ struct HypergravityKitTests {
         let t3 = Date(timeIntervalSince1970: 1_700_000_010)
         let t4 = Date(timeIntervalSince1970: 1_700_000_015)
 
-        state = applySessionUpdate(.agentThoughtChunk("Step 1"), to: state, receivedAt: t1)
-        state = applySessionUpdate(.agentThoughtChunk(" -> Step 2"), to: state, receivedAt: t2)
+        state = applySessionUpdate(.agentThoughtChunk("**Step 1**\n\n"), to: state, receivedAt: t1)
+        state = applySessionUpdate(.agentThoughtChunk("**Step 2**\n\n"), to: state, receivedAt: t2)
         state = applySessionUpdate(.agentMessageChunk("Hello "), to: state, receivedAt: t2)
         state = applySessionUpdate(.agentMessageChunk("world!"), to: state, receivedAt: t3)
 
-        #expect(state.timeline.count == 2)
-        if case .agentThought(_, let text, let timestamp) = state.timeline[0] {
-            #expect(text == "Step 1 -> Step 2")
-            #expect(timestamp == t1)
-        } else {
-            Issue.record("Expected merged agentThought")
-        }
-        if case .agentMessage(_, let text, let timestamp) = state.timeline[1] {
+        #expect(state.timeline.count == 3)
+        #expect(state.timeline[0] == .agentThought(id: "thought-0", text: "**Step 1**\n\n", timestamp: t1))
+        #expect(state.timeline[1] == .agentThought(id: "thought-1", text: "**Step 2**\n\n", timestamp: t2))
+        if case .agentMessage(_, let text, let timestamp) = state.timeline[2] {
             #expect(text == "Hello world!")
             #expect(timestamp == t2)
         } else {
@@ -111,7 +107,7 @@ struct HypergravityKitTests {
             outputText: nil
         )
         state = applySessionUpdate(.toolCall(initialTool), to: state, receivedAt: t3)
-        #expect(state.timeline.count == 3)
+        #expect(state.timeline.count == 4)
 
         let updatedTool = ToolCallState(
             toolCallId: "t-1",
@@ -123,9 +119,9 @@ struct HypergravityKitTests {
             outputText: "file.txt"
         )
         state = applySessionUpdate(.toolCallUpdate(updatedTool), to: state, receivedAt: t4)
-        #expect(state.timeline.count == 3)
+        #expect(state.timeline.count == 4)
 
-        if case .toolCall(let merged, let timestamp) = state.timeline[2] {
+        if case .toolCall(let merged, let timestamp) = state.timeline[3] {
             #expect(merged.status == .completed)
             #expect(merged.inputText == "ls -la")
             #expect(merged.outputText == "file.txt")
