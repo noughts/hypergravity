@@ -3,12 +3,10 @@ import SwiftUI
 /// チェックリスト(ACP `plan` / agy `update_steps`)。今のステップと進み具合を 1 行で示し、クリックで全体を開閉する。
 struct ChecklistView: View {
     let steps: [ChecklistStep]
-    var timestamp: Date?
     @State private var isExpanded: Bool
 
-    init(steps: [ChecklistStep], timestamp: Date? = nil, initiallyExpanded: Bool = false) {
+    init(steps: [ChecklistStep], initiallyExpanded: Bool = false) {
         self.steps = steps
-        self.timestamp = timestamp
         _isExpanded = State(initialValue: initiallyExpanded)
     }
 
@@ -27,7 +25,6 @@ struct ChecklistView: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.tertiary)
                     Spacer(minLength: 0)
-                    TimelineTimestampText(timestamp: timestamp)
                 }
                 .contentShape(Rectangle())
             }

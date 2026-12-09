@@ -54,6 +54,19 @@ nonisolated func agySteps(of toolCall: ToolCallState) -> [ChecklistStep]? {
     }
 }
 
+/// タイムライン上でチェックリストとして扱う項目(ACP `plan` または agy `update_steps`)か。
+/// チェックリストは画面下部に最新のみ固定表示するため、タイムラインからは除外する。
+nonisolated func isChecklistTimelineItem(_ item: TimelineItem) -> Bool {
+    switch item {
+    case .plan:
+        return true
+    case .toolCall(let state, _):
+        return state.name == "update_steps"
+    default:
+        return false
+    }
+}
+
 /// 今取り組んでいるステップ。作業中がなければ次の未着手、すべて終わっていれば nil。
 nonisolated func currentChecklistStep(in steps: [ChecklistStep]) -> ChecklistStep? {
     steps.first { $0.status == .inProgress } ?? steps.first { $0.status == .pending }
