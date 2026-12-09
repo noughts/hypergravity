@@ -2366,3 +2366,217 @@ struct MCPConfigTests {
         #expect(filterMCPServers(servers, filter: .local, query: "context7").isEmpty)
     }
 }
+
+@Suite
+struct SessionRailTests {
+    @Test func parseUsageUpdateIncludesOptionalCost() {
+        let withCost = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"usage_update","used":53000,"size":200000,"cost":{"amount":0.18,"currency":"USD"}}}}
+        """
+        guard case .sessionUpdate("s-1", .usageUpdate(let usageWithCost)) = parseACPMessage(from: Data(withCost.utf8)) else {
+            Issue.record("Expected usageUpdate with cost")
+            return
+        }
+        #expect(usageWithCost == ACPUsage(used: 53_000, size: 200_000, cost: ACPCost(amount: 0.18, currency: "USD")))
+
+        let withoutCost = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"usage_update","used":12000,"size":1048576}}}
+        """
+        guard case .sessionUpdate("s-1", .usageUpdate(let usageWithoutCost)) = parseACPMessage(from: Data(withoutCost.utf8)) else {
+            Issue.record("Expected usageUpdate without cost")
+            return
+        }
+        #expect(usageWithoutCost == ACPUsage(used: 12_000, size: 1_048_576, cost: nil))
+    }
+
+    @Test func parseSessionInfoUpdateParsesTitleAndUpdatedAtAndAppliesPartially() {
+        let json = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"session_info_update","title":"Refactor Auth","updatedAt":"2026-12-09T12:35:17Z"}}}
+        """
+        guard case .sessionUpdate("s-1", let update) = parseACPMessage(from: Data(json.utf8)) else {
+            Issue.record("Expected sessionInfoUpdate")
+            return
+        }
+        var state = SessionState(sessionId: "s-1", cwd: "/repo")
+        state = applySessionUpdate(update, to: state)
+        #expect(state.title == "Refactor Auth")
+        #expect(state.updatedAt == "2026-12-09T12:35:17Z")
+
+        let timestampOnly = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"session_info_update","updatedAt":"2026-12-09T12:40:00Z"}}}
+        """
+        guard case .sessionUpdate("s-1", let update2) = parseACPMessage(from: Data(timestampOnly.utf8)) else {
+            Issue.record("Expected partial sessionInfoUpdate")
+            return
+        }
+        state = applySessionUpdate(update2, to: state)
+        #expect(state.title == "Refactor Auth")
+        #expect(state.updatedAt == "2026-12-09T12:40:00Z")
+    }
+
+    @Test func parseToolCallDiffContentAndPreserveAcrossStatusOnlyUpdate() {
+        let createJson = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","toolCallId":"call_1","name":"edit_file","status":"in_progress","kind":"edit","title":"Edit A.swift","content":[{"type":"diff","path":"/repo/A.swift","oldText":"a\\nb\\n","newText":"a\\nb\\nc\\n"}]}}}
+        """
+        let finishJson = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_1","status":"completed"}}}
+        """
+
+        guard case .sessionUpdate(_, let u1) = parseACPMessage(from: Data(createJson.utf8)),
+              case .sessionUpdate(_, let u2) = parseACPMessage(from: Data(finishJson.utf8)) else {
+            Issue.record("Expected tool_call updates")
+            return
+        }
+
+        var state = SessionState(sessionId: "s-1", cwd: "/repo")
+        state = applySessionUpdate(u1, to: state)
+        #expect(completedToolDiffs(from: state.timeline).isEmpty)
+
+        state = applySessionUpdate(u2, to: state)
+        let diffs = completedToolDiffs(from: state.timeline)
+        #expect(diffs == [ACPFileDiff(path: "/repo/A.swift", oldText: "a\nb\n", newText: "a\nb\nc\n")])
+    }
+
+    @Test func diffLineCountsHandlesNewFilesEditsNoOpsAndLineEndings() {
+        let newFile = diffLineCounts(oldText: nil, newText: "line1\nline2\nline3\n")
+        #expect(newFile.added == 3)
+        #expect(newFile.removed == 0)
+
+        let emptyNew = diffLineCounts(oldText: nil, newText: "")
+        #expect(emptyNew.added == 0)
+        #expect(emptyNew.removed == 0)
+
+        let unchanged = diffLineCounts(oldText: "a\nb\n", newText: "a\nb\n")
+        #expect(unchanged.added == 0)
+        #expect(unchanged.removed == 0)
+
+        let edited = diffLineCounts(
+            oldText: "a\nb\nc\nd\n",
+            newText: "a\nb2\nc\ne\nf\n"
+        )
+        #expect(edited.added == 3)
+        #expect(edited.removed == 2)
+
+        let crlf = diffLineCounts(
+            oldText: "a\r\nb\r\n",
+            newText: "a\r\nb\r\nc\r\n"
+        )
+        #expect(crlf.added == 1)
+        #expect(crlf.removed == 0)
+    }
+
+    @Test func summarizeSessionChangesCollapsesChainedFileSnapshotsAndDropsRevertedFiles() {
+        let diffs = [
+            // File A: edited 3 times in a row, net result is +2 -1
+            ACPFileDiff(path: "/repo/A.swift", oldText: "1\n2\n3\n", newText: "1\n2\n3\n4\n5\n"),
+            ACPFileDiff(path: "/repo/A.swift", oldText: "1\n2\n3\n4\n5\n", newText: "1\nX\n3\n4\n"),
+            // File B: created new then edited, stays marked as new file with final line count
+            ACPFileDiff(path: "/repo/B.swift", oldText: nil, newText: "a\nb\n"),
+            ACPFileDiff(path: "/repo/B.swift", oldText: "a\nb\n", newText: "a\nb\nc\nd\n"),
+            // File C: edited then reverted back to original -> excluded
+            ACPFileDiff(path: "/repo/C.swift", oldText: "same\n", newText: "changed\n"),
+            ACPFileDiff(path: "/repo/C.swift", oldText: "changed\n", newText: "same\n"),
+        ]
+
+        let summary = summarizeSessionChanges(from: diffs)
+        #expect(summary.files.count == 2)
+        #expect(summary.files[0] == FileChangeSummary(path: "/repo/A.swift", addedLines: 2, removedLines: 1, isNewFile: false))
+        #expect(summary.files[1] == FileChangeSummary(path: "/repo/B.swift", addedLines: 4, removedLines: 0, isNewFile: true))
+        #expect(summary.totalAddedLines == 6)
+        #expect(summary.totalRemovedLines == 1)
+    }
+
+    @Test func summarizeSessionChangesSumsDisjointSnippetDiffs() {
+        let diffs = [
+            ACPFileDiff(path: "/repo/A.swift", oldText: "foo\n", newText: "bar\nbaz\n"),
+            ACPFileDiff(path: "/repo/A.swift", oldText: "other\n", newText: "updated\n"),
+        ]
+        let summary = summarizeSessionChanges(from: diffs)
+        #expect(summary.files == [FileChangeSummary(path: "/repo/A.swift", addedLines: 3, removedLines: 2, isNewFile: false)])
+    }
+
+    @Test func completedToolDiffsIgnoresFailedAndInProgressCalls() {
+        let timeline: [TimelineItem] = [
+            .toolCall(ToolCallState(
+                toolCallId: "1",
+                name: "edit_file",
+                title: "failed",
+                kind: "edit",
+                status: .failed,
+                diffs: [ACPFileDiff(path: "/repo/Fail.swift", oldText: "a\n", newText: "b\n")],
+                inputText: nil,
+                outputText: nil
+            )),
+            .toolCall(ToolCallState(
+                toolCallId: "2",
+                name: "edit_file",
+                title: "pending",
+                kind: "edit",
+                status: .pending,
+                diffs: [ACPFileDiff(path: "/repo/Pending.swift", oldText: "a\n", newText: "b\n")],
+                inputText: nil,
+                outputText: nil
+            )),
+            .toolCall(ToolCallState(
+                toolCallId: "3",
+                name: "edit_file",
+                title: "ok",
+                kind: "edit",
+                status: .completed,
+                diffs: [ACPFileDiff(path: "/repo/Ok.swift", oldText: "a\n", newText: "b\n")],
+                inputText: nil,
+                outputText: nil
+            )),
+        ]
+        #expect(completedToolDiffs(from: timeline).map(\.path) == ["/repo/Ok.swift"])
+    }
+
+    @Test func usageFormattingCostAndRelativePathHelpers() {
+        let usage = ACPUsage(used: 168_000, size: 1_048_576, cost: ACPCost(amount: 0.24, currency: "USD"))
+        #expect(usagePercent(usage) == 16)
+        #expect(abs(usageFraction(usage) - (168_000.0 / 1_048_576.0)) < 0.0001)
+        #expect(formatTokenCountPair(usage) == "168.0k / 1.0M")
+
+        #expect(usagePercent(ACPUsage(used: 100, size: 0)) == 0)
+        #expect(usageFraction(ACPUsage(used: 100, size: 0)) == 0)
+
+        let enUS = Locale(identifier: "en_US")
+        #expect(formatSessionCost(ACPCost(amount: 0.24, currency: "USD"), locale: enUS) == "$0.24")
+        #expect(formatSessionCost(ACPCost(amount: 0.0042, currency: "USD"), locale: enUS) == "$0.0042")
+        #expect(formatSessionCost(ACPCost(amount: 12.5, currency: "credits"), locale: enUS) == "12.5 credits")
+
+        #expect(parseISO8601Date("2026-12-09T12:35:17Z") != nil)
+        #expect(parseISO8601Date("2026-12-09T12:35:17.123Z") != nil)
+        #expect(parseISO8601Date("not-a-date") == nil)
+
+        #expect(displayRelativePath("/repo/src/App.swift", relativeTo: "/repo") == "src/App.swift")
+        #expect(displayRelativePath("/repo/src/App.swift", relativeTo: "/repo/") == "src/App.swift")
+        #expect(displayRelativePath("/other/File.swift", relativeTo: "/repo") == "File.swift")
+
+        let uniqueFiles = [
+            FileChangeSummary(path: "/repo/src/A.swift", addedLines: 1, removedLines: 0, isNewFile: false),
+            FileChangeSummary(path: "/repo/src/B.swift", addedLines: 2, removedLines: 1, isNewFile: false),
+        ]
+        #expect(displayFileLabel(for: uniqueFiles[0], among: uniqueFiles, cwd: "/repo") == "A.swift")
+
+        let duplicateFiles = [
+            FileChangeSummary(path: "/repo/app/View.swift", addedLines: 1, removedLines: 0, isNewFile: false),
+            FileChangeSummary(path: "/repo/kit/View.swift", addedLines: 2, removedLines: 1, isNewFile: false),
+        ]
+        #expect(displayFileLabel(for: duplicateFiles[0], among: duplicateFiles, cwd: "/repo") == "app/View.swift")
+        #expect(displayFileLabel(for: duplicateFiles[1], among: duplicateFiles, cwd: "/repo") == "kit/View.swift")
+    }
+
+    @Test @MainActor func showSessionRailDefaultsToTrueAndPersistsInUserDefaults() {
+        let suiteName = "HypergravityTests.sessionRail.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        #expect(store.showSessionRail == true)
+
+        store.showSessionRail = false
+        let reloaded = HypergravityStore(userDefaults: defaults)
+        #expect(reloaded.showSessionRail == false)
+    }
+}

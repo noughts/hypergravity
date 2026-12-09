@@ -96,6 +96,11 @@ nonisolated enum JSONValue: Equatable, Sendable, Codable {
         return nil
     }
 
+    var doubleValue: Double? {
+        if case .number(let value) = self { return value }
+        return nil
+    }
+
     var boolValue: Bool? {
         if case .bool(let value) = self { return value }
         return nil
@@ -136,6 +141,21 @@ nonisolated struct ACPSessionSummary: Identifiable, Equatable, Hashable, Sendabl
     let cwd: String
     let title: String
     let updatedAt: String?
+    let additionalDirectories: [String]
+
+    init(
+        sessionId: String,
+        cwd: String,
+        title: String,
+        updatedAt: String?,
+        additionalDirectories: [String] = []
+    ) {
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.title = title
+        self.updatedAt = updatedAt
+        self.additionalDirectories = additionalDirectories
+    }
 
     var id: String { sessionId }
 
@@ -173,9 +193,27 @@ nonisolated struct ACPSlashCommand: Identifiable, Equatable, Hashable, Sendable,
     var id: String { name }
 }
 
+nonisolated struct ACPCost: Equatable, Sendable, Codable {
+    let amount: Double
+    let currency: String
+}
+
 nonisolated struct ACPUsage: Equatable, Sendable, Codable {
     let used: Int
     let size: Int
+    let cost: ACPCost?
+
+    init(used: Int, size: Int, cost: ACPCost? = nil) {
+        self.used = used
+        self.size = size
+        self.cost = cost
+    }
+}
+
+nonisolated struct ACPFileDiff: Equatable, Sendable, Codable {
+    let path: String
+    let oldText: String?
+    let newText: String
 }
 
 nonisolated struct ACPPermissionOption: Identifiable, Equatable, Hashable, Sendable, Codable {
@@ -257,6 +295,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
     let kind: String?
     let status: ToolCallStatus
     let locations: [String]
+    let diffs: [ACPFileDiff]
     let inputText: String?
     let outputText: String?
 
@@ -267,6 +306,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         kind: String?,
         status: ToolCallStatus,
         locations: [String] = [],
+        diffs: [ACPFileDiff] = [],
         inputText: String?,
         outputText: String?
     ) {
@@ -276,6 +316,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         self.kind = kind
         self.status = status
         self.locations = locations
+        self.diffs = diffs
         self.inputText = inputText
         self.outputText = outputText
     }
@@ -351,7 +392,7 @@ nonisolated enum ACPSessionUpdate: Equatable, Sendable {
     case configOptionUpdate([ACPConfigOption])
     case availableCommandsUpdate([ACPSlashCommand])
     case usageUpdate(ACPUsage)
-    case sessionInfoUpdate(title: String?)
+    case sessionInfoUpdate(title: String?, updatedAt: String? = nil)
     case currentModeUpdate(String)
     case plan([PlanEntry])
     case ignored(String)
@@ -599,10 +640,21 @@ private nonisolated func parseSessionUpdate(_ obj: [String: JSONValue]) -> ACPSe
     case "usage_update":
         let used = obj["used"]?.intValue ?? 0
         let size = obj["size"]?.intValue ?? 0
-        return .usageUpdate(ACPUsage(used: used, size: size))
+        let cost: ACPCost? = obj["cost"]?.objectValue.flatMap { costObj in
+            guard let amount = costObj["amount"]?.doubleValue,
+                  let currency = costObj["currency"]?.stringValue,
+                  !currency.isEmpty else {
+                return nil
+            }
+            return ACPCost(amount: amount, currency: currency)
+        }
+        return .usageUpdate(ACPUsage(used: used, size: size, cost: cost))
 
     case "session_info_update":
-        return .sessionInfoUpdate(title: obj["title"]?.stringValue)
+        return .sessionInfoUpdate(
+            title: obj["title"]?.stringValue,
+            updatedAt: obj["updatedAt"]?.stringValue
+        )
 
     case "current_mode_update":
         return .currentModeUpdate(obj["currentModeId"]?.stringValue ?? "")
@@ -639,6 +691,7 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
         let path = item.objectValue?["path"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (path?.isEmpty == false) ? path : nil
     }
+    let diffs = extractToolDiffs(from: obj)
 
     let inputValue = obj["rawInput"] ?? obj["args"]
     let inputText: String? = inputValue.map(formatToolArgs).flatMap { $0.isEmpty ? nil : $0 }
@@ -652,9 +705,28 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
         kind: kind,
         status: status,
         locations: locations,
+        diffs: diffs,
         inputText: inputText,
         outputText: outputText
     )
+}
+
+private nonisolated func extractToolDiffs(from obj: [String: JSONValue]) -> [ACPFileDiff] {
+    guard let contentArray = obj["content"]?.arrayValue else { return [] }
+    return contentArray.compactMap { item -> ACPFileDiff? in
+        guard let itemObj = item.objectValue,
+              itemObj["type"]?.stringValue == "diff",
+              let rawPath = itemObj["path"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawPath.isEmpty,
+              let newText = itemObj["newText"]?.stringValue else {
+            return nil
+        }
+        return ACPFileDiff(
+            path: rawPath,
+            oldText: itemObj["oldText"]?.stringValue,
+            newText: newText
+        )
+    }
 }
 
 private nonisolated func extractTextContent(from value: JSONValue?) -> String {

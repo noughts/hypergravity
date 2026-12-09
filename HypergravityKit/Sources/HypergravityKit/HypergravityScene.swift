@@ -13,7 +13,7 @@ public struct HypergravityScene: Scene {
                 .font(.title3)
                 .frame(minWidth: 760, minHeight: 520)
         }
-        .defaultSize(width: 1080, height: 740)
+        .defaultSize(width: 1200, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Session") {
@@ -28,6 +28,9 @@ public struct HypergravityScene: Scene {
             }
 
             CommandGroup(after: .sidebar) {
+                Toggle("Show Session Rail", isOn: $store.showSessionRail)
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+
                 Toggle("Group Tool Calls", isOn: $store.groupToolCalls)
                     .keyboardShortcut("t", modifiers: [.command, .shift])
             }

@@ -38,6 +38,11 @@ final class HypergravityStore {
             userDefaults.set(groupToolCalls, forKey: "Hypergravity.groupToolCalls")
         }
     }
+    var showSessionRail: Bool {
+        didSet {
+            userDefaults.set(showSessionRail, forKey: "Hypergravity.showSessionRail")
+        }
+    }
     var thoughtTranslationStrategy: ThoughtTranslationStrategy {
         didSet {
             userDefaults.set(thoughtTranslationStrategy.rawValue, forKey: "Hypergravity.thoughtTranslationStrategy")
@@ -134,6 +139,11 @@ final class HypergravityStore {
             self.groupToolCalls = savedGroupToolCalls
         } else {
             self.groupToolCalls = true
+        }
+        if let savedShowSessionRail = userDefaults.object(forKey: "Hypergravity.showSessionRail") as? Bool {
+            self.showSessionRail = savedShowSessionRail
+        } else {
+            self.showSessionRail = true
         }
         self.thoughtTranslationStrategy = userDefaults.string(forKey: "Hypergravity.thoughtTranslationStrategy")
             .flatMap(ThoughtTranslationStrategy.init(rawValue:)) ?? .highFidelity
@@ -232,6 +242,14 @@ final class HypergravityStore {
 
     var hasRunningTurn: Bool {
         !activePromptTasks.isEmpty
+    }
+
+    func repositoryName(for cwd: String) -> String? {
+        let normalized = normalizeWorkspacePath(cwd)
+        let root = resolvedWorkspaceRoots[cwd] ?? resolvedWorkspaceRoots[normalized]
+        guard let root, !root.isEmpty else { return nil }
+        let name = URL(fileURLWithPath: root).lastPathComponent
+        return name.isEmpty ? nil : name
     }
 
     func connect() async {
@@ -441,7 +459,9 @@ final class HypergravityStore {
         loadedSessions[summary.sessionId] = SessionState(
             sessionId: summary.sessionId,
             cwd: targetCwd,
+            additionalDirectories: summary.additionalDirectories,
             title: summary.displayTitle,
+            updatedAt: summary.updatedAt,
             availableCommands: cachedSlashCommands
         )
 
@@ -476,7 +496,9 @@ final class HypergravityStore {
                     loadedSessions[loaded.sessionId] = SessionState(
                         sessionId: loaded.sessionId,
                         cwd: updated.cwd,
+                        additionalDirectories: updated.additionalDirectories,
                         title: updated.title,
+                        updatedAt: updated.updatedAt,
                         timeline: updated.timeline,
                         configOptions: updated.configOptions,
                         availableCommands: updated.availableCommands,
@@ -908,15 +930,15 @@ final class HypergravityStore {
                 }
             }
 
-            if case .sessionInfoUpdate(let newTitle) = update,
-               let newTitle,
+            if case .sessionInfoUpdate(let newTitle, let newUpdatedAt) = update,
                let idx = sessions.firstIndex(where: { $0.sessionId == sessionId }) {
                 let old = sessions[idx]
                 sessions[idx] = ACPSessionSummary(
                     sessionId: old.sessionId,
                     cwd: old.cwd,
-                    title: newTitle,
-                    updatedAt: old.updatedAt
+                    title: newTitle ?? old.title,
+                    updatedAt: newUpdatedAt ?? old.updatedAt,
+                    additionalDirectories: old.additionalDirectories
                 )
             }
 

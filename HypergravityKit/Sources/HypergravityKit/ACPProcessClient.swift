@@ -255,11 +255,16 @@ actor ACPProcessClient {
                   let sessionId = obj["sessionId"]?.stringValue else {
                 return nil
             }
+            let additionalDirectories: [String] = (obj["additionalDirectories"]?.arrayValue ?? []).compactMap { dir in
+                let path = dir.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (path?.isEmpty == false) ? path : nil
+            }
             return ACPSessionSummary(
                 sessionId: sessionId,
                 cwd: obj["cwd"]?.stringValue ?? "",
                 title: obj["title"]?.stringValue ?? "",
-                updatedAt: obj["updatedAt"]?.stringValue
+                updatedAt: obj["updatedAt"]?.stringValue,
+                additionalDirectories: additionalDirectories
             )
         }
     }

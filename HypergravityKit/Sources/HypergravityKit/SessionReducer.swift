@@ -35,7 +35,9 @@ nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
 nonisolated struct SessionState: Equatable, Sendable {
     let sessionId: String
     let cwd: String
+    let additionalDirectories: [String]
     let title: String
+    let updatedAt: String?
     let timeline: [TimelineItem]
     let configOptions: [ACPConfigOption]
     let availableCommands: [ACPSlashCommand]
@@ -50,7 +52,9 @@ nonisolated struct SessionState: Equatable, Sendable {
     init(
         sessionId: String,
         cwd: String,
+        additionalDirectories: [String] = [],
         title: String = String(localized: "New Conversation"),
+        updatedAt: String? = nil,
         timeline: [TimelineItem] = [],
         configOptions: [ACPConfigOption] = [],
         availableCommands: [ACPSlashCommand] = [],
@@ -64,7 +68,9 @@ nonisolated struct SessionState: Equatable, Sendable {
     ) {
         self.sessionId = sessionId
         self.cwd = cwd
+        self.additionalDirectories = additionalDirectories
         self.title = title
+        self.updatedAt = updatedAt
         self.timeline = timeline
         self.configOptions = configOptions
         self.availableCommands = availableCommands
@@ -78,7 +84,9 @@ nonisolated struct SessionState: Equatable, Sendable {
     }
 
     func updating(
+        additionalDirectories: [String]? = nil,
         title: String? = nil,
+        updatedAt: String?? = nil,
         timeline: [TimelineItem]? = nil,
         configOptions: [ACPConfigOption]? = nil,
         availableCommands: [ACPSlashCommand]? = nil,
@@ -93,7 +101,9 @@ nonisolated struct SessionState: Equatable, Sendable {
         SessionState(
             sessionId: sessionId,
             cwd: cwd,
+            additionalDirectories: additionalDirectories ?? self.additionalDirectories,
             title: title ?? self.title,
+            updatedAt: updatedAt ?? self.updatedAt,
             timeline: timeline ?? self.timeline,
             configOptions: configOptions ?? self.configOptions,
             availableCommands: availableCommands ?? self.availableCommands,
@@ -140,6 +150,7 @@ nonisolated func applySessionUpdate(
 ) -> SessionState {
     var timeline = state.timeline
     var title = state.title
+    var updatedAt = state.updatedAt
     var configOptions = state.configOptions
     var availableCommands = state.availableCommands
     var usage = state.usage
@@ -200,6 +211,7 @@ nonisolated func applySessionUpdate(
                     kind: incoming.kind ?? existing.kind,
                     status: incoming.status,
                     locations: incoming.locations.isEmpty ? existing.locations : incoming.locations,
+                    diffs: incoming.diffs.isEmpty ? existing.diffs : incoming.diffs,
                     inputText: incoming.inputText ?? existing.inputText,
                     outputText: incoming.outputText ?? existing.outputText
                 )
@@ -220,9 +232,12 @@ nonisolated func applySessionUpdate(
     case .usageUpdate(let newUsage):
         usage = newUsage
 
-    case .sessionInfoUpdate(let newTitle):
+    case .sessionInfoUpdate(let newTitle, let newUpdatedAt):
         if let newTitle, !newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             title = newTitle
+        }
+        if let newUpdatedAt, !newUpdatedAt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            updatedAt = newUpdatedAt
         }
 
     case .currentModeUpdate(let modeId):
@@ -257,7 +272,9 @@ nonisolated func applySessionUpdate(
     return SessionState(
         sessionId: state.sessionId,
         cwd: state.cwd,
+        additionalDirectories: state.additionalDirectories,
         title: title,
+        updatedAt: updatedAt,
         timeline: timeline,
         configOptions: configOptions,
         availableCommands: availableCommands,
@@ -355,13 +372,62 @@ nonisolated func filterSlashCommands(
     )
 }
 
-nonisolated func formatTokenUsage(_ usage: ACPUsage) -> String {
-    guard usage.size > 0 else { return "" }
-    let percent = Int((Double(usage.used) / Double(usage.size) * 100.0).rounded())
-    return "\(formatCompactCount(usage.used)) / \(formatCompactCount(usage.size)) (\(percent)%)"
+nonisolated func usageFraction(_ usage: ACPUsage) -> Double {
+    guard usage.size > 0 else { return 0 }
+    return min(max(Double(usage.used) / Double(usage.size), 0), 1)
 }
 
-private nonisolated func formatCompactCount(_ count: Int) -> String {
+nonisolated func usagePercent(_ usage: ACPUsage) -> Int {
+    guard usage.size > 0 else { return 0 }
+    return Int((Double(usage.used) / Double(usage.size) * 100.0).rounded())
+}
+
+nonisolated func formatTokenCountPair(_ usage: ACPUsage) -> String {
+    guard usage.size > 0 else { return "" }
+    return "\(formatCompactCount(usage.used)) / \(formatCompactCount(usage.size))"
+}
+
+nonisolated func formatTokenUsage(_ usage: ACPUsage) -> String {
+    guard usage.size > 0 else { return "" }
+    return "\(formatTokenCountPair(usage)) (\(usagePercent(usage))%)"
+}
+
+nonisolated func formatSessionCost(
+    _ cost: ACPCost,
+    locale: Locale = .autoupdatingCurrent
+) -> String {
+    let currency = cost.currency.trimmingCharacters(in: .whitespacesAndNewlines)
+    let isISOCurrency = currency.count == 3 && currency.allSatisfy { $0.isASCII && $0.isUppercase }
+    let fractionDigits = (cost.amount > 0 && cost.amount < 0.01) ? 4 : 2
+    if isISOCurrency {
+        return cost.amount.formatted(
+            .currency(code: currency)
+                .precision(.fractionLength(fractionDigits))
+                .locale(locale)
+        )
+    }
+    let formattedAmount = cost.amount.formatted(
+        .number
+            .precision(.fractionLength(0...fractionDigits))
+            .locale(locale)
+    )
+    return currency.isEmpty ? formattedAmount : "\(formattedAmount) \(currency)"
+}
+
+nonisolated func parseISO8601Date(_ value: String) -> Date? {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = fractional.date(from: trimmed) {
+        return date
+    }
+    let standard = ISO8601DateFormatter()
+    standard.formatOptions = [.withInternetDateTime]
+    return standard.date(from: trimmed)
+}
+
+nonisolated func formatCompactCount(_ count: Int) -> String {
     if count >= 1_000_000 {
         return String(format: "%.1fM", Double(count) / 1_000_000.0)
     }
@@ -806,4 +872,169 @@ private nonisolated func uniqueFileNames(from calls: [ToolCallState]) -> [String
         }
     }
     return names
+}
+
+// MARK: - Session Changes Summary (ACP ToolCallContent Diff)
+
+nonisolated struct FileChangeSummary: Identifiable, Equatable, Sendable {
+    let path: String
+    let addedLines: Int
+    let removedLines: Int
+    let isNewFile: Bool
+
+    var id: String { path }
+
+    var fileName: String {
+        URL(fileURLWithPath: path).lastPathComponent
+    }
+}
+
+nonisolated struct SessionChangesSummary: Equatable, Sendable {
+    let files: [FileChangeSummary]
+
+    var totalAddedLines: Int {
+        files.reduce(0) { $0 + $1.addedLines }
+    }
+
+    var totalRemovedLines: Int {
+        files.reduce(0) { $0 + $1.removedLines }
+    }
+
+    var isEmpty: Bool {
+        files.isEmpty
+    }
+}
+
+nonisolated func completedToolDiffs(from timeline: [TimelineItem]) -> [ACPFileDiff] {
+    var result: [ACPFileDiff] = []
+    for item in timeline {
+        guard case .toolCall(let state, _) = item,
+              state.status == .completed,
+              !state.diffs.isEmpty else {
+            continue
+        }
+        result.append(contentsOf: state.diffs)
+    }
+    return result
+}
+
+nonisolated func diffLineCounts(oldText: String?, newText: String) -> (added: Int, removed: Int) {
+    guard let oldText else {
+        return (added: splitDiffLines(newText).count, removed: 0)
+    }
+    if oldText == newText {
+        return (added: 0, removed: 0)
+    }
+
+    let oldLines = splitDiffLines(oldText)
+    let newLines = splitDiffLines(newText)
+
+    var prefix = 0
+    let minCount = min(oldLines.count, newLines.count)
+    while prefix < minCount && oldLines[prefix] == newLines[prefix] {
+        prefix += 1
+    }
+
+    var oldEnd = oldLines.count
+    var newEnd = newLines.count
+    while oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] == newLines[newEnd - 1] {
+        oldEnd -= 1
+        newEnd -= 1
+    }
+
+    let oldMiddle = oldLines[prefix..<oldEnd]
+    let newMiddle = newLines[prefix..<newEnd]
+    if oldMiddle.isEmpty {
+        return (added: newMiddle.count, removed: 0)
+    }
+    if newMiddle.isEmpty {
+        return (added: 0, removed: oldMiddle.count)
+    }
+
+    if oldMiddle.count + newMiddle.count <= 4_000 {
+        let diff = newMiddle.difference(from: oldMiddle)
+        return (added: diff.insertions.count, removed: diff.removals.count)
+    }
+
+    // 巨大な全面書き換え時の安全フォールバック
+    return (added: newMiddle.count, removed: oldMiddle.count)
+}
+
+nonisolated func summarizeSessionChanges(from diffs: [ACPFileDiff]) -> SessionChangesSummary {
+    guard !diffs.isEmpty else { return SessionChangesSummary(files: []) }
+
+    var orderedPaths: [String] = []
+    var diffsByPath: [String: [ACPFileDiff]] = [:]
+    for diff in diffs {
+        if diffsByPath[diff.path] == nil {
+            orderedPaths.append(diff.path)
+        }
+        diffsByPath[diff.path, default: []].append(diff)
+    }
+
+    let files: [FileChangeSummary] = orderedPaths.compactMap { path in
+        guard let fileDiffs = diffsByPath[path], let first = fileDiffs.first else {
+            return nil
+        }
+
+        // 連続するファイル全体スナップショット（前の newText == 次の oldText）は1つにまとめて正味差分を出す。
+        // スニペット形式や外部編集を挟んだ場合はセグメントごとの増減を合算する。
+        var chainOld = first.oldText
+        var chainNew = first.newText
+        var added = 0
+        var removed = 0
+        let isNewFile = (first.oldText == nil)
+
+        for diff in fileDiffs.dropFirst() {
+            if let nextOld = diff.oldText, nextOld == chainNew {
+                chainNew = diff.newText
+            } else {
+                let counts = diffLineCounts(oldText: chainOld, newText: chainNew)
+                added += counts.added
+                removed += counts.removed
+                chainOld = diff.oldText
+                chainNew = diff.newText
+            }
+        }
+        let finalCounts = diffLineCounts(oldText: chainOld, newText: chainNew)
+        added += finalCounts.added
+        removed += finalCounts.removed
+
+        guard added > 0 || removed > 0 else { return nil }
+        return FileChangeSummary(
+            path: path,
+            addedLines: added,
+            removedLines: removed,
+            isNewFile: isNewFile
+        )
+    }
+
+    return SessionChangesSummary(files: files)
+}
+
+private nonisolated func splitDiffLines(_ text: String) -> [Substring] {
+    guard !text.isEmpty else { return [] }
+    var lines: [Substring] = []
+    var lineStart = text.startIndex
+    var index = text.startIndex
+
+    while index < text.endIndex {
+        let ch = text[index]
+        if ch == "\n" || ch == "\r\n" {
+            lines.append(text[lineStart..<index])
+            index = text.index(after: index)
+            lineStart = index
+        } else if ch == "\r" {
+            lines.append(text[lineStart..<index])
+            index = text.index(after: index)
+            lineStart = index
+        } else {
+            index = text.index(after: index)
+        }
+    }
+
+    if lineStart < text.endIndex {
+        lines.append(text[lineStart..<text.endIndex])
+    }
+    return lines
 }
