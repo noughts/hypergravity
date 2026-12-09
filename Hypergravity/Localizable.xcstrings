@@ -321,6 +321,57 @@
         }
       }
     },
+    "Archive %lld Conversations" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive %lld Conversations"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件の会話をアーカイブ"
+          }
+        }
+      }
+    },
+    "Archive Conversation" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive Conversation"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話をアーカイブ"
+          }
+        }
+      }
+    },
+    "Archived" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archived"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アーカイブ済み"
+          }
+        }
+      }
+    },
     "Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2927,6 +2978,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下にプロンプトを入力するか、/ で CLI コマンドを実行できます。"
+          }
+        }
+      }
+    },
+    "Unarchive %lld Conversations" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unarchive %lld Conversations"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のアーカイブを解除"
+          }
+        }
+      }
+    },
+    "Unarchive Conversation" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unarchive Conversation"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アーカイブを解除"
           }
         }
       }

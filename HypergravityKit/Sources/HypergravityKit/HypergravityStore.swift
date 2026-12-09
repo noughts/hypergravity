@@ -89,6 +89,16 @@ final class HypergravityStore {
             }
         }
     }
+    var archivedSessionIds: Set<String> {
+        didSet {
+            guard archivedSessionIds != oldValue else { return }
+            if archivedSessionIds.isEmpty {
+                userDefaults.removeObject(forKey: "Hypergravity.archivedSessionIds")
+            } else {
+                userDefaults.set(Array(archivedSessionIds).sorted(), forKey: "Hypergravity.archivedSessionIds")
+            }
+        }
+    }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var quotaUsage: QuotaUsage?
@@ -132,6 +142,14 @@ final class HypergravityStore {
         activeSession?.errorMessage ?? transientErrorMessage
     }
 
+    var activeSessions: [ACPSessionSummary] {
+        partitionSessionsByArchive(sessions, archivedIds: archivedSessionIds).active
+    }
+
+    var archivedSessions: [ACPSessionSummary] {
+        partitionSessionsByArchive(sessions, archivedIds: archivedSessionIds).archived
+    }
+
     var isLoadingSession: Bool {
         if let activeSessionId {
             return loadingSessionIds.contains(activeSessionId)
@@ -168,6 +186,7 @@ final class HypergravityStore {
         self.defaultModel = (savedDefaultModel?.isEmpty == false) ? savedDefaultModel : nil
         let savedDefaultThoughtLevel = userDefaults.string(forKey: "Hypergravity.defaultThoughtLevel")
         self.defaultThoughtLevel = (savedDefaultThoughtLevel?.isEmpty == false) ? savedDefaultThoughtLevel : nil
+        self.archivedSessionIds = Set(userDefaults.stringArray(forKey: "Hypergravity.archivedSessionIds") ?? [])
 
         self.terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
@@ -359,7 +378,7 @@ final class HypergravityStore {
                 return
             }
             if activeSession == nil,
-               let target = sessions.first(where: { $0.sessionId == previousSessionId }) ?? sessions.first {
+               let target = sessions.first(where: { $0.sessionId == previousSessionId }) ?? activeSessions.first {
                 await selectSession(target)
             }
         } catch {
@@ -419,6 +438,7 @@ final class HypergravityStore {
             )
             sessions = reconciled.sessions
             pendingSessionListIds = reconciled.remainingPendingIds
+            archivedSessionIds = prunedArchivedSessionIds(archivedSessionIds, validSessions: reconciled.sessions)
             await resolveSessionWorkspaceRoots(for: sessions)
         } catch where isAuthenticationRequiredError(error) {
             connectionState = .failed(error.localizedDescription)
@@ -431,7 +451,7 @@ final class HypergravityStore {
         activeSessionId = nil
         transientErrorMessage = nil
         pendingConfigOverrides = [:]
-        if let latestCwd = sessions.first?.cwd, !latestCwd.isEmpty,
+        if let latestCwd = (activeSessions.first ?? sessions.first)?.cwd, !latestCwd.isEmpty,
            userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") == nil {
             selectedWorkspacePath = resolvedWorkspaceRoots[latestCwd] ?? latestCwd
         }
@@ -627,6 +647,23 @@ final class HypergravityStore {
         }
     }
 
+    func archiveSession(_ summary: ACPSessionSummary) async {
+        archivedSessionIds.insert(summary.sessionId)
+        if supportsCloseSession, let client {
+            try? await client.closeSession(sessionId: summary.sessionId)
+        }
+        activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
+        loadedSessions.removeValue(forKey: summary.sessionId)
+        loadingSessionIds.remove(summary.sessionId)
+        if activeSessionId == summary.sessionId {
+            startNewSessionDraft()
+        }
+    }
+
+    func unarchiveSession(_ summary: ACPSessionSummary) {
+        archivedSessionIds.remove(summary.sessionId)
+    }
+
     func deleteSession(_ summary: ACPSessionSummary) async {
         guard let client else { return }
         do {
@@ -635,6 +672,7 @@ final class HypergravityStore {
             }
             try await client.deleteConversation(sessionId: summary.sessionId)
             deletedSessionIds.insert(summary.sessionId)
+            archivedSessionIds.remove(summary.sessionId)
             pendingSessionListIds.removeAll { $0 == summary.sessionId }
             activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
             loadedSessions.removeValue(forKey: summary.sessionId)

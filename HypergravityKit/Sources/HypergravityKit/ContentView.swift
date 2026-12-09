@@ -15,6 +15,7 @@ struct ContentView: View {
     /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は isShowingMCPServers と store の activeSession から導出する
     @State private var multiSelection: Set<SidebarSelection> = []
     @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
+    @State private var isArchivedExpanded = false
     @State private var keyDownMonitor: Any?
     @State private var prRefreshTrigger = 0
 
@@ -194,6 +195,22 @@ struct ContentView: View {
         store.sessions.filter { selection.contains(.session($0.sessionId)) }
     }
 
+    private func archiveSessions(_ summaries: [ACPSessionSummary]) {
+        multiSelection = []
+        Task {
+            for summary in summaries {
+                await store.archiveSession(summary)
+            }
+        }
+    }
+
+    private func unarchiveSessions(_ summaries: [ACPSessionSummary]) {
+        multiSelection = []
+        for summary in summaries {
+            store.unarchiveSession(summary)
+        }
+    }
+
     private func deleteSessions(_ summaries: [ACPSessionSummary]) {
         multiSelection = []
         Task {
@@ -201,6 +218,48 @@ struct ContentView: View {
                 await store.deleteSession(summary)
             }
         }
+    }
+
+    @ViewBuilder
+    private func sessionRow(_ session: ACPSessionSummary) -> some View {
+        let loadedState = store.loadedSessions[session.sessionId]
+        let pullRequest = store.pullRequest(forCwd: session.cwd)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.displayTitle)
+                    .font(.body)
+                    .lineLimit(1)
+                if !session.cwd.isEmpty {
+                    Text(session.folderName)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let pullRequest {
+                    SidebarPullRequestRow(pullRequest: pullRequest)
+                }
+            }
+            Spacer(minLength: 4)
+            if let loadedState {
+                if !loadedState.pendingPermissions.isEmpty {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                        .help("Permission required")
+                } else if !loadedState.pendingElicitations.isEmpty {
+                    Image(systemName: "questionmark.bubble.fill")
+                        .font(.callout)
+                        .foregroundStyle(.blue)
+                        .help("Input required")
+                } else if loadedState.isRunning {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .help("Running")
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .tag(SidebarSelection.session(session.sessionId))
     }
 
     private var sidebar: some View {
@@ -230,45 +289,39 @@ struct ContentView: View {
                     .tag(SidebarSelection.mcpServers)
 
                 Section("Conversations") {
-                    ForEach(store.sessions) { session in
-                        let loadedState = store.loadedSessions[session.sessionId]
-                        let pullRequest = store.pullRequest(forCwd: session.cwd)
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(session.displayTitle)
+                    ForEach(store.activeSessions) { session in
+                        sessionRow(session)
+                    }
+                }
+
+                if !store.archivedSessions.isEmpty {
+                    Section {
+                        Button {
+                            isArchivedExpanded.toggle()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isArchivedExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Label("Archived", systemImage: "archivebox")
                                     .font(.body)
-                                    .lineLimit(1)
-                                if !session.cwd.isEmpty {
-                                    Text(session.folderName)
-                                        .font(.callout)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                if let pullRequest {
-                                    SidebarPullRequestRow(pullRequest: pullRequest)
-                                }
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(store.archivedSessions.count)")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
                             }
-                            Spacer(minLength: 4)
-                            if let loadedState {
-                                if !loadedState.pendingPermissions.isEmpty {
-                                    Image(systemName: "hand.raised.fill")
-                                        .font(.callout)
-                                        .foregroundStyle(.orange)
-                                        .help("Permission required")
-                                } else if !loadedState.pendingElicitations.isEmpty {
-                                    Image(systemName: "questionmark.bubble.fill")
-                                        .font(.callout)
-                                        .foregroundStyle(.blue)
-                                        .help("Input required")
-                                } else if loadedState.isRunning {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .help("Running")
-                                }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if isArchivedExpanded {
+                            ForEach(store.archivedSessions) { session in
+                                sessionRow(session)
                             }
                         }
-                        .padding(.vertical, 2)
-                        .tag(SidebarSelection.session(session.sessionId))
                     }
                 }
             }
@@ -282,6 +335,31 @@ struct ContentView: View {
             .contextMenu(forSelectionType: SidebarSelection.self) { selection in
                 let targets = sessions(in: selection)
                 if !targets.isEmpty {
+                    let unarchivedTargets = targets.filter { !store.archivedSessionIds.contains($0.sessionId) }
+                    if !unarchivedTargets.isEmpty {
+                        Button {
+                            archiveSessions(unarchivedTargets)
+                        } label: {
+                            if unarchivedTargets.count == 1 {
+                                Label("Archive Conversation", systemImage: "archivebox")
+                            } else {
+                                Label("Archive \(unarchivedTargets.count) Conversations", systemImage: "archivebox")
+                            }
+                        }
+                    } else {
+                        Button {
+                            unarchiveSessions(targets)
+                        } label: {
+                            if targets.count == 1 {
+                                Label("Unarchive Conversation", systemImage: "tray.and.arrow.up")
+                            } else {
+                                Label("Unarchive \(targets.count) Conversations", systemImage: "tray.and.arrow.up")
+                            }
+                        }
+                    }
+
+                    Divider()
+
                     Button(role: .destructive) {
                         sessionsPendingDeletion = targets
                     } label: {
@@ -1195,6 +1273,36 @@ private struct SidebarPullRequestRow: View {
         isWorktree: true
     )
     store.activeSessionId = "s-open"
+
+    return ContentView(store: store)
+        .frame(width: 980, height: 640)
+}
+
+#Preview("Archived Sessions") {
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    let now = ISO8601DateFormatter().string(from: Date())
+    let cwd = "/Users/noughts/Developer/hypergravity"
+
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.27",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    store.sessions = [
+        ACPSessionSummary(sessionId: "s-active-1", cwd: cwd, title: "Add session archiving", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-active-2", cwd: cwd, title: "Fix sidebar layout", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-archived-1", cwd: cwd, title: "Old investigation", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-archived-2", cwd: cwd, title: "Completed refactor", updatedAt: now)
+    ]
+    store.archivedSessionIds = ["s-archived-1", "s-archived-2"]
+    store.loadedSessions["s-active-1"] = SessionState(
+        sessionId: "s-active-1",
+        cwd: cwd,
+        title: "Add session archiving",
+        updatedAt: now
+    )
+    store.activeSessionId = "s-active-1"
 
     return ContentView(store: store)
         .frame(width: 980, height: 640)
