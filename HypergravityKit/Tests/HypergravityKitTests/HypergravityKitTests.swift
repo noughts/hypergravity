@@ -343,6 +343,79 @@ struct HypergravityKitTests {
         ])
     }
 
+    @Test func splitMarkdownBlocksParsesBulletAndOrderedListsWithNestingAndContinuations() {
+        let md = """
+        主な課題:
+        - 冷蔵庫は熱を排出します。
+        - ワンルームでは溶かしても
+        部屋が暖まります。
+          * 入れ子の **項目**
+
+        - 空行を挟んだ項目
+        1. 番号付き
+        10) 原文の番号を保つ
+
+        続きの段落
+        *強調* と **太字** はリストにしない
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .prose("主な課題:"),
+            .list([
+                MarkdownListItem(marker: .bullet, depth: 0, text: "冷蔵庫は熱を排出します。"),
+                MarkdownListItem(marker: .bullet, depth: 0, text: "ワンルームでは溶かしても\n部屋が暖まります。"),
+                MarkdownListItem(marker: .bullet, depth: 1, text: "入れ子の **項目**"),
+                MarkdownListItem(marker: .bullet, depth: 0, text: "空行を挟んだ項目")
+            ]),
+            .list([
+                MarkdownListItem(marker: .ordered("1."), depth: 0, text: "番号付き"),
+                MarkdownListItem(marker: .ordered("10)"), depth: 0, text: "原文の番号を保つ")
+            ]),
+            .prose("続きの段落\n*強調* と **太字** はリストにしない")
+        ])
+    }
+
+    @Test func splitMarkdownBlocksEndsListAtOtherBlocks() {
+        let md = """
+        - 項目
+        ---
+        - 次のリスト
+        ## 見出し
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .list([MarkdownListItem(marker: .bullet, depth: 0, text: "項目")]),
+            .thematicBreak,
+            .list([MarkdownListItem(marker: .bullet, depth: 0, text: "次のリスト")]),
+            .heading(level: 2, text: "見出し")
+        ])
+    }
+
+    @Test func applyingUnparsedStrongEmphasisBoldsDelimitersNextToCJKPunctuation() throws {
+        let source = "力はなく、**「顔\nの近くだけ」レベル（同等）**にとどまります。`a**b**c` と **通常の太字** と ** 空白 ** はそのまま"
+        let parsed = try AttributedString(
+            markdown: source,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )
+        let result = applyingUnparsedStrongEmphasis(parsed)
+
+        #expect(String(result.characters)
+            == "力はなく、「顔\nの近くだけ」レベル（同等）にとどまります。a**b**c と 通常の太字 と ** 空白 ** はそのまま")
+        let boldText = result.runs
+            .filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+            .map { String(result[$0.range].characters) }
+        #expect(boldText == ["「顔\nの近くだけ」レベル（同等）", "通常の太字"])
+    }
+
+    @Test func applyingUnparsedStrongEmphasisDoesNotPairAcrossBlankLines() throws {
+        let source = "（前）**の段落\n\n次の段落（後）**です"
+        let parsed = try AttributedString(
+            markdown: source,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )
+        #expect(String(applyingUnparsedStrongEmphasis(parsed).characters) == source)
+    }
+
     @Test func parseMarkdownImageLineAcceptsOnlyLocalImages() {
         #expect(parseMarkdownImageLine("![a](images/a.png)") == nil)
         #expect(parseMarkdownImageLine("![a](file:///a.png") == nil)

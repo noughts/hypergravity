@@ -22,12 +22,13 @@ nonisolated func thoughtLines(_ text: String) -> [String] {
     text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
 }
 
-/// 行の Markdown のインライン書式を解釈した文字列。解釈できなければ素の文字列。
-nonisolated func inlineMarkdown(_ line: String) -> AttributedString {
-    (try? AttributedString(
-        markdown: line,
+/// Markdown のインライン書式を解釈した文字列。解釈できなければ素の文字列。
+nonisolated func inlineMarkdown(_ source: String) -> AttributedString {
+    guard let parsed = try? AttributedString(
+        markdown: source,
         options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    )) ?? AttributedString(line)
+    ) else { return AttributedString(source) }
+    return applyingUnparsedStrongEmphasis(parsed)
 }
 
 /// 翻訳に渡す行。コード片（ファイルパスや識別子）は訳さないよう印を付ける。
