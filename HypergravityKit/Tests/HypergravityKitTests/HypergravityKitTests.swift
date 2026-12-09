@@ -2593,102 +2593,119 @@ struct SessionRailTests {
 
         var state = SessionState(sessionId: "s-1", cwd: "/repo")
         state = applySessionUpdate(u1, to: state)
-        #expect(completedToolDiffs(from: state.timeline).isEmpty)
+        if case .toolCall(let call, _) = state.timeline.first {
+            #expect(call.status == .inProgress)
+            #expect(call.diffs == [ACPFileDiff(path: "/repo/A.swift", oldText: "a\nb\n", newText: "a\nb\nc\n")])
+        } else {
+            Issue.record("Expected toolCall item")
+        }
 
         state = applySessionUpdate(u2, to: state)
-        let diffs = completedToolDiffs(from: state.timeline)
-        #expect(diffs == [ACPFileDiff(path: "/repo/A.swift", oldText: "a\nb\n", newText: "a\nb\nc\n")])
+        if case .toolCall(let call, _) = state.timeline.first {
+            #expect(call.status == .completed)
+            #expect(call.diffs == [ACPFileDiff(path: "/repo/A.swift", oldText: "a\nb\n", newText: "a\nb\nc\n")])
+        } else {
+            Issue.record("Expected toolCall item")
+        }
     }
 
-    @Test func diffLineCountsHandlesNewFilesEditsNoOpsAndLineEndings() {
-        let newFile = diffLineCounts(oldText: nil, newText: "line1\nline2\nline3\n")
-        #expect(newFile.added == 3)
-        #expect(newFile.removed == 0)
+    @Test func parseGitStatusPorcelainZHandlesModifiedAddedRenamedUntrackedAndUnicodePaths() {
+        let output = [
+            " M src/A.swift",
+            "A  src/NewFile.swift",
+            "R  src/Renamed.swift",
+            "src/Old.swift",
+            "?? docs/日本語 ファイル.md",
+            " D src/Removed.swift",
+            ""
+        ].joined(separator: "\0")
 
-        let emptyNew = diffLineCounts(oldText: nil, newText: "")
-        #expect(emptyNew.added == 0)
-        #expect(emptyNew.removed == 0)
-
-        let unchanged = diffLineCounts(oldText: "a\nb\n", newText: "a\nb\n")
-        #expect(unchanged.added == 0)
-        #expect(unchanged.removed == 0)
-
-        let edited = diffLineCounts(
-            oldText: "a\nb\nc\nd\n",
-            newText: "a\nb2\nc\ne\nf\n"
-        )
-        #expect(edited.added == 3)
-        #expect(edited.removed == 2)
-
-        let crlf = diffLineCounts(
-            oldText: "a\r\nb\r\n",
-            newText: "a\r\nb\r\nc\r\n"
-        )
-        #expect(crlf.added == 1)
-        #expect(crlf.removed == 0)
+        let entries = parseGitStatusPorcelainZ(output)
+        #expect(entries == [
+            GitStatusEntry(path: "src/A.swift", isNewFile: false, isUntracked: false),
+            GitStatusEntry(path: "src/NewFile.swift", isNewFile: true, isUntracked: false),
+            GitStatusEntry(path: "src/Renamed.swift", isNewFile: false, isUntracked: false),
+            GitStatusEntry(path: "docs/日本語 ファイル.md", isNewFile: true, isUntracked: true),
+            GitStatusEntry(path: "src/Removed.swift", isNewFile: false, isUntracked: false),
+        ])
     }
 
-    @Test func summarizeSessionChangesCollapsesChainedFileSnapshotsAndDropsRevertedFiles() {
-        let diffs = [
-            // File A: edited 3 times in a row, net result is +2 -1
-            ACPFileDiff(path: "/repo/A.swift", oldText: "1\n2\n3\n", newText: "1\n2\n3\n4\n5\n"),
-            ACPFileDiff(path: "/repo/A.swift", oldText: "1\n2\n3\n4\n5\n", newText: "1\nX\n3\n4\n"),
-            // File B: created new then edited, stays marked as new file with final line count
-            ACPFileDiff(path: "/repo/B.swift", oldText: nil, newText: "a\nb\n"),
-            ACPFileDiff(path: "/repo/B.swift", oldText: "a\nb\n", newText: "a\nb\nc\nd\n"),
-            // File C: edited then reverted back to original -> excluded
-            ACPFileDiff(path: "/repo/C.swift", oldText: "same\n", newText: "changed\n"),
-            ACPFileDiff(path: "/repo/C.swift", oldText: "changed\n", newText: "same\n"),
-        ]
+    @Test func parseGitDiffNumstatZHandlesTextBinaryAndRenamedFiles() {
+        let output = [
+            "12\t3\tsrc/A.swift",
+            "-\t-\tassets/logo.png",
+            "5\t2\t",
+            "src/Old.swift",
+            "src/Renamed.swift",
+            ""
+        ].joined(separator: "\0")
 
-        let summary = summarizeSessionChanges(from: diffs)
-        #expect(summary.files.count == 2)
-        #expect(summary.files[0] == FileChangeSummary(path: "/repo/A.swift", addedLines: 2, removedLines: 1, isNewFile: false))
-        #expect(summary.files[1] == FileChangeSummary(path: "/repo/B.swift", addedLines: 4, removedLines: 0, isNewFile: true))
-        #expect(summary.totalAddedLines == 6)
-        #expect(summary.totalRemovedLines == 1)
+        let stats = parseGitDiffNumstatZ(output)
+        #expect(stats["src/A.swift"] == GitDiffLineCount(added: 12, removed: 3))
+        #expect(stats["assets/logo.png"] == GitDiffLineCount(added: 0, removed: 0))
+        #expect(stats["src/Renamed.swift"] == GitDiffLineCount(added: 5, removed: 2))
     }
 
-    @Test func summarizeSessionChangesSumsDisjointSnippetDiffs() {
-        let diffs = [
-            ACPFileDiff(path: "/repo/A.swift", oldText: "foo\n", newText: "bar\nbaz\n"),
-            ACPFileDiff(path: "/repo/A.swift", oldText: "other\n", newText: "updated\n"),
-        ]
-        let summary = summarizeSessionChanges(from: diffs)
-        #expect(summary.files == [FileChangeSummary(path: "/repo/A.swift", addedLines: 3, removedLines: 2, isNewFile: false)])
+    @Test func countLinesInFileDataHandlesTextEmptyAndBinaryData() {
+        #expect(countLinesInFileData(Data()) == 0)
+        #expect(countLinesInFileData(Data("line1\nline2\n".utf8)) == 2)
+        #expect(countLinesInFileData(Data("line1\nline2".utf8)) == 2)
+        #expect(countLinesInFileData(Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x0A, 0x0A])) == 0)
     }
 
-    @Test func completedToolDiffsIgnoresFailedAndInProgressCalls() {
-        let timeline: [TimelineItem] = [
-            .toolCall(ToolCallState(
-                toolCallId: "1",
-                name: "edit_file",
-                title: "failed",
-                kind: "edit",
-                status: .failed,
-                diffs: [ACPFileDiff(path: "/repo/Fail.swift", oldText: "a\n", newText: "b\n")],
-                outputText: nil
-            )),
-            .toolCall(ToolCallState(
-                toolCallId: "2",
-                name: "edit_file",
-                title: "pending",
-                kind: "edit",
-                status: .pending,
-                diffs: [ACPFileDiff(path: "/repo/Pending.swift", oldText: "a\n", newText: "b\n")],
-                outputText: nil
-            )),
-            .toolCall(ToolCallState(
-                toolCallId: "3",
-                name: "edit_file",
-                title: "ok",
-                kind: "edit",
-                status: .completed,
-                diffs: [ACPFileDiff(path: "/repo/Ok.swift", oldText: "a\n", newText: "b\n")],
-                outputText: nil
-            )),
-        ]
-        #expect(completedToolDiffs(from: timeline).map(\.path) == ["/repo/Ok.swift"])
+    @Test func fetchGitChangesReadsModifiedStagedUntrackedDeletedAndNonGitDirectories() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HypergravityGitChangesTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 非 Git ディレクトリは空を返す
+        let nonGit = await fetchGitChanges(at: tempDir.path)
+        #expect(nonGit.isEmpty)
+
+        // Git 初期化
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["init", "-q"], workingDirectory: tempDir.path)
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["config", "user.email", "test@example.com"], workingDirectory: tempDir.path)
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["config", "user.name", "Test"], workingDirectory: tempDir.path)
+
+        let srcDir = tempDir.appendingPathComponent("src")
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        let trackedFile = srcDir.appendingPathComponent("Tracked.swift")
+        let deletedFile = srcDir.appendingPathComponent("ToDelete.swift")
+        try "line1\nline2\nline3\n".write(to: trackedFile, atomically: true, encoding: .utf8)
+        try "old1\nold2\n".write(to: deletedFile, atomically: true, encoding: .utf8)
+
+        // 初回コミット前（unborn HEAD）: staged + untracked
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["add", "src/Tracked.swift"], workingDirectory: tempDir.path)
+        let unbornSummary = await fetchGitChanges(at: tempDir.path)
+        #expect(unbornSummary.files.count == 2)
+        #expect(unbornSummary.totalAddedLines == 5)
+        #expect(unbornSummary.totalRemovedLines == 0)
+
+        // コミット後はクリーンになる
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["add", "."], workingDirectory: tempDir.path)
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["commit", "-q", "-m", "initial"], workingDirectory: tempDir.path)
+        let cleanSummary = await fetchGitChanges(at: tempDir.path)
+        #expect(cleanSummary.isEmpty)
+
+        // 変更・削除・untracked 追加を作成し、サブディレクトリ（src/）から取得しても絶対パスが正しく解決される
+        try "line1\nchanged2\nline3\nadded4\n".write(to: trackedFile, atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(at: deletedFile)
+        let untrackedFile = srcDir.appendingPathComponent("New.swift")
+        try "new1\nnew2\nnew3\n".write(to: untrackedFile, atomically: true, encoding: .utf8)
+
+        let summary = await fetchGitChanges(at: srcDir.path)
+        let byName = Dictionary(uniqueKeysWithValues: summary.files.map { ($0.fileName, $0) })
+        #expect(byName["Tracked.swift"]?.addedLines == 2)
+        #expect(byName["Tracked.swift"]?.removedLines == 1)
+        #expect(byName["Tracked.swift"]?.isNewFile == false)
+        #expect(byName["ToDelete.swift"]?.addedLines == 0)
+        #expect(byName["ToDelete.swift"]?.removedLines == 2)
+        #expect(byName["New.swift"]?.addedLines == 3)
+        #expect(byName["New.swift"]?.removedLines == 0)
+        #expect(byName["New.swift"]?.isNewFile == true)
+        #expect(summary.totalAddedLines == 5)
+        #expect(summary.totalRemovedLines == 3)
     }
 
     @Test func usageFormattingCostAndRelativePathHelpers() {

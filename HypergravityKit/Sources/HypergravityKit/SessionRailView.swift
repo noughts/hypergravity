@@ -6,12 +6,15 @@ struct SessionRailView: View {
     let repositoryName: String?
     let skipPermissionPrompts: Bool
     var previewPullRequest: GitHubPullRequest? = nil
+    var previewChanges: SessionChangesSummary? = nil
     let onSelectConfigOption: (String, String) -> Void
 
     @State private var copiedSessionId = false
     @State private var isCommandsExpanded = false
     @State private var livePullRequest: GitHubPullRequest?
     @State private var prRefreshTrigger = 0
+    @State private var liveChanges = SessionChangesSummary(files: [])
+    @State private var changesRefreshTrigger = 0
 
     private var displayedConfigOptions: [ACPConfigOption] {
         visibleConfigOptions(session.configOptions, skipPermissionPrompts: skipPermissionPrompts)
@@ -19,6 +22,10 @@ struct SessionRailView: View {
 
     private var displayedPullRequest: GitHubPullRequest? {
         previewPullRequest ?? livePullRequest
+    }
+
+    private var displayedChanges: SessionChangesSummary {
+        previewChanges ?? liveChanges
     }
 
     private var sessionWatchIdentity: String {
@@ -36,6 +43,10 @@ struct SessionRailView: View {
 
     private var pullRequestTaskID: String {
         "\(sessionWatchIdentity)|\(completedToolCallCount)|\(prRefreshTrigger)"
+    }
+
+    private var changesTaskID: String {
+        "\(sessionWatchIdentity)|\(completedToolCallCount)|\(session.isRunning)|\(changesRefreshTrigger)"
     }
 
     private var workspaceDisplayName: String {
@@ -67,8 +78,9 @@ struct SessionRailView: View {
                 Divider()
 
                 SessionChangesSection(
-                    diffs: completedToolDiffs(from: session.timeline),
-                    cwd: session.cwd
+                    summary: displayedChanges,
+                    cwd: session.cwd,
+                    onRefresh: { changesRefreshTrigger += 1 }
                 )
 
                 Divider()
@@ -81,10 +93,15 @@ struct SessionRailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: sessionWatchIdentity) { _, _ in
             livePullRequest = nil
+            liveChanges = SessionChangesSummary(files: [])
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard previewPullRequest == nil else { return }
-            prRefreshTrigger += 1
+            if previewPullRequest == nil {
+                prRefreshTrigger += 1
+            }
+            if previewChanges == nil {
+                changesRefreshTrigger += 1
+            }
         }
         .task(id: pullRequestTaskID) {
             guard previewPullRequest == nil else { return }
@@ -97,6 +114,12 @@ struct SessionRailView: View {
                 livePullRequest = fetched
                 try? await Task.sleep(for: .seconds(15))
             }
+        }
+        .task(id: changesTaskID) {
+            guard previewChanges == nil else { return }
+            let fetched = await fetchGitChanges(at: session.cwd)
+            guard !Task.isCancelled else { return }
+            liveChanges = fetched
         }
     }
 
@@ -565,13 +588,13 @@ private struct ContextUsageBar: View {
 // MARK: - Changes Section
 
 private struct SessionChangesSection: View {
-    let diffs: [ACPFileDiff]
+    let summary: SessionChangesSummary
     let cwd: String
+    let onRefresh: () -> Void
 
     @State private var isExpanded = true
 
     var body: some View {
-        let summary = summarizeSessionChanges(from: diffs)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Changes")
@@ -643,11 +666,20 @@ private struct SessionChangesSection: View {
                                 Button("Reveal in Finder") {
                                     NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "")
                                 }
+                                Divider()
+                                Button("Refresh") {
+                                    onRefresh()
+                                }
                             }
                         }
                     }
                     .padding(.top, 2)
                 }
+            }
+        }
+        .contextMenu {
+            Button("Refresh") {
+                onRefresh()
             }
         }
     }
@@ -799,6 +831,20 @@ private func copyToPasteboard(_ text: String) {
             status: .inMergeQueue(position: 2),
             headRefName: "hypergravity/brisk-summit-ab5f"
         ),
+        previewChanges: SessionChangesSummary(files: [
+            FileChangeSummary(
+                path: "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f/HypergravityKit/Sources/HypergravityKit/ContentView.swift",
+                addedLines: 5,
+                removedLines: 2,
+                isNewFile: false
+            ),
+            FileChangeSummary(
+                path: "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f/HypergravityKit/Sources/HypergravityKit/SessionRailView.swift",
+                addedLines: 5,
+                removedLines: 0,
+                isNewFile: true
+            )
+        ]),
         onSelectConfigOption: { _, _ in }
     )
     .frame(width: 280, height: 680)
@@ -878,6 +924,7 @@ private func copyToPasteboard(_ text: String) {
         session: emptySession,
         repositoryName: nil,
         skipPermissionPrompts: false,
+        previewChanges: SessionChangesSummary(files: []),
         onSelectConfigOption: { _, _ in }
     )
     .frame(width: 280, height: 500)
