@@ -296,6 +296,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
     let status: ToolCallStatus
     let locations: [String]
     let diffs: [ACPFileDiff]
+    let images: [ACPImageContent]
     let inputText: String?
     let outputText: String?
 
@@ -307,6 +308,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         status: ToolCallStatus,
         locations: [String] = [],
         diffs: [ACPFileDiff] = [],
+        images: [ACPImageContent] = [],
         inputText: String?,
         outputText: String?
     ) {
@@ -317,6 +319,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         self.status = status
         self.locations = locations
         self.diffs = diffs
+        self.images = images
         self.inputText = inputText
         self.outputText = outputText
     }
@@ -692,6 +695,7 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
         return (path?.isEmpty == false) ? path : nil
     }
     let diffs = extractToolDiffs(from: obj)
+    let images = extractToolImages(from: obj)
 
     let inputValue = obj["rawInput"] ?? obj["args"]
     let inputText: String? = inputValue.map(formatToolArgs).flatMap { $0.isEmpty ? nil : $0 }
@@ -706,6 +710,7 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
         status: status,
         locations: locations,
         diffs: diffs,
+        images: images,
         inputText: inputText,
         outputText: outputText
     )
@@ -726,6 +731,16 @@ private nonisolated func extractToolDiffs(from obj: [String: JSONValue]) -> [ACP
             oldText: itemObj["oldText"]?.stringValue,
             newText: newText
         )
+    }
+}
+
+private nonisolated func extractToolImages(from obj: [String: JSONValue]) -> [ACPImageContent] {
+    guard let contentArray = obj["content"]?.arrayValue else { return [] }
+    return contentArray.compactMap { item -> ACPImageContent? in
+        guard case .image(let image) = parseContentBlock(from: item) else {
+            return nil
+        }
+        return image
     }
 }
 

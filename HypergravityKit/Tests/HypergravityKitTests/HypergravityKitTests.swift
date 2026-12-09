@@ -2755,4 +2755,129 @@ struct SessionRailTests {
         let reloaded = HypergravityStore(userDefaults: defaults)
         #expect(reloaded.showSessionRail == false)
     }
+
+    @Test func parseToolCallImageContentAndPreserveAcrossStatusOnlyUpdate() {
+        let pngBase64 = Data([0x89, 0x50, 0x4E, 0x47]).base64EncodedString()
+        let createJSON = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","toolCallId":"call_img","name":"read_file","status":"in_progress","kind":"read","title":"Read preview.png","content":[{"type":"content","content":{"type":"image","data":"\(pngBase64)","mimeType":"image/png","uri":"file:///tmp/preview.png"}}]}}}
+        """
+        let updateJSON = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_img","status":"completed"}}}
+        """
+
+        guard case .sessionUpdate(_, let createUpdate) = parseACPMessage(from: Data(createJSON.utf8)),
+              case .sessionUpdate(_, let completedUpdate) = parseACPMessage(from: Data(updateJSON.utf8)) else {
+            Issue.record("Expected tool_call updates")
+            return
+        }
+
+        var state = SessionState(sessionId: "s-1", cwd: "/repo")
+        state = applySessionUpdate(createUpdate, to: state)
+        state = applySessionUpdate(completedUpdate, to: state)
+
+        guard case .toolCall(let toolCall, _) = state.timeline.first else {
+            Issue.record("Expected merged toolCall item")
+            return
+        }
+        #expect(toolCall.status == .completed)
+        #expect(toolCall.images.count == 1)
+        #expect(toolCall.images.first?.mimeType == "image/png")
+        #expect(toolCall.images.first?.uri == "file:///tmp/preview.png")
+        #expect(toolCall.images.first?.filename == "preview.png")
+    }
+
+    @Test func toolCallThumbnailsExtractsImageFilesAndDeduplicates() {
+        let readWithLocation = ToolCallState(
+            toolCallId: "t-loc",
+            name: "read_file",
+            title: "Read screenshot",
+            kind: "read",
+            status: .completed,
+            locations: ["/tmp/screen.png", "/tmp/notes.swift"],
+            inputText: nil,
+            outputText: "Showing binary file of type image/png"
+        )
+        #expect(toolCallThumbnails(for: readWithLocation) == [.file(URL(filePath: "/tmp/screen.png"))])
+
+        let readWithInputPath = ToolCallState(
+            toolCallId: "t-input",
+            name: "read_file",
+            title: "File var/folders/.../RenderPreview.png",
+            kind: "read",
+            status: .completed,
+            locations: [],
+            inputText: "{\n  \"Path\" : \"/var/folders/tmp/RenderPreview.png\"\n}",
+            outputText: "Showing binary file of type image/png"
+        )
+        #expect(toolCallThumbnails(for: readWithInputPath) == [.file(URL(filePath: "/var/folders/tmp/RenderPreview.png"))])
+
+        let readWithRelativePath = ToolCallState(
+            toolCallId: "t-rel",
+            name: "read_file",
+            title: "Read logo.webp",
+            kind: "read",
+            status: .completed,
+            locations: ["assets/logo.webp"],
+            inputText: nil,
+            outputText: nil
+        )
+        #expect(
+            toolCallThumbnails(for: readWithRelativePath, cwd: "/repo")
+                == [.file(URL(filePath: "/repo/assets/logo.webp"))]
+        )
+
+        let editWithImageLocation = ToolCallState(
+            toolCallId: "t-edit",
+            name: "edit_file",
+            title: "Edit image",
+            kind: "edit",
+            status: .completed,
+            locations: ["/tmp/screen.png"],
+            inputText: nil,
+            outputText: nil
+        )
+        #expect(toolCallThumbnails(for: editWithImageLocation).isEmpty)
+
+        let failedRead = ToolCallState(
+            toolCallId: "t-fail",
+            name: "read_file",
+            title: "Read missing.png",
+            kind: "read",
+            status: .failed,
+            locations: ["/tmp/missing.png"],
+            inputText: nil,
+            outputText: "Not found"
+        )
+        #expect(toolCallThumbnails(for: failedRead).isEmpty)
+
+        let inlineImage = ACPImageContent(
+            id: "img-1",
+            data: Data([1, 2, 3]),
+            mimeType: "image/png",
+            uri: "file:///tmp/screen.png",
+            filename: "screen.png"
+        )
+        let readWithInlineAndSameLocation = ToolCallState(
+            toolCallId: "t-both",
+            name: "read_file",
+            title: "Read screen.png",
+            kind: "read",
+            status: .completed,
+            locations: ["/tmp/screen.png"],
+            images: [inlineImage],
+            inputText: nil,
+            outputText: nil
+        )
+        #expect(toolCallThumbnails(for: readWithInlineAndSameLocation) == [.inline(inlineImage)])
+
+        let grouped = toolCallGroupThumbnails(for: [readWithLocation, readWithInputPath, readWithLocation])
+        #expect(grouped == [
+            .file(URL(filePath: "/tmp/screen.png")),
+            .file(URL(filePath: "/var/folders/tmp/RenderPreview.png")),
+        ])
+
+        #expect(thumbnailDisplaySize(for: CGSize(width: 320, height: 200)) == CGSize(width: 192, height: 120))
+        #expect(thumbnailDisplaySize(for: CGSize(width: 1920, height: 1080)) == CGSize(width: 200, height: 113))
+        #expect(thumbnailDisplaySize(for: CGSize(width: 64, height: 64)) == CGSize(width: 64, height: 64))
+    }
 }
