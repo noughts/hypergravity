@@ -469,6 +469,75 @@ struct HypergravityKitTests {
         )
     }
 
+    @Test func favoriteWorkspaceHelpersNormalizeDeduplicateAndToggle() {
+        #expect(normalizeWorkspacePath(" /Users/me/repo/// ") == "/Users/me/repo")
+        #expect(normalizeWorkspacePath("/") == "/")
+        #expect(normalizeWorkspacePath("   ") == "")
+
+        let initial = normalizedFavoriteWorkspaces(["/Users/me/a/", " ", "/Users/me/b", "/Users/me/a"])
+        #expect(initial == ["/Users/me/a", "/Users/me/b"])
+
+        #expect(addFavoriteWorkspace("/Users/me/c/", to: initial) == ["/Users/me/a", "/Users/me/b", "/Users/me/c"])
+        #expect(addFavoriteWorkspace("/Users/me/a/", to: initial) == ["/Users/me/a", "/Users/me/b"])
+        #expect(addFavoriteWorkspace("   ", to: initial) == ["/Users/me/a", "/Users/me/b"])
+
+        #expect(removeFavoriteWorkspace("/Users/me/a/", from: initial) == ["/Users/me/b"])
+        #expect(removeFavoriteWorkspace("/Users/me/missing", from: initial) == ["/Users/me/a", "/Users/me/b"])
+
+        #expect(toggleFavoriteWorkspace("/Users/me/c", in: initial) == ["/Users/me/a", "/Users/me/b", "/Users/me/c"])
+        #expect(toggleFavoriteWorkspace("/Users/me/b/", in: initial) == ["/Users/me/a"])
+    }
+
+    @Test func recentWorkspaceDirectoriesExcludesFavorites() {
+        let sessions = [
+            ACPSessionSummary(sessionId: "1", cwd: "/Users/me/fav-repo/", title: "A", updatedAt: nil),
+            ACPSessionSummary(sessionId: "2", cwd: "/Users/me/other", title: "B", updatedAt: nil)
+        ]
+
+        #expect(
+            recentWorkspaceDirectories(
+                from: sessions,
+                selectedPath: "/Users/me/fav-repo",
+                excluding: ["/Users/me/fav-repo"]
+            ) == ["/Users/me/other"]
+        )
+    }
+
+    @Test @MainActor func favoriteWorkspacesPersistInUserDefaultsAndExcludeFromRecent() throws {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("hg-fav-\(UUID().uuidString)")
+        let alphaURL = tempRoot.appendingPathComponent("alpha")
+        let betaURL = tempRoot.appendingPathComponent("beta")
+        try FileManager.default.createDirectory(at: alphaURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: betaURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let alpha = alphaURL.path
+        let beta = betaURL.path
+
+        let first = HypergravityStore(userDefaults: defaults)
+        #expect(first.favoriteWorkspaces.isEmpty)
+
+        first.selectWorkspaceDirectory(alpha)
+        first.addFavoriteWorkspace("\(alpha)/")
+        first.addFavoriteWorkspace(beta)
+        #expect(first.favoriteWorkspaces == [alpha, beta])
+        #expect(!first.recentWorkspaces.contains(alpha))
+
+        let second = HypergravityStore(userDefaults: defaults)
+        #expect(second.favoriteWorkspaces == [alpha, beta])
+
+        second.toggleFavoriteWorkspace(alpha)
+        #expect(second.favoriteWorkspaces == [beta])
+        #expect(second.recentWorkspaces.contains(alpha))
+
+        let third = HypergravityStore(userDefaults: defaults)
+        #expect(third.favoriteWorkspaces == [beta])
+    }
+
     @Test func worktreePureHelpersFormatNamesPathsAndManagedCheck() {
         let name = makeWorktreeName(seed: 0x0012_3456)
         #expect(name == "gold-grove-1234")
