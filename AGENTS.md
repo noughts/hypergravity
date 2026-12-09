@@ -70,3 +70,7 @@ UI を変更したときは、ユニットテストに加えて以下の方法�
   - `agent-desktop list-windows --app Hypergravity` で検証用ウインドウの `--window-id`（と PID）を特定し、以降の操作は必ず `--window-id <id>` を指定して既存ウインドウに触れないようにする。
   - `agent-desktop snapshot --window-id <id> -i --compact` で `@ref` を取得し、`agent-desktop click <@ref>` で操作、`agent-desktop screenshot --window-id <id> <output.png>` で実際の画面を目視確認する。
   - 検証後は、テストで変更した `UserDefaults` などの状態を元に戻し、検証用に起動したプロセスを終了する。
+
+## 用語
+
+- **agy**: Antigravity CLI を指す。
