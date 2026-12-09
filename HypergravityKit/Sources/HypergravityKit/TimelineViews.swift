@@ -374,13 +374,29 @@ private struct ThoughtBlockView: View {
     let text: String
     let timestamp: Date?
     let strategy: ThoughtTranslationStrategy
+    let cache: ThoughtTranslationCache
     /// 行の原文 → Translation による訳文。
-    @State private var translations: [String: AttributedString] = [:]
+    @State private var translations: [String: AttributedString]
     @State private var showsOriginal = false
     /// 翻訳を実行する設定。nil の間は `.translationTask` が動かない。
     @State private var translationConfiguration: TranslationSession.Configuration?
     /// 言語データが未ダウンロードのとき、ボタンで始める翻訳の設定。
     @State private var pendingConfiguration: TranslationSession.Configuration?
+
+    init(
+        text: String,
+        timestamp: Date?,
+        strategy: ThoughtTranslationStrategy,
+        cache: ThoughtTranslationCache = .shared
+    ) {
+        self.text = text
+        self.timestamp = timestamp
+        self.strategy = strategy
+        self.cache = cache
+        _translations = State(
+            initialValue: cache.translations(for: text, strategy: strategy, target: systemLanguage()) ?? [:]
+        )
+    }
 
     private var hasTranslation: Bool { !translations.isEmpty }
 
@@ -430,6 +446,10 @@ private struct ThoughtBlockView: View {
     private func prepareTranslation() async {
         guard !hasTranslation else { return }
         let target = systemLanguage()
+        if let cached = cache.translations(for: text, strategy: strategy, target: target) {
+            translations = cached
+            return
+        }
         guard let source = thoughtSourceLanguage(text, differentFrom: target) else { return }
         let configuration = TranslationSession.Configuration(
             source: source, target: target, preferredStrategy: strategy.sessionStrategy
@@ -450,6 +470,9 @@ private struct ThoughtBlockView: View {
             guard !Task.isCancelled else { return }
             translated[line] = try? await session.translate(translationSource(line)).attributedTargetText
         }
+        guard !translated.isEmpty else { return }
+        let target = translationConfiguration?.target ?? systemLanguage()
+        cache.store(translated, for: text, strategy: strategy, target: target)
         translations = translated
     }
 }
