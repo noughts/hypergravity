@@ -1106,7 +1106,7 @@ struct HypergravityKitTests {
         try await client.deleteConversation(sessionId: "00000000-0000-0000-0000-000000000000")
     }
 
-    @Test @MainActor func setSessionErrorForUnloadedSessionPreservesReadyConnection() {
+    @Test @MainActor func setSessionErrorForUnloadedSessionPreservesReadyConnection() async {
         let store = HypergravityStore()
         let readyState = ConnectionState.ready(
             serverName: "Antigravity ACP Server",
@@ -1117,19 +1117,37 @@ struct HypergravityKitTests {
         store.connectionState = readyState
         #expect(store.supportsCloseSession == true)
 
-        // When on draft (no active session), error surfaces on draftErrorMessage without disconnecting
+        // When on draft (no active session), error surfaces transiently without disconnecting
         store.setSessionError("Delete failed", for: "unloaded-session")
         #expect(store.connectionState == readyState)
-        #expect(store.draftErrorMessage == "Delete failed")
+        #expect(store.activeErrorMessage == "Delete failed")
 
-        // When viewing another active session, error surfaces on the active session without disconnecting
-        store.draftErrorMessage = nil
+        // When viewing another active session, error surfaces transiently without mutating the active session's state
+        store.transientErrorMessage = nil
         store.loadedSessions["active-session"] = SessionState(sessionId: "active-session", cwd: "/tmp")
         store.activeSessionId = "active-session"
         store.setSessionError("Delete failed again", for: "unloaded-session")
         #expect(store.connectionState == readyState)
-        #expect(store.loadedSessions["active-session"]?.errorMessage == "Delete failed again")
-        #expect(store.draftErrorMessage == nil)
+        #expect(store.activeErrorMessage == "Delete failed again")
+        #expect(store.loadedSessions["active-session"]?.errorMessage == nil)
+
+        // Switching sessions clears the transient error instead of keeping it stuck on the session
+        await store.selectSession(ACPSessionSummary(sessionId: "active-session", cwd: "/tmp", title: "Active", updatedAt: nil))
+        #expect(store.activeErrorMessage == nil)
+        #expect(store.loadedSessions["active-session"]?.errorMessage == nil)
+    }
+
+    @Test @MainActor func setSessionErrorForInactiveLoadedSessionDoesNotLeakToActiveSession() {
+        let store = HypergravityStore()
+        store.loadedSessions["session-a"] = SessionState(sessionId: "session-a", cwd: "/tmp")
+        store.loadedSessions["session-b"] = SessionState(sessionId: "session-b", cwd: "/tmp")
+        store.activeSessionId = "session-a"
+
+        store.setSessionError("Session not found: session-b", for: "session-b")
+
+        #expect(store.loadedSessions["session-b"]?.errorMessage == "Session not found: session-b")
+        #expect(store.loadedSessions["session-a"]?.errorMessage == nil)
+        #expect(store.activeErrorMessage == nil)
     }
 
     @Test func buildAndEncodePromptContentBlocksWithImages() {

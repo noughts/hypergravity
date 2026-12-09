@@ -423,7 +423,7 @@ struct ContentView: View {
                 Divider()
                 composerArea(
                     isRunning: session.isRunning,
-                    errorMessage: session.errorMessage
+                    errorMessage: store.activeErrorMessage
                 )
             } else {
                 newSessionView
@@ -497,7 +497,7 @@ struct ContentView: View {
 
             composerArea(
                 isRunning: false,
-                errorMessage: store.draftErrorMessage
+                errorMessage: store.activeErrorMessage
             )
         }
         .task(id: store.isConnected) {
