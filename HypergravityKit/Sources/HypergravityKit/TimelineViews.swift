@@ -106,6 +106,8 @@ private struct AgentMessageView: View {
 
     /// 開く前に確認を求めているリンク
     @State private var pendingLinkURL: URL?
+    /// Quick Look でプレビュー表示中のローカルファイル
+    @State private var previewURL: URL?
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -162,12 +164,21 @@ private struct AgentMessageView: View {
             TimelineTimestampText(timestamp: timestamp)
                 .padding(.top, 2)
         }
-        // ACP の "Rendering Agent Content" に従い、http(s) 以外のリンクは開く前に行き先を見せて確認する
+        // http(s) はそのまま開き、読み取り可能なローカルファイルは Quick Look でプレビューする。
+        // それ以外のスキームや開けないファイルは ACP の "Rendering Agent Content" に従い確認する。
         .environment(\.openURL, OpenURLAction { url in
-            guard requiresLinkConfirmation(url) else { return .systemAction }
-            pendingLinkURL = url
-            return .handled
+            switch timelineLinkAction(for: url) {
+            case .system:
+                return .systemAction
+            case .quickLook(let fileURL):
+                previewURL = fileURL
+                return .handled
+            case .confirm(let targetURL):
+                pendingLinkURL = targetURL
+                return .handled
+            }
         })
+        .quickLookPreview($previewURL)
         .confirmationDialog(
             "Open this link?",
             isPresented: Binding(
@@ -239,7 +250,7 @@ private struct MarkdownListView: View {
     }
 }
 
-/// Markdown の `![alt](url)` を画像として表示する。クリックすると本文中のリンクと同じく確認のうえ開く
+/// Markdown の `![alt](url)` を画像として表示する。クリックすると本文中のリンクと同じく Quick Look または確認のうえ開く
 private struct MarkdownImageView: View {
     let alt: String
     let url: URL
@@ -1457,9 +1468,33 @@ private nonisolated func strongDelimiterPairs(in characters: [Character]) -> [(o
     return pairs
 }
 
-/// ACP の "Rendering Agent Content" に従い、http(s) 以外のリンクは開く前にユーザーの確認が要る
-nonisolated func requiresLinkConfirmation(_ url: URL) -> Bool {
-    !["http", "https"].contains(url.scheme?.lowercased())
+nonisolated enum TimelineLinkAction: Equatable, Sendable {
+    case system
+    case quickLook(URL)
+    case confirm(URL)
+}
+
+/// タイムライン上のリンクをクリックしたときの処理を決める。
+/// http(s) はシステムに任せ、読み取り可能なローカルファイルはフラグメント等を除いたパスで Quick Look 表示する。
+/// それ以外は ACP の "Rendering Agent Content" に従い開く前にユーザーの確認を求める。
+nonisolated func timelineLinkAction(
+    for url: URL,
+    isReadableFile: (URL) -> Bool = isReadableLocalFile
+) -> TimelineLinkAction {
+    if ["http", "https"].contains(url.scheme?.lowercased()) {
+        return .system
+    }
+    if let fileURL = normalizedLocalFileURL(for: url), isReadableFile(fileURL) {
+        return .quickLook(fileURL)
+    }
+    return .confirm(url)
+}
+
+private nonisolated func normalizedLocalFileURL(for url: URL) -> URL? {
+    guard url.isFileURL else { return nil }
+    let path = url.path(percentEncoded: false)
+    guard !path.isEmpty else { return nil }
+    return URL(filePath: path)
 }
 
 private nonisolated func isThematicBreak(_ line: String) -> Bool {

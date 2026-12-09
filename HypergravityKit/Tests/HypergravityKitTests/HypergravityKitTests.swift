@@ -475,12 +475,34 @@ struct HypergravityKitTests {
         #expect(parseMarkdownImageLine("  ![a](file:///tmp/a.png)  ")?.url == URL(string: "file:///tmp/a.png"))
     }
 
-    @Test func requiresLinkConfirmationForEverySchemeExceptHTTP() {
-        #expect(!requiresLinkConfirmation(URL(string: "https://example.com")!))
-        #expect(!requiresLinkConfirmation(URL(string: "HTTP://example.com")!))
-        #expect(requiresLinkConfirmation(URL(filePath: "/var/folders/T/a.png")))
-        #expect(requiresLinkConfirmation(URL(string: "x-apple.systempreferences:com.apple.preference")!))
-        #expect(requiresLinkConfirmation(URL(string: "relative/path")!))
+    @Test func timelineLinkActionOpensReadableLocalFilesWithQuickLookAndConfirmsOthers() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-link-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let imageFile = tempDir.appending(path: "cozy cat.jpg")
+        try Data("img".utf8).write(to: imageFile)
+        let sourceFile = tempDir.appending(path: "TimelineViews.swift")
+        try Data("let x = 1".utf8).write(to: sourceFile)
+
+        // http(s) はシステムに任せる
+        #expect(timelineLinkAction(for: URL(string: "https://example.com")!) == .system)
+        #expect(timelineLinkAction(for: URL(string: "HTTP://example.com")!) == .system)
+
+        // 読み取り可能なローカルファイルは Quick Look で開く（スペースや行番号フラグメント付きも正規化される）
+        #expect(timelineLinkAction(for: imageFile) == .quickLook(URL(filePath: imageFile.path(percentEncoded: false))))
+        let fragmentURL = URL(string: "\(sourceFile.absoluteString)#L10-L20")!
+        #expect(timelineLinkAction(for: fragmentURL) == .quickLook(URL(filePath: sourceFile.path(percentEncoded: false))))
+
+        // ディレクトリ・存在しないファイル・その他スキーム・相対パスは確認ダイアログ
+        #expect(timelineLinkAction(for: tempDir) == .confirm(tempDir))
+        let missingFile = tempDir.appending(path: "missing.png")
+        #expect(timelineLinkAction(for: missingFile) == .confirm(missingFile))
+        let prefsURL = URL(string: "x-apple.systempreferences:com.apple.preference")!
+        #expect(timelineLinkAction(for: prefsURL) == .confirm(prefsURL))
+        let relativeURL = URL(string: "relative/path")!
+        #expect(timelineLinkAction(for: relativeURL) == .confirm(relativeURL))
     }
 
     @Test func recentWorkspaceDirectoriesDeduplicatesAndPreservesOrder() {
