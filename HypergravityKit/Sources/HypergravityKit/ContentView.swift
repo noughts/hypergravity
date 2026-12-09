@@ -338,10 +338,8 @@ struct ContentView: View {
                 }
                 Divider()
                 composerArea(
-                    configOptions: session.configOptions,
                     isRunning: session.isRunning,
-                    errorMessage: session.errorMessage,
-                    showWorkspacePicker: false
+                    errorMessage: session.errorMessage
                 )
             } else {
                 newSessionView
@@ -366,7 +364,7 @@ struct ContentView: View {
 
             Divider()
 
-            VStack {
+            VStack(spacing: 12) {
                 Spacer()
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -406,20 +404,31 @@ struct ContentView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
                 )
-                .padding(.horizontal, 16)
-                .padding(.vertical, 16)
+
+                NewSessionOptionsCard(
+                    useWorktree: $store.useWorktreeForNewSession,
+                    canCreateWorktree: store.canCreateWorktreeForSelectedWorkspace,
+                    configOptions: visibleConfigOptions(
+                        store.draftConfigOptions,
+                        skipPermissionPrompts: store.skipPermissionPrompts
+                    )
+                ) { configId, value in
+                    store.setConfigOption(configId: configId, value: value)
+                }
+                .frame(maxWidth: 340)
+                .fixedSize(horizontal: false, vertical: true)
 
                 Spacer()
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider()
 
             composerArea(
-                configOptions: store.draftConfigOptions,
                 isRunning: false,
-                errorMessage: store.draftErrorMessage,
-                showWorkspacePicker: true
+                errorMessage: store.draftErrorMessage
             )
         }
         .task(id: store.isConnected) {
@@ -612,10 +621,8 @@ struct ContentView: View {
     }
 
     private func composerArea(
-        configOptions: [ACPConfigOption],
         isRunning: Bool,
-        errorMessage: String?,
-        showWorkspacePicker: Bool
+        errorMessage: String?
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let errorMessage {
@@ -735,66 +742,6 @@ struct ContentView: View {
                     .help("Send Prompt")
                 }
             }
-
-            let displayedConfigOptions = visibleConfigOptions(
-                configOptions,
-                skipPermissionPrompts: store.skipPermissionPrompts
-            )
-
-            if showWorkspacePicker || !displayedConfigOptions.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        if showWorkspacePicker {
-                            Button {
-                                store.chooseWorkspaceFolder()
-                            } label: {
-                                Label(
-                                    URL(fileURLWithPath: store.selectedWorkspacePath).lastPathComponent,
-                                    systemImage: "folder"
-                                )
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help(store.selectedWorkspacePath)
-
-                            Toggle(isOn: $store.useWorktreeForNewSession) {
-                                Text("Worktree")
-                                    .font(.callout)
-                                    .foregroundStyle(store.canCreateWorktreeForSelectedWorkspace ? .secondary : .tertiary)
-                            }
-                            .toggleStyle(.checkbox)
-                            .disabled(!store.canCreateWorktreeForSelectedWorkspace)
-                            .help(
-                                store.canCreateWorktreeForSelectedWorkspace
-                                    ? LocalizedStringKey("Create an isolated Git worktree for this session")
-                                    : LocalizedStringKey("Select a Git repository to create a worktree")
-                            )
-                        }
-
-                        ForEach(displayedConfigOptions) { option in
-                            Menu {
-                                ForEach(option.options) { choice in
-                                    Button {
-                                        store.setConfigOption(configId: option.id, value: choice.value)
-                                    } label: {
-                                        if choice.value == option.currentValue {
-                                            Label(choice.name, systemImage: "checkmark")
-                                        } else {
-                                            Text(choice.name)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Text("\(option.name): \(currentOptionLabel(option))")
-                                    .font(.callout)
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                        }
-                    }
-                }
-            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -881,9 +828,50 @@ struct ContentView: View {
             images: store.supportsImagePrompt ? store.composerImages : []
         )
     }
+}
 
-    private func currentOptionLabel(_ option: ACPConfigOption) -> String {
-        option.options.first(where: { $0.value == option.currentValue })?.name ?? option.currentValue
+private struct NewSessionOptionsCard: View {
+    @Binding var useWorktree: Bool
+    let canCreateWorktree: Bool
+    let configOptions: [ACPConfigOption]
+    let onSelectConfigOption: (String, String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.callout)
+                    .foregroundStyle(canCreateWorktree ? .secondary : .tertiary)
+                    .frame(width: 16, alignment: .center)
+                Text("Worktree")
+                    .font(.callout)
+                    .foregroundStyle(canCreateWorktree ? .secondary : .tertiary)
+                Spacer(minLength: 8)
+                Toggle("Worktree", isOn: $useWorktree)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(!canCreateWorktree)
+            }
+            .help(
+                canCreateWorktree
+                    ? LocalizedStringKey("Create an isolated Git worktree for this session")
+                    : LocalizedStringKey("Select a Git repository to create a worktree")
+            )
+
+            ForEach(configOptions) { option in
+                ConfigOptionRow(option: option) { value in
+                    onSelectConfigOption(option.id, value)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+        )
     }
 }
 
