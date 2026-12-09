@@ -533,47 +533,11 @@ struct ContentView: View {
 
     private func sessionHeader(session: SessionState) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text(session.title)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-                    if let branch = session.gitBranch {
-                        Label(branch, systemImage: "arrow.triangle.branch")
-                            .font(.subheadline.monospaced())
-                            .foregroundStyle(session.isWorktree ? Color.accentColor : Color.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                (session.isWorktree ? Color.accentColor : Color.primary).opacity(0.08),
-                                in: Capsule()
-                            )
-                            .lineLimit(1)
-                            .help(
-                                session.isWorktree
-                                    ? LocalizedStringKey("Git worktree branch: \(branch)")
-                                    : LocalizedStringKey("Git branch: \(branch)")
-                            )
-                    }
-                }
-                Text(abbreviateHomePath(session.cwd))
-                    .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(session.cwd)
-            }
+            Text(session.title)
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
 
             Spacer(minLength: 0)
-
-            if !store.showSessionRail, let usage = session.usage, usage.size > 0 {
-                Text(formatTokenUsage(usage))
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.primary.opacity(0.05), in: Capsule())
-            }
 
             if store.isLoadingSession {
                 ProgressView()
