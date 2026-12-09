@@ -10,7 +10,7 @@ struct TimelineItemView: View {
         case .agentMessage(_, let text, let timestamp):
             AgentMessageView(text: text, timestamp: timestamp)
         case .agentThought(_, let text, let timestamp):
-            ThoughtDisclosureView(text: text, timestamp: timestamp)
+            ThoughtBlockView(text: text, timestamp: timestamp)
         case .toolCall(let state, let timestamp):
             ToolCallCardView(toolCall: state, timestamp: timestamp)
         case .plan(_, let entries, let timestamp):
@@ -314,62 +314,40 @@ private struct MarkdownTableView: View {
     }
 }
 
-private struct ThoughtDisclosureView: View {
+private struct ThoughtBlockView: View {
     let text: String
     let timestamp: Date?
-    @State private var isExpanded = false
     /// 段落の原文 → オンデバイスモデルによる訳文。
     @State private var translations: [String: String] = [:]
     @State private var showsOriginal = false
 
     private var hasTranslation: Bool { !translations.isEmpty }
 
-    var body: some View {
-        let displayText = translatedThought(
-            thoughtParagraphs(text),
-            translations: showsOriginal ? [:] : translations
-        )
-        let headerTitle = thoughtHeaderTitle(
-            displayText,
-            isExpanded: isExpanded,
-            fallback: String(localized: "Thinking")
-        )
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                isExpanded.toggle()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 12)
-                    Label(headerTitle, systemImage: "brain")
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 0)
-                    TimelineTimestampText(timestamp: timestamp)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+    private var displayText: String {
+        translatedThought(thoughtParagraphs(text), translations: showsOriginal ? [:] : translations)
+    }
 
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(displayText)
-                        .lineSpacing(3)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if hasTranslation {
-                        Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
-                            showsOriginal.toggle()
-                        }
-                        .buttonStyle(.link)
-                        .font(.caption)
-                    }
-                }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Label("Thinking", systemImage: "brain")
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                TimelineTimestampText(timestamp: timestamp)
+            }
+
+            inlineMarkdownText(displayText)
+                .lineSpacing(3)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 2)
+            if hasTranslation {
+                Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
+                    showsOriginal.toggle()
+                }
+                .buttonStyle(.link)
+                .font(.caption)
             }
         }
         .padding(.horizontal, 10)
