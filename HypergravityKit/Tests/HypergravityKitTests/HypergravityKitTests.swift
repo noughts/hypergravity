@@ -2457,37 +2457,64 @@ struct HypergravityKitTests {
 
         await store.loadModelConfigOptionsIfNeeded()
 
-        store.defaultModel = "gemini-4-neon"
-        let neonChoices = store.availableThoughtLevelConfigOption?.options.map(\.value) ?? []
-        #expect(neonChoices == ["low", "medium", "high", "xhigh"])
+        let modelChoices = store.availableModelConfigOption?.options.map(\.value) ?? []
+        #expect(!modelChoices.isEmpty)
 
-        store.defaultThoughtLevel = "xhigh"
-        store.defaultModel = "gemini-4-carbon"
-        let carbonChoices = store.availableThoughtLevelConfigOption?.options.map(\.value) ?? []
-        #expect(carbonChoices == ["low", "medium", "high"])
+        var thoughtChoicesByModel: [String: [String]] = [:]
+        for modelId in modelChoices {
+            store.defaultModel = modelId
+            thoughtChoicesByModel[modelId] = store.availableThoughtLevelConfigOption?.options.map(\.value) ?? []
+        }
+
+        // Find a pair of models where widerModel supports a thought_level value that narrowerModel does not
+        var pair: (wider: String, narrower: String, incompatible: String, shared: String?)?
+        for wider in modelChoices {
+            let widerChoices = thoughtChoicesByModel[wider] ?? []
+            guard !widerChoices.isEmpty else { continue }
+            for narrower in modelChoices where narrower != wider {
+                let narrowerChoices = thoughtChoicesByModel[narrower] ?? []
+                guard !narrowerChoices.isEmpty else { continue }
+                let narrowerSet = Set(narrowerChoices)
+                if let incompatible = widerChoices.first(where: { !narrowerSet.contains($0) }) {
+                    let shared = widerChoices.first(where: { narrowerSet.contains($0) })
+                    pair = (wider: wider, narrower: narrower, incompatible: incompatible, shared: shared)
+                    break
+                }
+            }
+            if pair != nil { break }
+        }
+
+        let matched = try #require(pair, "Expected agy to expose models with differing thought_level choices")
+        let widerChoices = try #require(thoughtChoicesByModel[matched.wider])
+        let narrowerChoices = try #require(thoughtChoicesByModel[matched.narrower])
+
+        store.defaultModel = matched.wider
+        #expect(store.availableThoughtLevelConfigOption?.options.map(\.value) == widerChoices)
+
+        store.defaultThoughtLevel = matched.incompatible
+        store.defaultModel = matched.narrower
+        #expect(store.availableThoughtLevelConfigOption?.options.map(\.value) == narrowerChoices)
         #expect(store.defaultThoughtLevel == nil)
 
-        store.defaultThoughtLevel = "medium"
-        store.defaultModel = "gemini-3.1-pro"
-        let proChoices = store.availableThoughtLevelConfigOption?.options.map(\.value) ?? []
-        #expect(proChoices == ["low", "high"])
-        #expect(store.defaultThoughtLevel == nil)
-
-        store.defaultThoughtLevel = "high"
-        store.defaultModel = "gemini-4-neon"
-        #expect(store.defaultThoughtLevel == "high")
-        #expect(store.availableThoughtLevelConfigOption?.options.map(\.value) == ["low", "medium", "high", "xhigh"])
+        if let shared = matched.shared {
+            store.defaultThoughtLevel = shared
+            store.defaultModel = matched.wider
+            #expect(store.defaultThoughtLevel == shared)
+            #expect(store.availableThoughtLevelConfigOption?.options.map(\.value) == widerChoices)
+        } else {
+            store.defaultModel = matched.wider
+        }
 
         // New session draft also reflects per-model thought_level options and updates on model switch
         store.startNewSessionDraft()
-        #expect(configOption(matchingCategory: "thought_level", in: store.draftConfigOptions)?.options.map(\.value) == ["low", "medium", "high", "xhigh"])
-        store.setConfigOption(configId: "thought_level", value: "xhigh")
-        #expect(configValues(of: store.draftConfigOptions)["thought_level"] == "xhigh")
+        #expect(configOption(matchingCategory: "thought_level", in: store.draftConfigOptions)?.options.map(\.value) == widerChoices)
+        store.setConfigOption(configId: "thought_level", value: matched.incompatible)
+        #expect(configValues(of: store.draftConfigOptions)["thought_level"] == matched.incompatible)
 
-        store.setConfigOption(configId: "model", value: "gemini-3.1-pro")
+        store.setConfigOption(configId: "model", value: matched.narrower)
         let draftThought = configOption(matchingCategory: "thought_level", in: store.draftConfigOptions)
-        #expect(draftThought?.options.map(\.value) == ["low", "high"])
-        #expect(draftThought?.currentValue != "xhigh")
+        #expect(draftThought?.options.map(\.value) == narrowerChoices)
+        #expect(draftThought?.currentValue != matched.incompatible)
     }
 }
 

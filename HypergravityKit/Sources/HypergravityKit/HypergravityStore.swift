@@ -116,6 +116,7 @@ final class HypergravityStore {
     private var activePromptTasks: [String: Task<Void, Never>] = [:]
     private var workspaceInspectionTask: Task<Void, Never>?
     private var modelConfigOptionsTask: Task<Void, Never>?
+    private var sessionsRefreshTask: Task<Void, Never>?
     private var terminationObserver: NSObjectProtocol?
     private var cachedSlashCommands: [ACPSlashCommand] = []
     private var cachedConfigOptions: [ACPConfigOption] = []
@@ -400,6 +401,8 @@ final class HypergravityStore {
         workspaceInspectionTask = nil
         modelConfigOptionsTask?.cancel()
         modelConfigOptionsTask = nil
+        sessionsRefreshTask?.cancel()
+        sessionsRefreshTask = nil
         loadedSessions.removeAll()
         loadingSessionIds.removeAll()
         activeSessionId = nil
@@ -425,31 +428,45 @@ final class HypergravityStore {
         guard let client else { return }
         sessionsRefreshGeneration &+= 1
         let generation = sessionsRefreshGeneration
-        do {
-            let listed = try await client.listSessions()
-            guard generation == sessionsRefreshGeneration else { return }
-            let reconciled = reconcileSessionSummaries(
-                listed: listed,
-                pendingIds: pendingSessionListIds,
-                loadedSessions: loadedSessions,
-                deletedIds: deletedSessionIds
-            )
-            sessions = reconciled.sessions
-            pendingSessionListIds = reconciled.remainingPendingIds
-            archivedSessionIds = prunedArchivedSessionIds(archivedSessionIds, validSessions: reconciled.sessions)
-            let prunedPullRequests = prunedPullRequestsByCwd(
-                pullRequestsByCwd,
-                validSessions: reconciled.sessions,
-                activeSessionCwd: activeSession?.cwd
-            )
-            if pullRequestsByCwd != prunedPullRequests {
-                pullRequestsByCwd = prunedPullRequests
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let listed = try await client.listSessions()
+                guard generation == self.sessionsRefreshGeneration, !Task.isCancelled else { return }
+                let reconciled = reconcileSessionSummaries(
+                    listed: listed,
+                    pendingIds: self.pendingSessionListIds,
+                    loadedSessions: self.loadedSessions,
+                    deletedIds: self.deletedSessionIds
+                )
+                self.sessions = reconciled.sessions
+                self.pendingSessionListIds = reconciled.remainingPendingIds
+                self.archivedSessionIds = prunedArchivedSessionIds(self.archivedSessionIds, validSessions: reconciled.sessions)
+                let prunedPullRequests = prunedPullRequestsByCwd(
+                    self.pullRequestsByCwd,
+                    validSessions: reconciled.sessions,
+                    activeSessionCwd: self.activeSession?.cwd
+                )
+                if self.pullRequestsByCwd != prunedPullRequests {
+                    self.pullRequestsByCwd = prunedPullRequests
+                }
+                await self.resolveSessionWorkspaceRoots(for: self.sessions)
+            } catch where isAuthenticationRequiredError(error) {
+                guard generation == self.sessionsRefreshGeneration else { return }
+                self.connectionState = .failed(error.localizedDescription)
+            } catch {
+                // Keep existing sessions if refresh transiently fails
             }
-            await resolveSessionWorkspaceRoots(for: sessions)
-        } catch where isAuthenticationRequiredError(error) {
-            connectionState = .failed(error.localizedDescription)
-        } catch {
-            // Keep existing sessions if refresh transiently fails
+        }
+        sessionsRefreshTask = task
+        var awaitedTask = task
+        await awaitedTask.value
+        while let latest = sessionsRefreshTask, latest != awaitedTask {
+            awaitedTask = latest
+            await awaitedTask.value
+        }
+        if sessionsRefreshTask == awaitedTask {
+            sessionsRefreshTask = nil
         }
     }
 
