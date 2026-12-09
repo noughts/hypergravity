@@ -92,13 +92,11 @@ nonisolated struct TimelineScrollState: Equatable, Sendable {
         TimelineScrollState()
     }
 
-    func shouldFollowContentGrowth(
-        from oldMetrics: TimelineScrollMetrics,
-        to newMetrics: TimelineScrollMetrics
+    func shouldFollowContentHeightGrowth(
+        from oldHeight: Double,
+        to newHeight: Double
     ) -> Bool {
-        isPinnedToBottom
-            && newMetrics.contentHeight > oldMetrics.contentHeight + 0.5
-            && !newMetrics.isAtBottom(threshold: 1)
+        isPinnedToBottom && oldHeight > 0 && newHeight > oldHeight + 0.5
     }
 }
 
@@ -146,7 +144,7 @@ struct TimelineScrollView: View {
         tracker.followScrollTask = Task {
             await Task.yield()
             tracker.followScrollTask = nil
-            guard !Task.isCancelled, tracker.state.isPinnedToBottom else { return }
+            guard !Task.isCancelled, tracker.state.isPinnedToBottom, !tracker.isUserScrolling else { return }
             proxy.scrollTo("bottom-anchor", anchor: .bottom)
         }
     }
@@ -192,31 +190,33 @@ struct TimelineScrollView: View {
                         .id("bottom-anchor")
                 }
                 .padding(16)
+                .onGeometryChange(for: Double.self) { geometry in
+                    Double(geometry.size.height)
+                } action: { oldHeight, newHeight in
+                    if !tracker.isUserScrolling
+                        && tracker.state.shouldFollowContentHeightGrowth(from: oldHeight, to: newHeight)
+                    {
+                        scheduleFollowScrollToBottom(using: proxy)
+                    }
+                }
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .onScrollPhaseChange { _, newPhase, context in
-                let userScrolling = newPhase == .interacting || newPhase == .decelerating
-                tracker.isUserScrolling = userScrolling
+            .onScrollPhaseChange { oldPhase, newPhase, context in
+                let wasUserScrolling = oldPhase == .interacting || oldPhase == .decelerating
+                let isUserScrolling = newPhase == .interacting || newPhase == .decelerating
+                tracker.isUserScrolling = isUserScrolling
                 let metrics = TimelineScrollMetrics(
                     visibleMinY: Double(context.geometry.visibleRect.minY),
                     visibleMaxY: Double(context.geometry.visibleRect.maxY),
                     contentHeight: Double(context.geometry.contentSize.height),
                     bottomInset: Double(context.geometry.contentInsets.bottom)
                 )
-                updateScrollState(tracker.state.updatingScrollMetrics(metrics, isUserScrolling: userScrolling))
-            }
-            .onScrollGeometryChange(for: TimelineScrollMetrics.self) { geometry in
-                TimelineScrollMetrics(
-                    visibleMinY: Double(geometry.visibleRect.minY),
-                    visibleMaxY: Double(geometry.visibleRect.maxY),
-                    contentHeight: Double(geometry.contentSize.height),
-                    bottomInset: Double(geometry.contentInsets.bottom)
+                updateScrollState(
+                    tracker.state.updatingScrollMetrics(
+                        metrics,
+                        isUserScrolling: isUserScrolling || wasUserScrolling
+                    )
                 )
-            } action: { oldMetrics, newMetrics in
-                updateScrollState(tracker.state.updatingScrollMetrics(newMetrics, isUserScrolling: tracker.isUserScrolling))
-                if tracker.state.shouldFollowContentGrowth(from: oldMetrics, to: newMetrics) {
-                    scheduleFollowScrollToBottom(using: proxy)
-                }
             }
             .task(id: session.timeline.last) {
                 guard let newLast = session.timeline.last else { return }
@@ -228,7 +228,7 @@ struct TimelineScrollView: View {
                 }
                 let result = tracker.state.receivingTimelineUpdate(isUserMessage: isUserMessage)
                 updateScrollState(result.state)
-                if result.shouldScrollToBottom {
+                if result.shouldScrollToBottom && (isUserMessage || !tracker.isUserScrolling) {
                     tracker.followScrollTask?.cancel()
                     tracker.followScrollTask = nil
                     if isUserMessage {

@@ -160,14 +160,13 @@ struct TimelineScrollTests {
         #expect(metrics.isAtBottom())
     }
 
-    @Test func followsContentGrowthOnlyWhenPinned() {
-        let before = TimelineScrollMetrics(visibleMinY: 500, visibleMaxY: 1000, contentHeight: 1000, bottomInset: 0)
-        let after = TimelineScrollMetrics(visibleMinY: 500, visibleMaxY: 1000, contentHeight: 1180, bottomInset: 0)
-
+    @Test func followsContentHeightGrowthOnlyWhenPinned() {
         let pinned = TimelineScrollState(isPinnedToBottom: true, hasUnreadMessages: false, scrollAnchorMinY: 500)
-        #expect(pinned.shouldFollowContentGrowth(from: before, to: after))
+        #expect(pinned.shouldFollowContentHeightGrowth(from: 1000, to: 1180))
+        #expect(!pinned.shouldFollowContentHeightGrowth(from: 0, to: 1180))
+        #expect(!pinned.shouldFollowContentHeightGrowth(from: 1000, to: 1000.2))
 
         let unpinned = TimelineScrollState(isPinnedToBottom: false, hasUnreadMessages: false, scrollAnchorMinY: 200)
-        #expect(!unpinned.shouldFollowContentGrowth(from: before, to: after))
+        #expect(!unpinned.shouldFollowContentHeightGrowth(from: 1000, to: 1180))
     }
 }
