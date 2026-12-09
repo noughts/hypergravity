@@ -466,6 +466,30 @@ struct HypergravityKitTests {
         #expect(String(applyingUnparsedStrongEmphasis(parsed).characters) == source)
     }
 
+    @Test func containsInlineCodeDetectsCodeRunsOnly() {
+        #expect(containsInlineCode(inlineMarkdown("plain text **bold** [link](https://example.com)")) == false)
+        #expect(containsInlineCode(inlineMarkdown("use `TimelineScrollView` here")) == true)
+        #expect(containsInlineCode(inlineMarkdown("bold **`@Generable`** code")) == true)
+    }
+
+    @Test func inlineCodeBackgroundRectsMergesAdjacentCodeRunsAndPadsEachGroup() {
+        let runs: [(rect: CGRect, isCode: Bool)] = [
+            (CGRect(x: 0, y: 0, width: 30, height: 14), false),
+            (CGRect(x: 34, y: 0, width: 40, height: 14), true),
+            (CGRect(x: 74, y: 1, width: 20, height: 12), true),
+            (CGRect(x: 98, y: 0, width: 10, height: 14), false),
+            (CGRect(x: 112, y: 0, width: 25, height: 14), true),
+        ]
+
+        let rects = inlineCodeBackgroundRects(from: runs, horizontalPadding: 3, verticalPadding: 1)
+        #expect(rects == [
+            CGRect(x: 31, y: -1, width: 66, height: 16),
+            CGRect(x: 109, y: -1, width: 31, height: 16),
+        ])
+        #expect(inlineCodeBackgroundRects(from: []).isEmpty)
+        #expect(inlineCodeBackgroundRects(from: [(CGRect(x: 0, y: 0, width: 10, height: 10), false)]).isEmpty)
+    }
+
     @Test func parseMarkdownImageLineAcceptsOnlyLocalImages() {
         #expect(parseMarkdownImageLine("![a](images/a.png)") == nil)
         #expect(parseMarkdownImageLine("![a](file:///a.png") == nil)

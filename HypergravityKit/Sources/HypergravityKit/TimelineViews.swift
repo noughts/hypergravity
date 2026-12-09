@@ -204,8 +204,69 @@ private struct AgentMessageView: View {
     }
 }
 
-private func inlineMarkdownText(_ source: String) -> Text {
-    Text(inlineMarkdown(source))
+private func inlineMarkdownText(_ source: String) -> some View {
+    InlineMarkdownText(inlineMarkdown(source))
+}
+
+private struct InlineCodeAttribute: TextAttribute {}
+
+/// インラインコードを含む `AttributedString` を描画するビュー。
+/// `inlinePresentationIntent` に `.code` を含む範囲へ角丸の背景色を描画する。
+private struct InlineMarkdownText: View {
+    let attributed: AttributedString
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(_ attributed: AttributedString) {
+        self.attributed = attributed
+    }
+
+    var body: some View {
+        if containsInlineCode(attributed) {
+            renderedText
+                .textRenderer(
+                    InlineCodeTextRenderer(
+                        backgroundColor: colorScheme == .dark
+                            ? Color.primary.opacity(0.12)
+                            : Color.primary.opacity(0.07)
+                    )
+                )
+        } else {
+            Text(attributed)
+        }
+    }
+
+    private var renderedText: Text {
+        attributed.runs.reduce(Text(verbatim: "")) { partial, run in
+            let segment = Text(AttributedString(attributed[run.range]))
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                return Text("\(partial)\(segment.customAttribute(InlineCodeAttribute()))")
+            }
+            return Text("\(partial)\(segment)")
+        }
+    }
+}
+
+private struct InlineCodeTextRenderer: TextRenderer {
+    let backgroundColor: Color
+
+    var displayPadding: EdgeInsets {
+        EdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2)
+    }
+
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        for line in layout {
+            let rects = inlineCodeBackgroundRects(
+                from: line.map { run in
+                    (rect: run.typographicBounds.rect, isCode: run[InlineCodeAttribute.self] != nil)
+                }
+            )
+            for rect in rects {
+                let path = RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: rect)
+                ctx.fill(path, with: .color(backgroundColor))
+            }
+            ctx.draw(line)
+        }
+    }
 }
 
 private struct MarkdownListView: View {
@@ -421,7 +482,7 @@ private struct ThoughtBlockView: View {
                 TimelineTimestampText(timestamp: timestamp)
             }
 
-            Text(translatedThought(text, translations: showsOriginal ? [:] : translations))
+            InlineMarkdownText(translatedThought(text, translations: showsOriginal ? [:] : translations))
                 .lineSpacing(3)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
@@ -1468,6 +1529,34 @@ private nonisolated func strongDelimiterPairs(in characters: [Character]) -> [(o
     return pairs
 }
 
+/// `AttributedString` にインラインコード（`.code`）のランが含まれるかを返す。
+nonisolated func containsInlineCode(_ attributed: AttributedString) -> Bool {
+    attributed.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true }
+}
+
+/// 1 行分のラン配列から、連続するインラインコードの矩形を結合し背景描画用の矩形配列を返す。
+nonisolated func inlineCodeBackgroundRects(
+    from runs: [(rect: CGRect, isCode: Bool)],
+    horizontalPadding: CGFloat = 2,
+    verticalPadding: CGFloat = 1
+) -> [CGRect] {
+    var result: [CGRect] = []
+    var current: CGRect?
+
+    for run in runs {
+        if run.isCode {
+            current = current.map { $0.union(run.rect) } ?? run.rect
+        } else if let rect = current {
+            result.append(rect.insetBy(dx: -horizontalPadding, dy: -verticalPadding))
+            current = nil
+        }
+    }
+    if let rect = current {
+        result.append(rect.insetBy(dx: -horizontalPadding, dy: -verticalPadding))
+    }
+    return result
+}
+
 nonisolated enum TimelineLinkAction: Equatable, Sendable {
     case system
     case quickLook(URL)
@@ -1602,5 +1691,35 @@ private struct ToolCallImageThumbnailsPreview: View {
     )
     .padding(20)
     .frame(width: 640)
+}
+#Preview("Inline Code Dark") {
+    AgentMessageView(
+        text: """
+        - Eliminates the `<OnScrollGeometryChange Modifier> tried to update multiple times per frame.` SwiftUI runtime fault observed on app launch and session switches.
+        - Removes `.onScrollGeometryChange` from `TimelineScrollView` (reproduction confirmed that multi-pass `ScrollView`/`LazyVStack` initial layout flips even discrete `Bool` values multiple times within a single frame).
+        - Consolidates user scroll / bottom-pinning tracking into `.onScrollPhaseChange` (including phase end transitions `interacting`/`decelerating` -> `idle`) and suppresses auto-scroll while `isUserScrolling` is active.
+        - Tracks content height growth via `.onGeometryChange` on the `LazyVStack` content container using `shouldFollowContentHeightGrowth(from:to:)`.
+        - Updates `TimelineScrollTests` accordingly.
+        - 日本語でも `inlineMarkdown(_:)` や **`@Generable`**、[`TimelineViews.swift`](https://example.com) のようなインラインコードが明確に見えます。
+        """,
+        timestamp: Date()
+    )
+    .padding(20)
+    .frame(width: 680)
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Inline Code Light") {
+    AgentMessageView(
+        text: """
+        - Eliminates the `<OnScrollGeometryChange Modifier> tried to update multiple times per frame.` SwiftUI runtime fault observed on app launch and session switches.
+        - Removes `.onScrollGeometryChange` from `TimelineScrollView` (`ScrollView`/`LazyVStack`, `Bool`).
+        - 日本語でも `inlineMarkdown(_:)` や **`@Generable`**、[`TimelineViews.swift`](https://example.com) のようなインラインコードが明確に見えます。
+        """,
+        timestamp: Date()
+    )
+    .padding(20)
+    .frame(width: 680)
+    .preferredColorScheme(.light)
 }
 #endif
