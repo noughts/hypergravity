@@ -23,6 +23,11 @@ final class HypergravityStore {
     var activeSessionId: String?
     var loadingSessionIds: Set<String> = []
     var selectedWorkspacePath: String
+    var favoriteWorkspaces: [String] {
+        didSet {
+            userDefaults.set(favoriteWorkspaces, forKey: "Hypergravity.favoriteWorkspaces")
+        }
+    }
     var useWorktreeForNewSession: Bool {
         didSet {
             userDefaults.set(useWorktreeForNewSession, forKey: "Hypergravity.useWorktreeForNewSession")
@@ -112,10 +117,13 @@ final class HypergravityStore {
         self.userDefaults = userDefaults
         let savedPath = userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath")
         if let savedPath, FileManager.default.fileExists(atPath: savedPath) {
-            self.selectedWorkspacePath = savedPath
+            self.selectedWorkspacePath = normalizeWorkspacePath(savedPath)
         } else {
-            self.selectedWorkspacePath = FileManager.default.homeDirectoryForCurrentUser.path
+            self.selectedWorkspacePath = normalizeWorkspacePath(FileManager.default.homeDirectoryForCurrentUser.path)
         }
+        self.favoriteWorkspaces = normalizedFavoriteWorkspaces(
+            userDefaults.stringArray(forKey: "Hypergravity.favoriteWorkspaces") ?? []
+        )
         self.useWorktreeForNewSession = userDefaults.bool(forKey: "Hypergravity.useWorktreeForNewSession")
         if let savedGroupToolCalls = userDefaults.object(forKey: "Hypergravity.groupToolCalls") as? Bool {
             self.groupToolCalls = savedGroupToolCalls
@@ -150,7 +158,8 @@ final class HypergravityStore {
         recentWorkspaceDirectories(
             from: sessions,
             selectedPath: selectedWorkspacePath,
-            resolvedRoots: resolvedWorkspaceRoots
+            resolvedRoots: resolvedWorkspaceRoots,
+            excluding: Set(favoriteWorkspaces)
         )
     }
 
@@ -308,10 +317,24 @@ final class HypergravityStore {
     }
 
     func selectWorkspaceDirectory(_ path: String) {
-        selectedWorkspacePath = path
+        let normalized = normalizeWorkspacePath(path)
+        guard !normalized.isEmpty else { return }
+        selectedWorkspacePath = normalized
         draftErrorMessage = nil
-        userDefaults.set(path, forKey: "Hypergravity.selectedWorkspacePath")
+        userDefaults.set(normalized, forKey: "Hypergravity.selectedWorkspacePath")
         refreshSelectedWorkspaceGitInfo()
+    }
+
+    func addFavoriteWorkspace(_ path: String) {
+        favoriteWorkspaces = HypergravityKit.addFavoriteWorkspace(path, to: favoriteWorkspaces)
+    }
+
+    func removeFavoriteWorkspace(_ path: String) {
+        favoriteWorkspaces = HypergravityKit.removeFavoriteWorkspace(path, from: favoriteWorkspaces)
+    }
+
+    func toggleFavoriteWorkspace(_ path: String) {
+        favoriteWorkspaces = HypergravityKit.toggleFavoriteWorkspace(path, in: favoriteWorkspaces)
     }
 
     @discardableResult
@@ -733,6 +756,23 @@ final class HypergravityStore {
         panel.directoryURL = URL(fileURLWithPath: selectedWorkspacePath)
 
         if panel.runModal() == .OK, let url = panel.url {
+            selectWorkspaceDirectory(url.path)
+            if activeSession != nil {
+                startNewSessionDraft()
+            }
+        }
+    }
+
+    func chooseFavoriteWorkspaceFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Add Favorite")
+        panel.directoryURL = URL(fileURLWithPath: selectedWorkspacePath)
+
+        if panel.runModal() == .OK, let url = panel.url {
+            addFavoriteWorkspace(url.path)
             selectWorkspaceDirectory(url.path)
             if activeSession != nil {
                 startNewSessionDraft()

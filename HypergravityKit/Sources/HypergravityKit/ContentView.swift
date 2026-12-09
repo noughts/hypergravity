@@ -334,51 +334,38 @@ struct ContentView: View {
                 Spacer()
 
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(store.recentWorkspaces, id: \.self) { path in
-                        let isSelected = path == store.selectedWorkspacePath
-                        Button {
-                            store.selectWorkspaceDirectory(path)
-                            isComposerFocused = true
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "folder")
-                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                                    .frame(width: 16)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(URL(fileURLWithPath: path).lastPathComponent)
-                                        .font(.body.weight(isSelected ? .medium : .regular))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text(abbreviateHomePath(path))
-                                        .font(.subheadline.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                Spacer(minLength: 8)
-                                if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(.callout.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(
-                                isSelected ? Color.primary.opacity(0.08) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                            .contentShape(Rectangle())
+                    ViewThatFits(in: .vertical) {
+                        workspaceListContent
+                        ScrollView {
+                            workspaceListContent
                         }
-                        .buttonStyle(.plain)
-                        .help(path)
                     }
 
                     Divider()
                         .padding(.vertical, 6)
 
                     Button {
+                        store.chooseFavoriteWorkspaceFolder()
+                        isComposerFocused = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "star")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16)
+                            Text("Add Favorite Folder...")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
                         store.chooseWorkspaceFolder()
+                        isComposerFocused = true
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "folder.badge.plus")
@@ -402,6 +389,7 @@ struct ContentView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
                 )
+                .padding(.vertical, 16)
 
                 Spacer()
             }
@@ -421,6 +409,94 @@ struct ContentView: View {
                 await store.loadModelConfigOptionsIfNeeded()
             }
         }
+    }
+
+    private var workspaceListContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !store.favoriteWorkspaces.isEmpty {
+                Text("Favorites")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                    .padding(.bottom, 4)
+
+                ForEach(store.favoriteWorkspaces, id: \.self) { path in
+                    workspaceRow(path: path, isFavorite: true)
+                }
+
+                if !store.recentWorkspaces.isEmpty {
+                    Divider()
+                        .padding(.vertical, 6)
+
+                    Text("Recent")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                }
+            }
+
+            ForEach(store.recentWorkspaces, id: \.self) { path in
+                workspaceRow(path: path, isFavorite: false)
+            }
+        }
+    }
+
+    private func workspaceRow(path: String, isFavorite: Bool) -> some View {
+        let isSelected = normalizeWorkspacePath(path) == normalizeWorkspacePath(store.selectedWorkspacePath)
+        return HStack(spacing: 4) {
+            Button {
+                store.selectWorkspaceDirectory(path)
+                isComposerFocused = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "folder")
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(URL(fileURLWithPath: path).lastPathComponent)
+                            .font(.body.weight(isSelected ? .medium : .regular))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(abbreviateHomePath(path))
+                            .font(.subheadline.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 8)
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(path)
+
+            Button {
+                store.toggleFavoriteWorkspace(path)
+            } label: {
+                Image(systemName: isFavorite ? "star.fill" : "star")
+                    .font(.callout)
+                    .foregroundStyle(isFavorite ? Color.yellow : Color.secondary.opacity(0.6))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isFavorite ? Text("Remove from Favorites") : Text("Add to Favorites"))
+            .help(isFavorite ? LocalizedStringKey("Remove from Favorites") : LocalizedStringKey("Add to Favorites"))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 8)
+        .background(
+            isSelected ? Color.primary.opacity(0.08) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
     }
 
     private func connectionErrorView(message: String) -> some View {

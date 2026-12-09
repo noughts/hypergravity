@@ -371,24 +371,72 @@ private nonisolated func formatCompactCount(_ count: Int) -> String {
     return "\(count)"
 }
 
+nonisolated func normalizeWorkspacePath(_ path: String) -> String {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.count > 1 else { return trimmed }
+    var normalized = trimmed
+    while normalized.count > 1 && normalized.hasSuffix("/") {
+        normalized.removeLast()
+    }
+    return normalized
+}
+
+nonisolated func normalizedFavoriteWorkspaces(_ paths: [String]) -> [String] {
+    var result: [String] = []
+    var seen = Set<String>()
+    for raw in paths {
+        let path = normalizeWorkspacePath(raw)
+        if !path.isEmpty && seen.insert(path).inserted {
+            result.append(path)
+        }
+    }
+    return result
+}
+
+nonisolated func addFavoriteWorkspace(_ path: String, to favorites: [String]) -> [String] {
+    let normalized = normalizeWorkspacePath(path)
+    guard !normalized.isEmpty else { return normalizedFavoriteWorkspaces(favorites) }
+    let existing = normalizedFavoriteWorkspaces(favorites)
+    if existing.contains(normalized) {
+        return existing
+    }
+    return existing + [normalized]
+}
+
+nonisolated func removeFavoriteWorkspace(_ path: String, from favorites: [String]) -> [String] {
+    let normalized = normalizeWorkspacePath(path)
+    return normalizedFavoriteWorkspaces(favorites).filter { $0 != normalized }
+}
+
+nonisolated func toggleFavoriteWorkspace(_ path: String, in favorites: [String]) -> [String] {
+    let normalized = normalizeWorkspacePath(path)
+    guard !normalized.isEmpty else { return normalizedFavoriteWorkspaces(favorites) }
+    let existing = normalizedFavoriteWorkspaces(favorites)
+    if existing.contains(normalized) {
+        return existing.filter { $0 != normalized }
+    }
+    return existing + [normalized]
+}
+
 nonisolated func recentWorkspaceDirectories(
     from sessions: [ACPSessionSummary],
     selectedPath: String,
-    resolvedRoots: [String: String] = [:]
+    resolvedRoots: [String: String] = [:],
+    excluding: Set<String> = []
 ) -> [String] {
     var result: [String] = []
-    var seen = Set<String>()
+    var seen = Set(excluding.map(normalizeWorkspacePath))
 
     for session in sessions {
-        let rawPath = session.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawPath = normalizeWorkspacePath(session.cwd)
         guard !rawPath.isEmpty else { continue }
-        let path = resolvedRoots[rawPath] ?? rawPath
+        let path = normalizeWorkspacePath(resolvedRoots[rawPath] ?? resolvedRoots[session.cwd] ?? rawPath)
         if !path.isEmpty && seen.insert(path).inserted {
             result.append(path)
         }
     }
 
-    let trimmedSelected = selectedPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedSelected = normalizeWorkspacePath(selectedPath)
     if !trimmedSelected.isEmpty && seen.insert(trimmedSelected).inserted {
         result.insert(trimmedSelected, at: 0)
     }
