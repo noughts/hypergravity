@@ -759,20 +759,3 @@ private nonisolated func uniqueFileNames(from calls: [ToolCallState]) -> [String
     }
     return names
 }
-
-/// Thinking ブロックのヘッダーに表示する1行目。空白のみなら nil。
-nonisolated func thoughtHeadline(_ text: String) -> String? {
-    text.split(whereSeparator: \.isNewline)
-        .lazy
-        .map { $0.trimmingCharacters(in: .whitespaces) }
-        .first { !$0.isEmpty }
-}
-
-/// Thinking ブロックのヘッダーに表示するタイトル。
-/// 展開時は本文の先頭行と重複させないためフォールバックラベルを返す。
-nonisolated func thoughtHeaderTitle(_ text: String, isExpanded: Bool, fallback: String) -> String {
-    if isExpanded {
-        return fallback
-    }
-    return thoughtHeadline(text) ?? fallback
-}
