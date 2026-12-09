@@ -43,6 +43,7 @@ struct SessionRailView: View {
                 sessionMetadataSection
             }
             .padding(16)
+            .font(.body)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -56,14 +57,14 @@ struct SessionRailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 railRow(systemImage: "laptopcomputer") {
                     Text(workspaceDisplayName)
-                        .font(.callout.weight(.medium))
+                        .font(.body.weight(.medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
 
                 railRow(systemImage: "folder") {
                     Text(abbreviateHomePath(session.cwd))
-                        .font(.callout.monospaced())
+                        .font(.body.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -81,13 +82,13 @@ struct SessionRailView: View {
                 if let branch = session.gitBranch {
                     railRow(systemImage: "arrow.triangle.branch") {
                         Text(branch)
-                            .font(.callout.monospaced())
+                            .font(.body.monospaced())
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 8)
                         if session.isWorktree {
                             Text("Worktree")
-                                .font(.subheadline)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .fixedSize()
                         }
@@ -102,7 +103,7 @@ struct SessionRailView: View {
                 ForEach(session.additionalDirectories, id: \.self) { directory in
                     railRow(systemImage: "folder.badge.plus") {
                         Text(abbreviateHomePath(directory))
-                            .font(.callout.monospaced())
+                            .font(.body.monospaced())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -137,11 +138,9 @@ struct SessionRailView: View {
                 if let updatedAt = session.updatedAt, let date = parseISO8601Date(updatedAt) {
                     railRow(systemImage: "clock") {
                         Text("Updated")
-                            .font(.callout)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
                         Text(date, format: .relative(presentation: .named))
-                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .help(date.formatted(date: .abbreviated, time: .shortened))
@@ -155,14 +154,13 @@ struct SessionRailView: View {
                         } label: {
                             railRow(systemImage: "command") {
                                 Text("Commands")
-                                    .font(.callout)
                                     .foregroundStyle(.secondary)
                                 Spacer(minLength: 8)
                                 Text("\(session.availableCommands.count)")
-                                    .font(.callout.monospacedDigit())
+                                    .font(.body.monospacedDigit())
                                     .foregroundStyle(.secondary)
                                 Image(systemName: isCommandsExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.caption.weight(.medium))
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.tertiary)
                             }
                             .contentShape(Rectangle())
@@ -174,10 +172,10 @@ struct SessionRailView: View {
                                 ForEach(session.availableCommands) { command in
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text("/\(command.name)")
-                                            .font(.subheadline.monospaced().weight(.medium))
+                                            .font(.callout.monospaced().weight(.medium))
                                         if !command.description.isEmpty {
                                             Text(command.description)
-                                                .font(.caption)
+                                                .font(.subheadline)
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(2)
                                         }
@@ -192,7 +190,6 @@ struct SessionRailView: View {
 
                 railRow(systemImage: "number") {
                     Text("Session ID")
-                        .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Button {
@@ -205,13 +202,13 @@ struct SessionRailView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(session.sessionId)
-                                .font(.subheadline.monospaced())
+                                .font(.callout.monospaced())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .frame(maxWidth: 110, alignment: .trailing)
                             Image(systemName: copiedSessionId ? "checkmark" : "doc.on.doc")
-                                .font(.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(copiedSessionId ? .green : .secondary)
                         }
                     }
@@ -227,7 +224,7 @@ struct SessionRailView: View {
 
     private func sectionHeader(_ title: LocalizedStringKey) -> some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
+            .font(.callout.weight(.semibold))
             .foregroundStyle(.secondary)
     }
 
@@ -237,7 +234,6 @@ struct SessionRailView: View {
     ) -> some View {
         HStack(spacing: 8) {
             Image(systemName: systemImage)
-                .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(width: 16, alignment: .center)
             content()
@@ -250,20 +246,20 @@ struct ConfigOptionRow: View {
     let option: ACPConfigOption
     let onSelect: (String) -> Void
 
+    // borderlessButton の Menu ラベルは環境のフォントを継承しないため、明示的に引き継ぐ。
+    @Environment(\.font) private var font
+
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: configOptionIcon(for: option))
-                .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(width: 16, alignment: .center)
             Text(option.name)
-                .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 8)
             if option.options.isEmpty {
                 Text(currentConfigOptionLabel(option))
-                    .font(.callout)
                     .lineLimit(1)
                     .truncationMode(.tail)
             } else {
@@ -281,7 +277,7 @@ struct ConfigOptionRow: View {
                     }
                 } label: {
                     Text(currentConfigOptionLabel(option))
-                        .font(.callout)
+                        .font(font)
                         .lineLimit(1)
                 }
                 .menuStyle(.borderlessButton)
@@ -320,18 +316,17 @@ private struct SessionContextSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Context")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 if let usage, usage.size > 0 {
                     let fraction = usageFraction(usage)
                     Text("\(usagePercent(usage))%")
-                        .font(.callout.monospacedDigit())
+                        .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                     ContextUsageBar(fraction: fraction)
                 } else {
                     Text("—")
-                        .font(.callout)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -339,18 +334,18 @@ private struct SessionContextSection: View {
             if let usage, usage.size > 0 {
                 HStack(spacing: 8) {
                     Text("\(formatTokenCountPair(usage)) tokens")
-                        .font(.subheadline.monospacedDigit())
+                        .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     if let cost = usage.cost {
                         Text(formatSessionCost(cost, locale: locale))
-                            .font(.subheadline.monospacedDigit())
+                            .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
             } else {
                 Text("No context usage reported yet")
-                    .font(.subheadline)
+                    .font(.callout)
                     .foregroundStyle(.tertiary)
             }
         }
@@ -395,12 +390,12 @@ private struct SessionChangesSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Changes")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 if !summary.isEmpty {
                     Text("\(summary.files.count) files")
-                        .font(.subheadline.monospacedDigit())
+                        .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -408,11 +403,9 @@ private struct SessionChangesSection: View {
             if summary.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "plus.forwardslash.minus")
-                        .font(.callout)
                         .foregroundStyle(.tertiary)
                         .frame(width: 16, alignment: .center)
                     Text("No file changes yet")
-                        .font(.callout)
                         .foregroundStyle(.tertiary)
                 }
             } else {
@@ -421,7 +414,6 @@ private struct SessionChangesSection: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "plus.forwardslash.minus")
-                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .frame(width: 16, alignment: .center)
                         DiffCountsLabel(
@@ -431,7 +423,7 @@ private struct SessionChangesSection: View {
                         )
                         Spacer(minLength: 4)
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.caption.weight(.medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())
@@ -443,11 +435,11 @@ private struct SessionChangesSection: View {
                         ForEach(summary.files) { file in
                             HStack(spacing: 6) {
                                 Image(systemName: file.isNewFile ? "doc.badge.plus" : "doc.text")
-                                    .font(.subheadline)
+                                    .font(.callout)
                                     .foregroundStyle(.secondary)
                                     .frame(width: 16, alignment: .center)
                                 Text(displayFileLabel(for: file, among: summary.files, cwd: cwd))
-                                    .font(.subheadline.monospaced())
+                                    .font(.callout.monospaced())
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -492,7 +484,7 @@ private struct DiffCountsLabel: View {
                     .foregroundStyle(.red)
             }
         }
-        .font(.callout.monospacedDigit().weight(.medium))
+        .font(.body.monospacedDigit().weight(.medium))
         .fixedSize()
     }
 }
@@ -618,7 +610,6 @@ private func copyToPasteboard(_ text: String) {
         onSelectConfigOption: { _, _ in }
     )
     .frame(width: 280, height: 640)
-    .font(.title3)
 }
 
 #Preview("Session Rail - Empty") {
@@ -637,5 +628,4 @@ private func copyToPasteboard(_ text: String) {
         onSelectConfigOption: { _, _ in }
     )
     .frame(width: 280, height: 500)
-    .font(.title3)
 }

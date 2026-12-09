@@ -846,11 +846,9 @@ private struct NewSessionOptionsCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.branch")
-                    .font(.callout)
                     .foregroundStyle(canCreateWorktree ? .secondary : .tertiary)
                     .frame(width: 16, alignment: .center)
                 Text("Worktree")
-                    .font(.callout)
                     .foregroundStyle(canCreateWorktree ? .secondary : .tertiary)
                 Spacer(minLength: 8)
                 Toggle("Worktree", isOn: $useWorktree)
@@ -871,6 +869,7 @@ private struct NewSessionOptionsCard: View {
                 }
             }
         }
+        .font(.callout)
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
