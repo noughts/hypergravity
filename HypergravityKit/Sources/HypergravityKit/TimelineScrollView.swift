@@ -189,8 +189,8 @@ struct TimelineScrollView: View {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
             }
-            .onChange(of: session.timeline.last) { _, newLast in
-                guard let newLast else { return }
+            .task(id: session.timeline.last) {
+                guard let newLast = session.timeline.last else { return }
                 let isUserMessage: Bool
                 if case .userMessage = newLast {
                     isUserMessage = true
