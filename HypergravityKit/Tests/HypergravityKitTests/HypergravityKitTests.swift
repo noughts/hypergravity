@@ -1705,6 +1705,208 @@ struct HypergravityKitTests {
             await store.deleteSession(ACPSessionSummary(sessionId: sessionId, cwd: "/tmp", title: "", updatedAt: nil))
         }
     }
+
+    @Test func configOptionsForModelSelectsModelSpecificOrAgentDefault() {
+        let proOptions = [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-3.1-pro", options: []),
+            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "low", options: [
+                ACPConfigChoice(value: "low", name: "Low", description: nil),
+                ACPConfigChoice(value: "high", name: "High", description: nil)
+            ])
+        ]
+        let neonOptions = [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-neon", options: []),
+            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "low", options: [
+                ACPConfigChoice(value: "low", name: "Low", description: nil),
+                ACPConfigChoice(value: "medium", name: "Medium", description: nil),
+                ACPConfigChoice(value: "high", name: "High", description: nil),
+                ACPConfigChoice(value: "xhigh", name: "Extra", description: nil)
+            ])
+        ]
+        let byModel = [
+            "gemini-3.1-pro": proOptions,
+            "gemini-4-neon": neonOptions
+        ]
+
+        #expect(configOptionsForModel("gemini-4-neon", agentDefaultConfigOptions: proOptions, configOptionsByModel: byModel) == neonOptions)
+        #expect(configOptionsForModel("unknown-model", agentDefaultConfigOptions: proOptions, configOptionsByModel: byModel) == nil)
+        #expect(configOptionsForModel(nil, agentDefaultConfigOptions: proOptions, configOptionsByModel: byModel) == proOptions)
+        #expect(configOptionsForModel("", agentDefaultConfigOptions: proOptions, configOptionsByModel: byModel) == proOptions)
+        #expect(configOptionsForModel(nil, agentDefaultConfigOptions: [], configOptionsByModel: byModel) == nil)
+    }
+
+    @Test func reconciledThoughtLevelClearsIncompatibleAndPreservesValidOrUnknown() {
+        let proOptions = [
+            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "low", options: [
+                ACPConfigChoice(value: "low", name: "Low", description: nil),
+                ACPConfigChoice(value: "high", name: "High", description: nil)
+            ])
+        ]
+        let noThoughtOptions = [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "m1", options: [])
+        ]
+
+        #expect(reconciledThoughtLevel("xhigh", forModelConfigOptions: proOptions) == nil)
+        #expect(reconciledThoughtLevel("medium", forModelConfigOptions: proOptions) == nil)
+        #expect(reconciledThoughtLevel("high", forModelConfigOptions: proOptions) == "high")
+        #expect(reconciledThoughtLevel("low", forModelConfigOptions: noThoughtOptions) == nil)
+        #expect(reconciledThoughtLevel("xhigh", forModelConfigOptions: nil) == "xhigh")
+        #expect(reconciledThoughtLevel(nil, forModelConfigOptions: proOptions) == nil)
+        #expect(reconciledThoughtLevel("", forModelConfigOptions: proOptions) == nil)
+    }
+
+    @Test func pruneIncompatibleOverridesDropsUnsupportedChoicesAndKeepsValidOnes() {
+        let proOptions = [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-3.1-pro", options: [
+                ACPConfigChoice(value: "gemini-3.1-pro", name: "Gemini 3.1 Pro", description: nil),
+                ACPConfigChoice(value: "gemini-4-neon", name: "Gemini 4 Neon", description: nil)
+            ]),
+            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "low", options: [
+                ACPConfigChoice(value: "low", name: "Low", description: nil),
+                ACPConfigChoice(value: "high", name: "High", description: nil)
+            ]),
+            ACPConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [
+                ACPConfigChoice(value: "default", name: "Default", description: nil),
+                ACPConfigChoice(value: "plan", name: "Plan", description: nil)
+            ])
+        ]
+
+        let prunedIncompatible = pruneIncompatibleOverrides(
+            ["model": "gemini-3.1-pro", "thought_level": "xhigh", "mode": "plan"],
+            for: proOptions
+        )
+        #expect(prunedIncompatible == ["model": "gemini-3.1-pro", "mode": "plan"])
+
+        let keptCompatible = pruneIncompatibleOverrides(
+            ["model": "gemini-3.1-pro", "thought_level": "high", "mode": "plan"],
+            for: proOptions
+        )
+        #expect(keptCompatible == ["model": "gemini-3.1-pro", "thought_level": "high", "mode": "plan"])
+    }
+
+    @Test func resolvedDraftConfigOptionsUsesModelSpecificThoughtChoicesAndClampsIncompatibleValues() {
+        let modelChoices = [
+            ACPConfigChoice(value: "gemini-3.1-pro", name: "Gemini 3.1 Pro", description: nil),
+            ACPConfigChoice(value: "gemini-4-neon", name: "Gemini 4 Neon", description: nil)
+        ]
+        let modeChoices = [
+            ACPConfigChoice(value: "default", name: "Default", description: nil),
+            ACPConfigChoice(value: "accept-edits", name: "Accept edits", description: nil)
+        ]
+        let proOptions = [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-3.1-pro", options: modelChoices),
+            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "low", options: [
+                ACPConfigChoice(value: "low", name: "Low", description: nil),
+                ACPConfigChoice(value: "high", name: "High", description: nil)
+            ]),
+            ACPConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "accept-edits", options: modeChoices)
+        ]
+        let neonOptions = [
+            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-neon", options: modelChoices),
+            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "low", options: [
+                ACPConfigChoice(value: "low", name: "Low", description: nil),
+                ACPConfigChoice(value: "medium", name: "Medium", description: nil),
+                ACPConfigChoice(value: "high", name: "High", description: nil),
+                ACPConfigChoice(value: "xhigh", name: "Extra", description: nil)
+            ]),
+            ACPConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: modeChoices)
+        ]
+        let byModel = [
+            "gemini-3.1-pro": proOptions,
+            "gemini-4-neon": neonOptions
+        ]
+
+        // Default model = neon while cached base is pro -> gets neon's thought_level choices, keeps inherited mode
+        let neonDraft = resolvedDraftConfigOptions(
+            proOptions,
+            configOptionsByModel: byModel,
+            defaultModel: "gemini-4-neon",
+            defaultThoughtLevel: "xhigh",
+            pendingOverrides: [:]
+        )
+        #expect(configValues(of: neonDraft) == ["model": "gemini-4-neon", "thought_level": "xhigh", "mode": "accept-edits"])
+        #expect(configOption(matchingCategory: "thought_level", in: neonDraft)?.options.map(\.value) == ["low", "medium", "high", "xhigh"])
+
+        // Pending override switches to pro while defaultThoughtLevel is xhigh -> clamps to pro's valid default ("low")
+        let switchedToPro = resolvedDraftConfigOptions(
+            neonOptions,
+            configOptionsByModel: byModel,
+            defaultModel: "gemini-4-neon",
+            defaultThoughtLevel: "xhigh",
+            pendingOverrides: ["model": "gemini-3.1-pro"]
+        )
+        #expect(configValues(of: switchedToPro) == ["model": "gemini-3.1-pro", "thought_level": "low", "mode": "default"])
+        #expect(configOption(matchingCategory: "thought_level", in: switchedToPro)?.options.map(\.value) == ["low", "high"])
+
+        // Without model catalog loaded yet, preserves defaultThoughtLevel so createNewSession can apply model then thought_level
+        let withoutCatalog = resolvedDraftConfigOptions(
+            proOptions,
+            configOptionsByModel: [:],
+            defaultModel: "gemini-4-neon",
+            defaultThoughtLevel: "xhigh",
+            pendingOverrides: [:]
+        )
+        #expect(configValues(of: withoutCatalog) == ["model": "gemini-4-neon", "thought_level": "xhigh", "mode": "accept-edits"])
+    }
+
+    @Test @MainActor func loadModelConfigOptionsProvidesModelSpecificThoughtLevelsAndReconcilesDefaults() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        defer { store.disconnect() }
+
+        await store.connect()
+        guard case .ready = store.connectionState else {
+            Issue.record("Failed to connect to agy")
+            return
+        }
+
+        await store.loadModelConfigOptionsIfNeeded()
+
+        store.defaultModel = "gemini-4-neon"
+        let neonChoices = store.availableThoughtLevelConfigOption?.options.map(\.value) ?? []
+        #expect(neonChoices == ["low", "medium", "high", "xhigh"])
+
+        store.defaultThoughtLevel = "xhigh"
+        store.defaultModel = "gemini-4-carbon"
+        let carbonChoices = store.availableThoughtLevelConfigOption?.options.map(\.value) ?? []
+        #expect(carbonChoices == ["low", "medium", "high"])
+        #expect(store.defaultThoughtLevel == nil)
+
+        store.defaultThoughtLevel = "medium"
+        store.defaultModel = "gemini-3.1-pro"
+        let proChoices = store.availableThoughtLevelConfigOption?.options.map(\.value) ?? []
+        #expect(proChoices == ["low", "high"])
+        #expect(store.defaultThoughtLevel == nil)
+
+        store.defaultThoughtLevel = "high"
+        store.defaultModel = "gemini-4-neon"
+        #expect(store.defaultThoughtLevel == "high")
+        #expect(store.availableThoughtLevelConfigOption?.options.map(\.value) == ["low", "medium", "high", "xhigh"])
+
+        // New session draft also reflects per-model thought_level options and updates on model switch
+        store.startNewSessionDraft()
+        #expect(configOption(matchingCategory: "thought_level", in: store.draftConfigOptions)?.options.map(\.value) == ["low", "medium", "high", "xhigh"])
+        store.setConfigOption(configId: "thought_level", value: "xhigh")
+        #expect(configValues(of: store.draftConfigOptions)["thought_level"] == "xhigh")
+
+        store.setConfigOption(configId: "model", value: "gemini-3.1-pro")
+        let draftThought = configOption(matchingCategory: "thought_level", in: store.draftConfigOptions)
+        #expect(draftThought?.options.map(\.value) == ["low", "high"])
+        #expect(draftThought?.currentValue != "xhigh")
+    }
 }
 
 struct GlobalRulesTests {

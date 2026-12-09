@@ -49,6 +49,18 @@ final class HypergravityStore {
             } else {
                 userDefaults.removeObject(forKey: "Hypergravity.defaultModel")
             }
+            let targetOptions = configOptionsForModel(
+                defaultModel,
+                agentDefaultConfigOptions: agentDefaultConfigOptions,
+                configOptionsByModel: configOptionsByModel
+            )
+            let reconciled = reconciledThoughtLevel(defaultThoughtLevel, forModelConfigOptions: targetOptions)
+            if reconciled != defaultThoughtLevel {
+                defaultThoughtLevel = reconciled
+            }
+            if targetOptions == nil, client != nil {
+                Task { await loadModelConfigOptionsIfNeeded() }
+            }
         }
     }
     var defaultThoughtLevel: String? {
@@ -72,9 +84,12 @@ final class HypergravityStore {
     private var eventLoopTask: Task<Void, Never>?
     private var activePromptTasks: [String: Task<Void, Never>] = [:]
     private var workspaceInspectionTask: Task<Void, Never>?
+    private var modelConfigOptionsTask: Task<Void, Never>?
     private var terminationObserver: NSObjectProtocol?
     private var cachedSlashCommands: [ACPSlashCommand] = []
     private var cachedConfigOptions: [ACPConfigOption] = []
+    private var agentDefaultConfigOptions: [ACPConfigOption] = []
+    private var configOptionsByModel: [String: [ACPConfigOption]] = [:]
     private var pendingConfigOverrides: [String: String] = [:]
     private var resolvedWorkspaceRoots: [String: String] = [:]
     private var minConfigEventSequence: [String: UInt64] = [:]
@@ -147,7 +162,17 @@ final class HypergravityStore {
         if let activeOptions = activeSession?.configOptions, !activeOptions.isEmpty {
             return activeOptions
         }
+        if !agentDefaultConfigOptions.isEmpty {
+            return agentDefaultConfigOptions
+        }
         return cachedConfigOptions
+    }
+
+    var isConnected: Bool {
+        if case .ready = connectionState {
+            return true
+        }
+        return false
     }
 
     var availableModelConfigOption: ACPConfigOption? {
@@ -155,12 +180,20 @@ final class HypergravityStore {
     }
 
     var availableThoughtLevelConfigOption: ACPConfigOption? {
-        configOption(matchingCategory: "thought_level", in: referenceConfigOptions)
+        if let options = configOptionsForModel(
+            defaultModel,
+            agentDefaultConfigOptions: agentDefaultConfigOptions,
+            configOptionsByModel: configOptionsByModel
+        ) {
+            return configOption(matchingCategory: "thought_level", in: options)
+        }
+        return configOption(matchingCategory: "thought_level", in: referenceConfigOptions)
     }
 
     var draftConfigOptions: [ACPConfigOption] {
         resolvedDraftConfigOptions(
             cachedConfigOptions,
+            configOptionsByModel: configOptionsByModel,
             defaultModel: defaultModel,
             defaultThoughtLevel: defaultThoughtLevel,
             pendingOverrides: pendingConfigOverrides
@@ -240,12 +273,16 @@ final class HypergravityStore {
         eventLoopTask = nil
         workspaceInspectionTask?.cancel()
         workspaceInspectionTask = nil
+        modelConfigOptionsTask?.cancel()
+        modelConfigOptionsTask = nil
         loadedSessions.removeAll()
         loadingSessionIds.removeAll()
         activeSessionId = nil
         isCreatingSession = false
         minConfigEventSequence.removeAll()
         deletedSessionIds.removeAll()
+        agentDefaultConfigOptions.removeAll()
+        configOptionsByModel.removeAll()
         if let existing = client {
             Task { await existing.stop() }
         }
@@ -312,9 +349,14 @@ final class HypergravityStore {
             }
 
             let created = try await client.newSession(cwd: targetCwd)
+            if agentDefaultConfigOptions.isEmpty && !created.configOptions.isEmpty {
+                agentDefaultConfigOptions = created.configOptions
+            }
+            recordConfigOptions(created.configOptions)
             let desiredConfigOptions = initialDesiredConfigOptions.isEmpty
                 ? resolvedDraftConfigOptions(
                     created.configOptions,
+                    configOptionsByModel: configOptionsByModel,
                     defaultModel: defaultModel,
                     defaultThoughtLevel: defaultThoughtLevel,
                     pendingOverrides: pendingOverridesSnapshot
@@ -331,6 +373,7 @@ final class HypergravityStore {
             pendingConfigOverrides = [:]
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
+                recordConfigOptions(configOptions)
             }
             minConfigEventSequence[created.sessionId] = await client.currentEventSequence()
 
@@ -382,6 +425,7 @@ final class HypergravityStore {
 
         do {
             let loaded = try await client.loadSession(sessionId: summary.sessionId, cwd: targetCwd)
+            recordConfigOptions(loaded.configOptions)
             // Workaround: agy が session/load で設定値を復元しないため、保存済みの値を送り直す
             // https://github.com/google-antigravity/antigravity-cli/issues/1460
             let configOptions = await applyConfigOptions(
@@ -394,6 +438,7 @@ final class HypergravityStore {
             let gitInfo = await gitInspectionTask
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
+                recordConfigOptions(configOptions)
             }
             if let current = loadedSessions[summary.sessionId] {
                 let updated = current.updating(
@@ -542,6 +587,14 @@ final class HypergravityStore {
     func setConfigOption(configId: String, value: String) {
         guard let sessionId = activeSessionId else {
             pendingConfigOverrides[configId] = value
+            if let modelOption = configOption(matchingCategory: "model", in: referenceConfigOptions),
+               modelOption.id == configId {
+                if let modelOptions = configOptionsByModel[value] {
+                    pendingConfigOverrides = pruneIncompatibleOverrides(pendingConfigOverrides, for: modelOptions)
+                } else if client != nil {
+                    Task { await loadModelConfigOptionsIfNeeded() }
+                }
+            }
             return
         }
         guard let client else { return }
@@ -555,6 +608,7 @@ final class HypergravityStore {
                 minConfigEventSequence[sessionId] = await client.currentEventSequence()
                 if !updated.isEmpty {
                     cachedConfigOptions = updated
+                    recordConfigOptions(updated)
                     saveSessionConfigValues(updated, for: sessionId)
                 }
                 if !updated.isEmpty, let current = loadedSessions[sessionId] {
@@ -563,6 +617,88 @@ final class HypergravityStore {
             } catch {
                 setSessionError(error.localizedDescription, for: sessionId)
             }
+        }
+    }
+
+    private var hasLoadedAllModelConfigOptions: Bool {
+        guard let modelOption = configOption(matchingCategory: "model", in: agentDefaultConfigOptions),
+              !modelOption.options.isEmpty else {
+            return false
+        }
+        return modelOption.options.allSatisfy { configOptionsByModel[$0.value] != nil }
+    }
+
+    /// モデルごとに異なる configOptions（例: thought_level の選択肢）を ACP の一時セッション経由で取得する。
+    /// ACP にはセッション外でモデル別の選択肢を照会するメソッドがないため、接続ごとに 1 度だけ照会する。
+    func loadModelConfigOptionsIfNeeded() async {
+        guard !hasLoadedAllModelConfigOptions, let client else { return }
+        if let existingTask = modelConfigOptionsTask {
+            await existingTask.value
+            return
+        }
+
+        let probeClient = client
+        let shouldClose = supportsCloseSession
+        let probeCwd = FileManager.default.temporaryDirectory.path
+
+        let task = Task { [weak self] in
+            do {
+                let created = try await probeClient.newSession(cwd: probeCwd)
+                let probeSessionId = created.sessionId
+                let cleanupProbeSession: @Sendable () async -> Void = {
+                    if shouldClose {
+                        try? await probeClient.closeSession(sessionId: probeSessionId)
+                    }
+                    try? await probeClient.deleteConversation(sessionId: probeSessionId)
+                }
+                var cleanedUp = false
+                defer {
+                    if !cleanedUp {
+                        Task { await cleanupProbeSession() }
+                    }
+                }
+
+                let defaultOptions = created.configOptions
+                var discovered: [String: [ACPConfigOption]] = [:]
+                if let modelOption = configOption(matchingCategory: "model", in: defaultOptions) {
+                    if !modelOption.currentValue.isEmpty {
+                        discovered[modelOption.currentValue] = defaultOptions
+                    }
+                    for choice in modelOption.options where discovered[choice.value] == nil {
+                        try Task.checkCancellation()
+                        if let updated = try? await probeClient.setConfigOption(
+                            sessionId: probeSessionId,
+                            configId: modelOption.id,
+                            value: choice.value
+                        ), !updated.isEmpty {
+                            discovered[choice.value] = updated
+                        }
+                    }
+                }
+
+                if !Task.isCancelled, let self, self.client === probeClient {
+                    if !defaultOptions.isEmpty {
+                        self.agentDefaultConfigOptions = defaultOptions
+                        if self.cachedConfigOptions.isEmpty {
+                            self.cachedConfigOptions = defaultOptions
+                        }
+                    }
+                    for (modelId, options) in discovered {
+                        self.configOptionsByModel[modelId] = options
+                    }
+                }
+
+                cleanedUp = true
+                await cleanupProbeSession()
+            } catch {
+                // 次回の設定表示や新規ドラフト時に再試行できるよう未取得のままにする
+            }
+        }
+
+        modelConfigOptionsTask = task
+        await task.value
+        if modelConfigOptionsTask == task {
+            modelConfigOptionsTask = nil
         }
     }
 
@@ -665,6 +801,15 @@ final class HypergravityStore {
 
     // MARK: - Event Handling
 
+    private func recordConfigOptions(_ options: [ACPConfigOption]) {
+        guard !options.isEmpty,
+              let modelOption = configOption(matchingCategory: "model", in: options),
+              !modelOption.currentValue.isEmpty else {
+            return
+        }
+        configOptionsByModel[modelOption.currentValue] = options
+    }
+
     /// desired の値と異なるものだけ session/set_config_option で送り、Agent が返した最終的な設定を返す
     private func applyConfigOptions(
         _ desired: [ACPConfigOption],
@@ -735,6 +880,7 @@ final class HypergravityStore {
                 loadedSessions[sessionId] = applySessionUpdate(update, to: current, receivedAt: receivedAt)
                 if case .configOptionUpdate(let options) = update, !options.isEmpty {
                     cachedConfigOptions = options
+                    recordConfigOptions(options)
                 }
             }
 

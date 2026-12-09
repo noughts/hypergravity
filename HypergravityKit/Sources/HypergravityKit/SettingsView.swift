@@ -71,6 +71,11 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+        .task(id: store.isConnected) {
+            if store.isConnected {
+                await store.loadModelConfigOptionsIfNeeded()
+            }
+        }
     }
 }
 

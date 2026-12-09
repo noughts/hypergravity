@@ -362,6 +362,11 @@ struct ContentView: View {
                 showWorkspacePicker: true
             )
         }
+        .task(id: store.isConnected) {
+            if store.isConnected {
+                await store.loadModelConfigOptionsIfNeeded()
+            }
+        }
     }
 
     private func connectionErrorView(message: String) -> some View {
@@ -748,8 +753,7 @@ struct ContentView: View {
     }
 
     private var isReady: Bool {
-        if case .ready = store.connectionState { return true }
-        return false
+        store.isConnected
     }
 
     private var canSend: Bool {
