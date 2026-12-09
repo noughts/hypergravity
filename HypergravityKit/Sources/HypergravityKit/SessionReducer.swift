@@ -419,12 +419,56 @@ nonisolated func configOptionChoices(
     return option.options + [ACPConfigChoice(value: selectedValue, name: selectedValue, description: nil)]
 }
 
-nonisolated func resolvedDraftConfigOptions(
-    _ options: [ACPConfigOption],
+private nonisolated func isValidConfigChoice(_ value: String, for option: ACPConfigOption) -> Bool {
+    option.options.isEmpty || option.options.contains(where: { $0.value == value })
+}
+
+nonisolated func configOptionsForModel(
+    _ model: String?,
+    agentDefaultConfigOptions: [ACPConfigOption],
+    configOptionsByModel: [String: [ACPConfigOption]]
+) -> [ACPConfigOption]? {
+    if let model, !model.isEmpty {
+        return configOptionsByModel[model]
+    }
+    return agentDefaultConfigOptions.isEmpty ? nil : agentDefaultConfigOptions
+}
+
+nonisolated func reconciledThoughtLevel(
+    _ currentThoughtLevel: String?,
+    forModelConfigOptions options: [ACPConfigOption]?
+) -> String? {
+    guard let currentThoughtLevel, !currentThoughtLevel.isEmpty else {
+        return nil
+    }
+    guard let options else {
+        return currentThoughtLevel
+    }
+    guard let thoughtOption = configOption(matchingCategory: "thought_level", in: options),
+          isValidConfigChoice(currentThoughtLevel, for: thoughtOption) else {
+        return nil
+    }
+    return currentThoughtLevel
+}
+
+nonisolated func pruneIncompatibleOverrides(
+    _ overrides: [String: String],
+    for options: [ACPConfigOption]
+) -> [String: String] {
+    overrides.filter { configId, value in
+        guard let option = options.first(where: { $0.id == configId }) else {
+            return false
+        }
+        return isValidConfigChoice(value, for: option)
+    }
+}
+
+private nonisolated func draftConfigOverrides(
+    for options: [ACPConfigOption],
     defaultModel: String?,
     defaultThoughtLevel: String?,
     pendingOverrides: [String: String]
-) -> [ACPConfigOption] {
+) -> [String: String] {
     var overrides: [String: String] = [:]
     if let defaultModel, !defaultModel.isEmpty,
        let modelOption = configOption(matchingCategory: "model", in: options) {
@@ -437,6 +481,60 @@ nonisolated func resolvedDraftConfigOptions(
     for (key, value) in pendingOverrides {
         overrides[key] = value
     }
+    return overrides
+}
+
+nonisolated func resolvedDraftConfigOptions(
+    _ options: [ACPConfigOption],
+    configOptionsByModel: [String: [ACPConfigOption]] = [:],
+    defaultModel: String?,
+    defaultThoughtLevel: String?,
+    pendingOverrides: [String: String]
+) -> [ACPConfigOption] {
+    let modelOption = configOption(matchingCategory: "model", in: options)
+    let effectiveModel: String? = {
+        guard let modelOption else { return nil }
+        if let pending = pendingOverrides[modelOption.id], !pending.isEmpty {
+            return pending
+        }
+        if let defaultModel, !defaultModel.isEmpty {
+            return defaultModel
+        }
+        return modelOption.currentValue
+    }()
+
+    if let effectiveModel,
+       let modelTemplate = configOptionsByModel[effectiveModel],
+       !modelTemplate.isEmpty {
+        let inheritedValues = configValues(of: options)
+        let explicitOverrides = draftConfigOverrides(
+            for: modelTemplate,
+            defaultModel: defaultModel,
+            defaultThoughtLevel: defaultThoughtLevel,
+            pendingOverrides: pendingOverrides
+        )
+
+        return modelTemplate.map { templateOption in
+            let candidate = explicitOverrides[templateOption.id]
+                ?? inheritedValues[templateOption.id]
+                ?? templateOption.currentValue
+            return ACPConfigOption(
+                id: templateOption.id,
+                name: templateOption.name,
+                category: templateOption.category,
+                type: templateOption.type,
+                currentValue: isValidConfigChoice(candidate, for: templateOption) ? candidate : templateOption.currentValue,
+                options: templateOption.options
+            )
+        }
+    }
+
+    let overrides = draftConfigOverrides(
+        for: options,
+        defaultModel: defaultModel,
+        defaultThoughtLevel: defaultThoughtLevel,
+        pendingOverrides: pendingOverrides
+    )
     return applyConfigOverrides(options, overrides: overrides)
 }
 
@@ -496,10 +594,7 @@ nonisolated func shouldApplyConfigOptionUpdate(
     if option.currentValue == update.value {
         return false
     }
-    if !option.options.isEmpty && !option.options.contains(where: { $0.value == update.value }) {
-        return false
-    }
-    return true
+    return isValidConfigChoice(update.value, for: option)
 }
 
 // MARK: - Timeline Grouping & Tool Call Summary
