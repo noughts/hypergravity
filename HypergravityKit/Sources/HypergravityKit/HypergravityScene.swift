@@ -1,9 +1,12 @@
+import AppKit
 import SwiftUI
 
 public struct HypergravityScene: Scene {
     @State private var store = HypergravityStore()
 
-    public init() {}
+    public init() {
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
 
     public var body: some Scene {
         WindowGroup("Hypergravity") {

@@ -161,4 +161,101 @@ struct GitHubPullRequestTests {
         )
         #expect(missing == nil)
     }
+
+    @Test func buildBatchGraphQLQueryDeduplicatesAndSkipsEmptyBranches() throws {
+        #expect(buildBatchPullRequestGraphQLQuery(branches: []) == nil)
+        #expect(buildBatchPullRequestGraphQLQuery(branches: ["", ""]) == nil)
+
+        let batch = try #require(
+            buildBatchPullRequestGraphQLQuery(branches: ["feat/a", "", "feat/b", "feat/a"])
+        )
+        #expect(batch.variables.map(\.name) == ["b0", "b1"])
+        #expect(batch.variables.map(\.value) == ["feat/a", "feat/b"])
+        #expect(batch.branchByAlias == ["b0": "feat/a", "b1": "feat/b"])
+        #expect(batch.query.contains("$b0: String!"))
+        #expect(batch.query.contains("$b1: String!"))
+        #expect(batch.query.contains("b0: pullRequests(headRefName: $b0"))
+        #expect(batch.query.contains("b1: pullRequests(headRefName: $b1"))
+    }
+
+    @Test func parseBatchGraphQLResponseResolvesEachBranchWithPriority() throws {
+        let json = """
+        {
+          "data": {
+            "repository": {
+              "b0": {
+                "nodes": [
+                  {
+                    "number": 50,
+                    "title": "Old closed",
+                    "url": "https://github.com/noughts/hypergravity/pull/50",
+                    "state": "CLOSED",
+                    "isDraft": false,
+                    "headRefName": "feat/a",
+                    "mergeQueueEntry": null
+                  },
+                  {
+                    "number": 51,
+                    "title": "Active PR",
+                    "url": "https://github.com/noughts/hypergravity/pull/51",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "feat/a",
+                    "mergeQueueEntry": {
+                      "state": "QUEUED",
+                      "position": 3
+                    }
+                  }
+                ]
+              },
+              "b1": {
+                "nodes": [
+                  {
+                    "number": 48,
+                    "title": "Merged PR",
+                    "url": "https://github.com/noughts/hypergravity/pull/48",
+                    "state": "MERGED",
+                    "isDraft": false,
+                    "headRefName": "feat/b",
+                    "mergeQueueEntry": null
+                  }
+                ]
+              },
+              "b2": {
+                "nodes": []
+              }
+            }
+          }
+        }
+        """
+
+        let branchByAlias = ["b0": "feat/a", "b1": "feat/b", "b2": "feat/c"]
+        let results = parseBatchPullRequestGraphQLResponse(Data(json.utf8), branchByAlias: branchByAlias)
+        #expect(results.count == 2)
+        #expect(results["feat/a"]?.number == 51)
+        #expect(results["feat/a"]?.status == .inMergeQueue(position: 3))
+        #expect(results["feat/b"]?.number == 48)
+        #expect(results["feat/b"]?.status == .merged)
+        #expect(results["feat/c"] == nil)
+        #expect(parseBatchPullRequestGraphQLResponse(Data("invalid".utf8), branchByAlias: branchByAlias).isEmpty)
+    }
+
+    @MainActor
+    @Test func storeLooksUpPullRequestUsingNormalizedCwd() {
+        let defaults = UserDefaults(suiteName: "GitHubPullRequestTests.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        let pr = GitHubPullRequest(
+            number: 61,
+            title: "Show PR status in sidebar",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/61")!,
+            status: .open,
+            headRefName: "hypergravity/swift-falcon-517e"
+        )
+        store.pullRequestsByCwd["/tmp/workspace/repo"] = pr
+
+        #expect(store.pullRequest(forCwd: "/tmp/workspace/repo") == pr)
+        #expect(store.pullRequest(forCwd: "/tmp/workspace/repo/") == pr)
+        #expect(store.pullRequest(forCwd: "") == nil)
+        #expect(store.pullRequest(forCwd: "/tmp/workspace/other") == nil)
+    }
 }

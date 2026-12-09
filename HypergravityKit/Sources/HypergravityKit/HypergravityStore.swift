@@ -89,6 +89,7 @@ final class HypergravityStore {
         }
     }
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
+    var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var composerText: String = ""
     var composerImages: [ACPImageContent] = []
     var draftErrorMessage: String?
@@ -115,6 +116,7 @@ final class HypergravityStore {
     /// `session/list` に現れるまでの間だけ作成したセッション ID を新しい順で保持する。
     private var pendingSessionListIds: [String] = []
     private var sessionsRefreshGeneration: UInt64 = 0
+    private var pullRequestRefreshGeneration: UInt64 = 0
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
@@ -256,6 +258,53 @@ final class HypergravityStore {
         return name.isEmpty ? nil : name
     }
 
+    func pullRequest(forCwd cwd: String) -> GitHubPullRequest? {
+        let normalized = normalizeWorkspacePath(cwd)
+        guard !normalized.isEmpty else { return nil }
+        return pullRequestsByCwd[normalized]
+    }
+
+    func refreshPullRequests() async {
+        pullRequestRefreshGeneration &+= 1
+        let generation = pullRequestRefreshGeneration
+
+        var targets: [PullRequestQueryTarget] = sessions.compactMap { summary in
+            let normalized = normalizeWorkspacePath(summary.cwd)
+            guard !normalized.isEmpty else { return nil }
+            let branch = loadedSessions[summary.sessionId]?.gitBranch
+            return PullRequestQueryTarget(cwd: normalized, fallbackBranch: branch)
+        }
+        if let active = activeSession {
+            let normalized = normalizeWorkspacePath(active.cwd)
+            if !normalized.isEmpty {
+                targets.append(PullRequestQueryTarget(cwd: normalized, fallbackBranch: active.gitBranch))
+            }
+        }
+
+        guard !targets.isEmpty else {
+            if !pullRequestsByCwd.isEmpty {
+                pullRequestsByCwd = [:]
+            }
+            return
+        }
+
+        let fetched = await fetchGitHubPullRequests(for: targets)
+        guard generation == pullRequestRefreshGeneration, !Task.isCancelled else { return }
+        if pullRequestsByCwd != fetched {
+            pullRequestsByCwd = fetched
+        }
+    }
+
+    func refreshPullRequest(forCwd cwd: String, fallbackBranch: String? = nil) async {
+        let normalized = normalizeWorkspacePath(cwd)
+        guard !normalized.isEmpty else { return }
+        let fetched = await fetchGitHubPullRequest(at: normalized, fallbackBranch: fallbackBranch)
+        guard !Task.isCancelled else { return }
+        if pullRequestsByCwd[normalized] != fetched {
+            pullRequestsByCwd[normalized] = fetched
+        }
+    }
+
     func connect() async {
         // 再接続後も開いていたセッションを開き直す
         let previousSessionId = activeSessionId
@@ -315,6 +364,8 @@ final class HypergravityStore {
         deletedSessionIds.removeAll()
         pendingSessionListIds.removeAll()
         sessionsRefreshGeneration &+= 1
+        pullRequestRefreshGeneration &+= 1
+        pullRequestsByCwd.removeAll()
         agentDefaultConfigOptions.removeAll()
         configOptionsByModel.removeAll()
         if let existing = client {
@@ -326,6 +377,8 @@ final class HypergravityStore {
     func refreshSessions() async {
         guard let client else { return }
         sessionsRefreshGeneration &+= 1
+        pullRequestRefreshGeneration &+= 1
+        pullRequestsByCwd.removeAll()
         let generation = sessionsRefreshGeneration
         do {
             let listed = try await client.listSessions()
