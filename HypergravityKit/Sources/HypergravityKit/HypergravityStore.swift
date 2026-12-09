@@ -424,8 +424,6 @@ final class HypergravityStore {
     func refreshSessions() async {
         guard let client else { return }
         sessionsRefreshGeneration &+= 1
-        pullRequestRefreshGeneration &+= 1
-        pullRequestsByCwd.removeAll()
         let generation = sessionsRefreshGeneration
         do {
             let listed = try await client.listSessions()
@@ -439,6 +437,14 @@ final class HypergravityStore {
             sessions = reconciled.sessions
             pendingSessionListIds = reconciled.remainingPendingIds
             archivedSessionIds = prunedArchivedSessionIds(archivedSessionIds, validSessions: reconciled.sessions)
+            let prunedPullRequests = prunedPullRequestsByCwd(
+                pullRequestsByCwd,
+                validSessions: reconciled.sessions,
+                activeSessionCwd: activeSession?.cwd
+            )
+            if pullRequestsByCwd != prunedPullRequests {
+                pullRequestsByCwd = prunedPullRequests
+            }
             await resolveSessionWorkspaceRoots(for: sessions)
         } catch where isAuthenticationRequiredError(error) {
             connectionState = .failed(error.localizedDescription)

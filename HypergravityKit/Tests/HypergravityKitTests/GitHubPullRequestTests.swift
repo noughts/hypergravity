@@ -258,4 +258,105 @@ struct GitHubPullRequestTests {
         #expect(store.pullRequest(forCwd: "") == nil)
         #expect(store.pullRequest(forCwd: "/tmp/workspace/other") == nil)
     }
+
+    @Test func prunedPullRequestsByCwdKeepsListedAndActiveAndDropsStale() {
+        let prA = GitHubPullRequest(
+            number: 71,
+            title: "PR A",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/71")!,
+            status: .merged,
+            headRefName: "feat/a"
+        )
+        let prB = GitHubPullRequest(
+            number: 72,
+            title: "PR B",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/72")!,
+            status: .open,
+            headRefName: "feat/b"
+        )
+        let prStale = GitHubPullRequest(
+            number: 73,
+            title: "PR Stale",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/73")!,
+            status: .closed,
+            headRefName: "feat/stale"
+        )
+
+        let existing: [String: GitHubPullRequest] = [
+            "/tmp/workspace/a": prA,
+            "/tmp/workspace/b": prB,
+            "/tmp/workspace/stale": prStale
+        ]
+        let sessions = [
+            ACPSessionSummary(sessionId: "s-a", cwd: "/tmp/workspace/a/", title: "A", updatedAt: nil)
+        ]
+
+        let prunedWithActive = prunedPullRequestsByCwd(
+            existing,
+            validSessions: sessions,
+            activeSessionCwd: "/tmp/workspace/b"
+        )
+        #expect(prunedWithActive == [
+            "/tmp/workspace/a": prA,
+            "/tmp/workspace/b": prB
+        ])
+
+        let prunedWithoutActive = prunedPullRequestsByCwd(
+            existing,
+            validSessions: sessions,
+            activeSessionCwd: nil
+        )
+        #expect(prunedWithoutActive == [
+            "/tmp/workspace/a": prA
+        ])
+    }
+
+    @MainActor
+    @Test func refreshSessionsPreservesPullRequestsForListedSessions() async {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) != nil else {
+            return
+        }
+
+        let defaults = UserDefaults(suiteName: "GitHubPullRequestTests.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        defer { store.disconnect() }
+
+        await store.connect()
+        guard case .ready = store.connectionState,
+              let listedSession = store.sessions.first(where: { !normalizeWorkspacePath($0.cwd).isEmpty }) else {
+            return
+        }
+
+        let listedCwd = normalizeWorkspacePath(listedSession.cwd)
+        let pr = GitHubPullRequest(
+            number: 999,
+            title: "Preserve PR status across refreshSessions",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/999")!,
+            status: .open,
+            headRefName: "feat/preserve"
+        )
+        let stalePr = GitHubPullRequest(
+            number: 998,
+            title: "Stale PR",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/998")!,
+            status: .closed,
+            headRefName: "feat/stale"
+        )
+        store.pullRequestsByCwd = [
+            listedCwd: pr,
+            "/tmp/hypergravity-nonexistent-\(UUID().uuidString)": stalePr
+        ]
+
+        store.startNewSessionDraft()
+        await store.refreshSessions()
+
+        #expect(store.pullRequest(forCwd: listedSession.cwd) == pr)
+        #expect(store.pullRequestsByCwd.count == 1)
+    }
 }
