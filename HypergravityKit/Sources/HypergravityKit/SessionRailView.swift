@@ -129,38 +129,8 @@ struct SessionRailView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(displayedConfigOptions) { option in
-                    railRow(systemImage: configOptionIcon(for: option)) {
-                        Text(option.name)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        if option.options.isEmpty {
-                            Text(currentOptionLabel(option))
-                                .font(.callout)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        } else {
-                            Menu {
-                                ForEach(option.options) { choice in
-                                    Button {
-                                        onSelectConfigOption(option.id, choice.value)
-                                    } label: {
-                                        if choice.value == option.currentValue {
-                                            Label(choice.name, systemImage: "checkmark")
-                                        } else {
-                                            Text(choice.name)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Text(currentOptionLabel(option))
-                                    .font(.callout)
-                                    .lineLimit(1)
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                        }
+                    ConfigOptionRow(option: option) { value in
+                        onSelectConfigOption(option.id, value)
                     }
                 }
 
@@ -274,19 +244,65 @@ struct SessionRailView: View {
         }
     }
 
-    private func configOptionIcon(for option: ACPConfigOption) -> String {
-        switch option.category ?? option.id {
-        case "model": return "cpu"
-        case "thought_level": return "brain"
-        case "mode": return "slider.horizontal.3"
-        case "speed": return "bolt"
-        default: return "gearshape"
+}
+
+struct ConfigOptionRow: View {
+    let option: ACPConfigOption
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: configOptionIcon(for: option))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: 16, alignment: .center)
+            Text(option.name)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if option.options.isEmpty {
+                Text(currentConfigOptionLabel(option))
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else {
+                Menu {
+                    ForEach(option.options) { choice in
+                        Button {
+                            onSelect(choice.value)
+                        } label: {
+                            if choice.value == option.currentValue {
+                                Label(choice.name, systemImage: "checkmark")
+                            } else {
+                                Text(choice.name)
+                            }
+                        }
+                    }
+                } label: {
+                    Text(currentConfigOptionLabel(option))
+                        .font(.callout)
+                        .lineLimit(1)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
         }
     }
+}
 
-    private func currentOptionLabel(_ option: ACPConfigOption) -> String {
-        option.options.first(where: { $0.value == option.currentValue })?.name ?? option.currentValue
+nonisolated func configOptionIcon(for option: ACPConfigOption) -> String {
+    switch option.category ?? option.id {
+    case "model": return "cpu"
+    case "thought_level": return "brain"
+    case "mode": return "slider.horizontal.3"
+    case "speed": return "bolt"
+    default: return "gearshape"
     }
+}
+
+nonisolated func currentConfigOptionLabel(_ option: ACPConfigOption) -> String {
+    option.options.first(where: { $0.value == option.currentValue })?.name ?? option.currentValue
 }
 
 // MARK: - Context Section
@@ -540,7 +556,6 @@ private func copyToPasteboard(_ text: String) {
                             newText: "line1\nchanged2\naddedA\naddedB\nline4\nchanged5\naddedC\n"
                         )
                     ],
-                    inputText: nil,
                     outputText: nil
                 )
             ),
@@ -559,7 +574,6 @@ private func copyToPasteboard(_ text: String) {
                             newText: "import SwiftUI\n\nstruct SessionRailView: View {\n    var body: some View { EmptyView() }\n}\n"
                         )
                     ],
-                    inputText: nil,
                     outputText: nil
                 )
             )

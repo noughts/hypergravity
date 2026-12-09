@@ -104,7 +104,7 @@ struct HypergravityKitTests {
             title: "ls",
             kind: "execute",
             status: .inProgress,
-            inputText: "ls -la",
+            rawInput: .object(["CommandLine": .string("ls -la")]),
             outputText: nil
         )
         state = applySessionUpdate(.toolCall(initialTool), to: state, receivedAt: t3)
@@ -116,7 +116,6 @@ struct HypergravityKitTests {
             title: "ls",
             kind: "execute",
             status: .completed,
-            inputText: nil,
             outputText: "file.txt"
         )
         state = applySessionUpdate(.toolCallUpdate(updatedTool), to: state, receivedAt: t4)
@@ -138,7 +137,7 @@ struct HypergravityKitTests {
         state = applySessionUpdate(.agentThoughtChunk("thinking"), to: state, receivedAt: nil)
         state = applySessionUpdate(.agentMessageChunk("hello"), to: state, receivedAt: nil)
         state = applySessionUpdate(
-            .toolCall(ToolCallState(toolCallId: "t-1", name: "read_file", title: "README", kind: "read", status: .completed, inputText: nil, outputText: nil)),
+            .toolCall(ToolCallState(toolCallId: "t-1", name: "read_file", title: "README", kind: "read", status: .completed, outputText: nil)),
             to: state,
             receivedAt: nil
         )
@@ -246,11 +245,6 @@ struct HypergravityKitTests {
         #expect(filterSlashCommands(commands, for: "/").count == 3)
         #expect(filterSlashCommands(commands, for: "/pl").map(\.name) == ["plan"])
         #expect(filterSlashCommands(commands, for: "/plan do something").isEmpty)
-    }
-
-    @Test func formatTokenUsageCompact() {
-        #expect(formatTokenUsage(ACPUsage(used: 9_677, size: 1_048_576)) == "9.7k / 1.0M (1%)")
-        #expect(formatTokenUsage(ACPUsage(used: 0, size: 0)) == "")
     }
 
     @Test func splitMarkdownBlocksSeparatesHeadingsAndCodeFences() {
@@ -1230,9 +1224,9 @@ struct HypergravityKitTests {
     }
 
     @Test func groupTimelineItemsGroupsConsecutiveToolCallsWhenEnabled() {
-        let tool1 = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .completed, inputText: nil, outputText: nil)
-        let tool2 = ToolCallState(toolCallId: "t2", name: "exec", title: "Run test", kind: "execute", status: .completed, inputText: nil, outputText: nil)
-        let tool3 = ToolCallState(toolCallId: "t3", name: "edit", title: "Edit B", kind: "edit", status: .inProgress, inputText: nil, outputText: nil)
+        let tool1 = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .completed, outputText: nil)
+        let tool2 = ToolCallState(toolCallId: "t2", name: "exec", title: "Run test", kind: "execute", status: .completed, outputText: nil)
+        let tool3 = ToolCallState(toolCallId: "t3", name: "edit", title: "Edit B", kind: "edit", status: .inProgress, outputText: nil)
 
         let items: [TimelineItem] = [
             .userMessage(id: "u1", text: "Hi"),
@@ -1299,7 +1293,6 @@ struct HypergravityKitTests {
                 kind: "read",
                 status: .completed,
                 locations: ["/repo/A.swift"],
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1309,7 +1302,6 @@ struct HypergravityKitTests {
                 kind: "search",
                 status: .completed,
                 locations: ["/repo/B.swift"],
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1319,7 +1311,6 @@ struct HypergravityKitTests {
                 kind: "edit",
                 status: .inProgress,
                 locations: ["/repo/HypergravityStore.swift"],
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1328,7 +1319,6 @@ struct HypergravityKitTests {
                 title: "MCP A",
                 kind: "other",
                 status: .completed,
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1337,7 +1327,6 @@ struct HypergravityKitTests {
                 title: "MCP B",
                 kind: "_custom",
                 status: .completed,
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1346,7 +1335,6 @@ struct HypergravityKitTests {
                 title: "xcodebuild",
                 kind: "execute",
                 status: .completed,
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1355,7 +1343,6 @@ struct HypergravityKitTests {
                 title: "swift test",
                 kind: "execute",
                 status: .completed,
-                inputText: nil,
                 outputText: nil
             )
         ]
@@ -2680,7 +2667,6 @@ struct SessionRailTests {
                 kind: "edit",
                 status: .failed,
                 diffs: [ACPFileDiff(path: "/repo/Fail.swift", oldText: "a\n", newText: "b\n")],
-                inputText: nil,
                 outputText: nil
             )),
             .toolCall(ToolCallState(
@@ -2690,7 +2676,6 @@ struct SessionRailTests {
                 kind: "edit",
                 status: .pending,
                 diffs: [ACPFileDiff(path: "/repo/Pending.swift", oldText: "a\n", newText: "b\n")],
-                inputText: nil,
                 outputText: nil
             )),
             .toolCall(ToolCallState(
@@ -2700,7 +2685,6 @@ struct SessionRailTests {
                 kind: "edit",
                 status: .completed,
                 diffs: [ACPFileDiff(path: "/repo/Ok.swift", oldText: "a\n", newText: "b\n")],
-                inputText: nil,
                 outputText: nil
             )),
         ]
@@ -2794,7 +2778,7 @@ struct SessionRailTests {
             kind: "read",
             status: .completed,
             locations: ["/tmp/screen.png", "/tmp/notes.swift"],
-            inputText: nil,
+            rawInput: nil,
             outputText: "Showing binary file of type image/png"
         )
         #expect(toolCallThumbnails(for: readWithLocation) == [.file(URL(filePath: "/tmp/screen.png"))])
@@ -2806,7 +2790,7 @@ struct SessionRailTests {
             kind: "read",
             status: .completed,
             locations: [],
-            inputText: "{\n  \"Path\" : \"/var/folders/tmp/RenderPreview.png\"\n}",
+            rawInput: .object(["Path": .string("/var/folders/tmp/RenderPreview.png")]),
             outputText: "Showing binary file of type image/png"
         )
         #expect(toolCallThumbnails(for: readWithInputPath) == [.file(URL(filePath: "/var/folders/tmp/RenderPreview.png"))])
@@ -2818,7 +2802,7 @@ struct SessionRailTests {
             kind: "read",
             status: .completed,
             locations: ["assets/logo.webp"],
-            inputText: nil,
+            rawInput: nil,
             outputText: nil
         )
         #expect(
@@ -2833,7 +2817,7 @@ struct SessionRailTests {
             kind: "edit",
             status: .completed,
             locations: ["/tmp/screen.png"],
-            inputText: nil,
+            rawInput: nil,
             outputText: nil
         )
         #expect(toolCallThumbnails(for: editWithImageLocation).isEmpty)
@@ -2845,7 +2829,7 @@ struct SessionRailTests {
             kind: "read",
             status: .failed,
             locations: ["/tmp/missing.png"],
-            inputText: nil,
+            rawInput: nil,
             outputText: "Not found"
         )
         #expect(toolCallThumbnails(for: failedRead).isEmpty)
@@ -2865,7 +2849,7 @@ struct SessionRailTests {
             status: .completed,
             locations: ["/tmp/screen.png"],
             images: [inlineImage],
-            inputText: nil,
+            rawInput: nil,
             outputText: nil
         )
         #expect(toolCallThumbnails(for: readWithInlineAndSameLocation) == [.inline(inlineImage)])

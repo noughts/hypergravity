@@ -297,7 +297,8 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
     let locations: [String]
     let diffs: [ACPFileDiff]
     let images: [ACPImageContent]
-    let inputText: String?
+    /// ACP の `rawInput`(agy は旧形式の `args` にも同じ値を入れる)。
+    let rawInput: JSONValue?
     let outputText: String?
 
     init(
@@ -309,7 +310,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         locations: [String] = [],
         diffs: [ACPFileDiff] = [],
         images: [ACPImageContent] = [],
-        inputText: String?,
+        rawInput: JSONValue? = nil,
         outputText: String?
     ) {
         self.toolCallId = toolCallId
@@ -320,11 +321,16 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         self.locations = locations
         self.diffs = diffs
         self.images = images
-        self.inputText = inputText
+        self.rawInput = rawInput
         self.outputText = outputText
     }
 
     var id: String { toolCallId }
+
+    var inputText: String? {
+        let text = formatToolArgs(rawInput)
+        return text.isEmpty ? nil : text
+    }
 
     var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -697,9 +703,6 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
     let diffs = extractToolDiffs(from: obj)
     let images = extractToolImages(from: obj)
 
-    let inputValue = obj["rawInput"] ?? obj["args"]
-    let inputText: String? = inputValue.map(formatToolArgs).flatMap { $0.isEmpty ? nil : $0 }
-
     let outputText = extractToolOutput(from: obj)
 
     return ToolCallState(
@@ -711,7 +714,7 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
         locations: locations,
         diffs: diffs,
         images: images,
-        inputText: inputText,
+        rawInput: obj["rawInput"] ?? obj["args"],
         outputText: outputText
     )
 }

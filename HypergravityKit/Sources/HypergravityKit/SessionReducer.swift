@@ -297,7 +297,7 @@ nonisolated func applySessionUpdate(
                     locations: incoming.locations.isEmpty ? existing.locations : incoming.locations,
                     diffs: incoming.diffs.isEmpty ? existing.diffs : incoming.diffs,
                     images: incoming.images.isEmpty ? existing.images : incoming.images,
-                    inputText: incoming.inputText ?? existing.inputText,
+                    rawInput: incoming.rawInput ?? existing.rawInput,
                     outputText: incoming.outputText ?? existing.outputText
                 )
                 timeline[index] = .toolCall(merged, timestamp: existingTimestamp ?? receivedAt)
@@ -470,11 +470,6 @@ nonisolated func usagePercent(_ usage: ACPUsage) -> Int {
 nonisolated func formatTokenCountPair(_ usage: ACPUsage) -> String {
     guard usage.size > 0 else { return "" }
     return "\(formatCompactCount(usage.used)) / \(formatCompactCount(usage.size))"
-}
-
-nonisolated func formatTokenUsage(_ usage: ACPUsage) -> String {
-    guard usage.size > 0 else { return "" }
-    return "\(formatTokenCountPair(usage)) (\(usagePercent(usage))%)"
 }
 
 nonisolated func formatSessionCost(
@@ -825,7 +820,8 @@ nonisolated func groupTimelineItems(
     }
 
     for item in items {
-        if case .toolCall(let state, _) = item {
+        // update_steps はステップの区切りなので、グループに埋もれさせず単独で表示する。
+        if case .toolCall(let state, _) = item, agySteps(of: state) == nil {
             pendingTools.append(state)
         } else {
             flushPendingTools()
@@ -841,6 +837,7 @@ nonisolated enum ToolCallSummaryCategory: CaseIterable, Equatable, Sendable {
     case edit
     case explore
     case fetch
+    case backgroundTask
     case other
     case execute
 }
@@ -852,8 +849,10 @@ nonisolated struct ToolCallSummarySegment: Identifiable, Equatable, Sendable {
     let isActive: Bool
 }
 
-nonisolated func toolCallSummaryCategory(for kind: String?) -> ToolCallSummaryCategory {
-    switch kind {
+nonisolated func toolCallSummaryCategory(for call: ToolCallState) -> ToolCallSummaryCategory {
+    // agy の manage_task は kind が other なので、名前でバックグラウンドタスク操作として数える。
+    if agyTaskAction(of: call) != nil { return .backgroundTask }
+    switch call.kind {
     case "edit", "delete", "move":
         return .edit
     case "read", "search":
@@ -875,7 +874,7 @@ nonisolated func summarizeToolCallGroup(
 
     var grouped: [ToolCallSummaryCategory: [ToolCallState]] = [:]
     for call in toolCalls {
-        let category = toolCallSummaryCategory(for: call.kind)
+        let category = toolCallSummaryCategory(for: call)
         grouped[category, default: []].append(call)
     }
 
@@ -934,6 +933,9 @@ private nonisolated func formatSummaryText(
         return isActive
             ? localized("Fetching \(count) sources", locale: locale)
             : localized("Fetched \(count) sources", locale: locale)
+
+    case .backgroundTask:
+        return localized("Managed \(count) background tasks", locale: locale)
 
     case .other:
         return localized("\(count) tools", locale: locale)
@@ -1019,7 +1021,7 @@ nonisolated func toolCallThumbnails(
     }
 
     var imageURLs = toolCall.locations.compactMap { resolveLocalImageURL(from: $0, cwd: cwd) }
-    if imageURLs.isEmpty, let inputPath = extractInputFilePath(from: toolCall.inputText),
+    if imageURLs.isEmpty, let inputPath = extractInputFilePath(from: toolCall.rawInput),
        let url = resolveLocalImageURL(from: inputPath, cwd: cwd) {
         imageURLs.append(url)
     }
@@ -1064,10 +1066,8 @@ private nonisolated func isImageReadToolCall(_ toolCall: ToolCallState) -> Bool 
     return toolCall.kind == nil && toolCall.name == "read_file"
 }
 
-private nonisolated func extractInputFilePath(from inputText: String?) -> String? {
-    guard let inputText, !inputText.isEmpty,
-          let data = inputText.data(using: .utf8),
-          let object = try? JSONDecoder().decode([String: JSONValue].self, from: data) else {
+private nonisolated func extractInputFilePath(from rawInput: JSONValue?) -> String? {
+    guard let object = rawInput?.objectValue else {
         return nil
     }
     for key in ["Path", "path", "file_path", "filePath"] {
