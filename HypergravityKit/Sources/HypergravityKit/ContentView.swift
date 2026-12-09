@@ -12,6 +12,9 @@ struct ContentView: View {
     @FocusState private var isComposerFocused: Bool
     @State private var isImageDropTargeted = false
     @State private var isShowingMCPServers = false
+    /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は isShowingMCPServers と store の activeSession から導出する
+    @State private var multiSelection: Set<SidebarSelection> = []
+    @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
     @State private var keyDownMonitor: Any?
 
     var body: some View {
@@ -38,19 +41,28 @@ struct ContentView: View {
 
     // MARK: - Sidebar
 
-    private var sidebarSelection: Binding<SidebarSelection?> {
+    private var sidebarSelection: Binding<Set<SidebarSelection>> {
         Binding(
             get: {
+                if multiSelection.count > 1 {
+                    return multiSelection
+                }
                 if isShowingMCPServers {
-                    return .mcpServers
+                    return [.mcpServers]
                 }
                 if let sessionId = store.activeSession?.sessionId {
-                    return .session(sessionId)
+                    return [.session(sessionId)]
                 }
-                return nil
+                return []
             },
             set: { selection in
-                switch selection {
+                guard selection.count == 1, let single = selection.first else {
+                    // 複数選択中は表示中のセッションを切り替えない
+                    multiSelection = selection
+                    return
+                }
+                multiSelection = []
+                switch single {
                 case .mcpServers:
                     isShowingMCPServers = true
                 case .session(let selectedId):
@@ -61,11 +73,22 @@ struct ContentView: View {
                     if store.activeSessionId != selectedId {
                         Task { await store.selectSession(summary) }
                     }
-                case nil:
-                    break
                 }
             }
         )
+    }
+
+    private func sessions(in selection: Set<SidebarSelection>) -> [ACPSessionSummary] {
+        store.sessions.filter { selection.contains(.session($0.sessionId)) }
+    }
+
+    private func deleteSessions(_ summaries: [ACPSessionSummary]) {
+        multiSelection = []
+        Task {
+            for summary in summaries {
+                await store.deleteSession(summary)
+            }
+        }
     }
 
     private var sidebar: some View {
@@ -73,6 +96,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
                     isShowingMCPServers = false
+                    multiSelection = []
                     store.startNewSessionDraft()
                     isComposerFocused = true
                 } label: {
@@ -129,17 +153,47 @@ struct ContentView: View {
                         }
                         .padding(.vertical, 2)
                         .tag(SidebarSelection.session(session.sessionId))
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                Task { await store.deleteSession(session) }
-                            } label: {
-                                Label("Delete Conversation", systemImage: "trash")
-                            }
-                        }
                     }
                 }
             }
             .listStyle(.sidebar)
+            // セッションの作成・再接続など store 側で表示中のセッションが変わったら複数選択を解く
+            .onChange(of: store.activeSessionId) {
+                multiSelection = []
+            }
+            .contextMenu(forSelectionType: SidebarSelection.self) { selection in
+                let targets = sessions(in: selection)
+                if !targets.isEmpty {
+                    Button(role: .destructive) {
+                        sessionsPendingDeletion = targets
+                    } label: {
+                        if targets.count == 1 {
+                            Label("Delete Conversation", systemImage: "trash")
+                        } else {
+                            Label("Delete \(targets.count) Conversations", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+            .onDeleteCommand {
+                sessionsPendingDeletion = sessions(in: sidebarSelection.wrappedValue)
+            }
+            .confirmationDialog(
+                sessionsPendingDeletion.count == 1
+                    ? Text("Delete this conversation?")
+                    : Text("Delete \(sessionsPendingDeletion.count) conversations?"),
+                isPresented: Binding(
+                    get: { !sessionsPendingDeletion.isEmpty },
+                    set: { if !$0 { sessionsPendingDeletion = [] } }
+                ),
+                presenting: sessionsPendingDeletion
+            ) { targets in
+                Button("Delete", role: .destructive) {
+                    deleteSessions(targets)
+                }
+            } message: { _ in
+                Text("This can't be undone.")
+            }
 
             Divider()
 
