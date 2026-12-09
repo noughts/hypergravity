@@ -5,13 +5,37 @@ struct SessionRailView: View {
     let session: SessionState
     let repositoryName: String?
     let skipPermissionPrompts: Bool
+    var previewPullRequest: GitHubPullRequest? = nil
     let onSelectConfigOption: (String, String) -> Void
 
     @State private var copiedSessionId = false
     @State private var isCommandsExpanded = false
+    @State private var livePullRequest: GitHubPullRequest?
+    @State private var prRefreshTrigger = 0
 
     private var displayedConfigOptions: [ACPConfigOption] {
         visibleConfigOptions(session.configOptions, skipPermissionPrompts: skipPermissionPrompts)
+    }
+
+    private var displayedPullRequest: GitHubPullRequest? {
+        previewPullRequest ?? livePullRequest
+    }
+
+    private var sessionWatchIdentity: String {
+        "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")"
+    }
+
+    private var completedToolCallCount: Int {
+        session.timeline.count { item in
+            if case .toolCall(let call, _) = item {
+                return call.status == .completed
+            }
+            return false
+        }
+    }
+
+    private var pullRequestTaskID: String {
+        "\(sessionWatchIdentity)|\(completedToolCallCount)|\(prRefreshTrigger)"
     }
 
     private var workspaceDisplayName: String {
@@ -26,6 +50,15 @@ struct SessionRailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 environmentSection
+
+                if let pullRequest = displayedPullRequest {
+                    Divider()
+
+                    SessionPullRequestSection(
+                        pullRequest: pullRequest,
+                        onRefresh: { prRefreshTrigger += 1 }
+                    )
+                }
 
                 Divider()
 
@@ -46,6 +79,25 @@ struct SessionRailView: View {
             .font(.body)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: sessionWatchIdentity) { _, _ in
+            livePullRequest = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard previewPullRequest == nil else { return }
+            prRefreshTrigger += 1
+        }
+        .task(id: pullRequestTaskID) {
+            guard previewPullRequest == nil else { return }
+            while !Task.isCancelled {
+                let fetched = await fetchGitHubPullRequest(
+                    at: session.cwd,
+                    fallbackBranch: session.gitBranch
+                )
+                guard !Task.isCancelled else { return }
+                livePullRequest = fetched
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
     }
 
     // MARK: - Environment
@@ -299,6 +351,139 @@ nonisolated func configOptionIcon(for option: ACPConfigOption) -> String {
 
 nonisolated func currentConfigOptionLabel(_ option: ACPConfigOption) -> String {
     option.options.first(where: { $0.value == option.currentValue })?.name ?? option.currentValue
+}
+
+// MARK: - Pull Request Section
+
+private struct SessionPullRequestSection: View {
+    let pullRequest: GitHubPullRequest
+    let onRefresh: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Pull Request")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                PullRequestStatusBadge(status: pullRequest.status)
+            }
+
+            Button {
+                NSWorkspace.shared.open(pullRequest.url)
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: pullRequestStatusIcon(pullRequest.status))
+                        .foregroundStyle(pullRequestStatusColor(pullRequest.status))
+                        .frame(width: 16, alignment: .center)
+                        .padding(.top, 2)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pullRequest.title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text("#\(pullRequest.number)")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 3)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(pullRequest.url.absoluteString)
+            .contextMenu {
+                Button("Open in Browser") {
+                    NSWorkspace.shared.open(pullRequest.url)
+                }
+                Button("Copy Pull Request URL") {
+                    copyToPasteboard(pullRequest.url.absoluteString)
+                }
+                Divider()
+                Button("Refresh") {
+                    onRefresh()
+                }
+            }
+        }
+    }
+}
+
+private struct PullRequestStatusBadge: View {
+    let status: PullRequestStatus
+
+    var body: some View {
+        let color = pullRequestStatusColor(status)
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(pullRequestStatusLabel(status))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(color)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.12), in: Capsule())
+        .fixedSize()
+    }
+}
+
+private func pullRequestStatusLabel(_ status: PullRequestStatus) -> String {
+    switch status {
+    case .draft:
+        return String(localized: "Draft")
+    case .open:
+        return String(localized: "pr.status.open", defaultValue: "Open")
+    case .inMergeQueue(let position):
+        if let position {
+            return String(localized: "Merge Queue #\(position)")
+        }
+        return String(localized: "Merge Queue")
+    case .merged:
+        return String(localized: "Merged")
+    case .closed:
+        return String(localized: "Closed")
+    }
+}
+
+private func pullRequestStatusIcon(_ status: PullRequestStatus) -> String {
+    switch status {
+    case .draft:
+        return "pencil.circle"
+    case .open:
+        return "arrow.triangle.pull"
+    case .inMergeQueue:
+        return "clock.arrow.2.circlepath"
+    case .merged:
+        return "arrow.triangle.merge"
+    case .closed:
+        return "xmark.circle"
+    }
+}
+
+private func pullRequestStatusColor(_ status: PullRequestStatus) -> Color {
+    switch status {
+    case .draft:
+        return .secondary
+    case .open:
+        return .green
+    case .inMergeQueue:
+        return .orange
+    case .merged:
+        return .purple
+    case .closed:
+        return .red
+    }
 }
 
 // MARK: - Context Section
@@ -607,9 +792,77 @@ private func copyToPasteboard(_ text: String) {
         session: sampleSession,
         repositoryName: "hypergravity",
         skipPermissionPrompts: false,
+        previewPullRequest: GitHubPullRequest(
+            number: 59,
+            title: "Show live GitHub pull request status in session rail",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
+            status: .inMergeQueue(position: 2),
+            headRefName: "hypergravity/brisk-summit-ab5f"
+        ),
         onSelectConfigOption: { _, _ in }
     )
-    .frame(width: 280, height: 640)
+    .frame(width: 280, height: 680)
+}
+
+#Preview("Pull Request Statuses") {
+    VStack(alignment: .leading, spacing: 16) {
+        SessionPullRequestSection(
+            pullRequest: GitHubPullRequest(
+                number: 61,
+                title: "WIP: Refactor session rail layout",
+                url: URL(string: "https://github.com/noughts/hypergravity/pull/61")!,
+                status: .draft,
+                headRefName: "hypergravity/draft"
+            ),
+            onRefresh: {}
+        )
+        Divider()
+        SessionPullRequestSection(
+            pullRequest: GitHubPullRequest(
+                number: 60,
+                title: "Add live PR status section",
+                url: URL(string: "https://github.com/noughts/hypergravity/pull/60")!,
+                status: .open,
+                headRefName: "hypergravity/open"
+            ),
+            onRefresh: {}
+        )
+        Divider()
+        SessionPullRequestSection(
+            pullRequest: GitHubPullRequest(
+                number: 59,
+                title: "Queue PR for merge",
+                url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
+                status: .inMergeQueue(position: 1),
+                headRefName: "hypergravity/queue"
+            ),
+            onRefresh: {}
+        )
+        Divider()
+        SessionPullRequestSection(
+            pullRequest: GitHubPullRequest(
+                number: 58,
+                title: "Enlarge session rail fonts by one step",
+                url: URL(string: "https://github.com/noughts/hypergravity/pull/58")!,
+                status: .merged,
+                headRefName: "hypergravity/merged"
+            ),
+            onRefresh: {}
+        )
+        Divider()
+        SessionPullRequestSection(
+            pullRequest: GitHubPullRequest(
+                number: 57,
+                title: "Closed experiment",
+                url: URL(string: "https://github.com/noughts/hypergravity/pull/57")!,
+                status: .closed,
+                headRefName: "hypergravity/closed"
+            ),
+            onRefresh: {}
+        )
+    }
+    .padding(16)
+    .frame(width: 280)
 }
 
 #Preview("Session Rail - Empty") {
