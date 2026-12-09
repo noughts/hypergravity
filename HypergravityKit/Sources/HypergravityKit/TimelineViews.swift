@@ -128,6 +128,8 @@ private struct AgentMessageView: View {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
                         )
+                    case .list(let items):
+                        MarkdownListView(items: items)
                     case .table(let table):
                         MarkdownTableView(table: table)
                     case .image(let alt, let url):
@@ -177,9 +179,51 @@ private func inlineMarkdownText(_ source: String) -> Text {
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         )
     ) {
-        return Text(attributed)
+        return Text(applyingUnparsedStrongEmphasis(attributed))
     }
     return Text(source)
+}
+
+private struct MarkdownListView: View {
+    let items: [MarkdownListItem]
+
+    @ScaledMetric(relativeTo: .body) private var indentWidth = 18.0
+
+    var body: some View {
+        // 同じ深さで最も幅の広いマーカーに揃え、番号の桁数が違っても本文の開始位置をそろえる
+        let widestMarkers = Dictionary(items.map { ($0.depth, markerText(for: $0)) }) { $0.count >= $1.count ? $0 : $1 }
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    ZStack(alignment: .trailing) {
+                        Text(widestMarkers[item.depth] ?? "").hidden()
+                        Text(markerText(for: item))
+                    }
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    inlineMarkdownText(item.text)
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, CGFloat(item.depth) * indentWidth)
+            }
+        }
+    }
+
+    private func markerText(for item: MarkdownListItem) -> String {
+        switch item.marker {
+        case .ordered(let number): number
+        case .bullet:
+            switch item.depth % 3 {
+            case 0: "•"
+            case 1: "◦"
+            default: "▪"
+            }
+        }
+    }
 }
 
 /// Markdown の `![alt](url)` を画像として表示する。クリックすると本文中のリンクと同じく確認のうえ開く
@@ -825,10 +869,24 @@ nonisolated struct MarkdownTable: Equatable, Sendable {
     let rows: [[String]]
 }
 
+nonisolated enum MarkdownListMarker: Equatable, Sendable {
+    case bullet
+    /// 原文どおりの番号（`1.`、`2)` など）
+    case ordered(String)
+}
+
+nonisolated struct MarkdownListItem: Equatable, Sendable {
+    let marker: MarkdownListMarker
+    /// 入れ子の深さ（0 が最上位）
+    let depth: Int
+    var text: String
+}
+
 nonisolated enum MarkdownBlock: Equatable, Sendable {
     case heading(level: Int, text: String)
     case thematicBreak
     case prose(String)
+    case list([MarkdownListItem])
     case code(language: String, content: String)
     case table(MarkdownTable)
     case image(alt: String, url: URL)
@@ -837,6 +895,9 @@ nonisolated enum MarkdownBlock: Equatable, Sendable {
 nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
     var blocks: [MarkdownBlock] = []
     var proseLines: [String] = []
+    var listItems: [MarkdownListItem] = []
+    /// 開いているリスト項目のマーカーのインデント（入れ子の深さを決める）
+    var listIndents: [Int] = []
     var codeLines: [String] = []
     var inCodeBlock = false
     var codeLanguage = ""
@@ -847,6 +908,19 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
             blocks.append(.prose(joined))
         }
         proseLines.removeAll()
+    }
+
+    func flushList() {
+        if !listItems.isEmpty {
+            blocks.append(.list(listItems))
+        }
+        listItems.removeAll()
+        listIndents.removeAll()
+    }
+
+    func flushOpenBlocks() {
+        flushProse()
+        flushList()
     }
 
     let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
@@ -862,7 +936,7 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
                 codeLanguage = ""
                 inCodeBlock = false
             } else {
-                flushProse()
+                flushOpenBlocks()
                 codeLanguage = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                 inCodeBlock = true
             }
@@ -875,7 +949,7 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
                     headerLine: line,
                     separatorLine: lines[index + 1]
                   ) {
-            flushProse()
+            flushOpenBlocks()
             index += 2
             var rows: [[String]] = []
             while index < lines.count {
@@ -902,16 +976,42 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
             }
             blocks.append(.table(MarkdownTable(headers: headers, alignments: alignments, rows: rows)))
         } else if let heading = parseMarkdownHeading(line) {
-            flushProse()
+            flushOpenBlocks()
             blocks.append(.heading(level: heading.level, text: heading.text))
             index += 1
         } else if isThematicBreak(line) {
-            flushProse()
+            flushOpenBlocks()
             blocks.append(.thematicBreak)
             index += 1
         } else if let image = parseMarkdownImageLine(line) {
-            flushProse()
+            flushOpenBlocks()
             blocks.append(.image(alt: image.alt, url: image.url))
+            index += 1
+        } else if let item = parseMarkdownListItem(line) {
+            flushProse()
+            while let last = listIndents.last, last >= item.indent {
+                listIndents.removeLast()
+            }
+            // 最上位のマーカーの種類（箇条書き・番号付き）が変わったら別のリストにする
+            if listIndents.isEmpty,
+               let previous = listItems.last(where: { $0.depth == 0 }),
+               (previous.marker == .bullet) != (item.marker == .bullet) {
+                flushList()
+            }
+            listItems.append(MarkdownListItem(marker: item.marker, depth: listIndents.count, text: item.text))
+            listIndents.append(item.indent)
+            index += 1
+        } else if line.allSatisfy(\.isWhitespace) {
+            // 空行を挟んでも次の行がリスト項目なら同じリストが続く
+            let nextLine = lines[(index + 1)...].first { !$0.allSatisfy(\.isWhitespace) }
+            if nextLine.flatMap(parseMarkdownListItem) == nil {
+                flushList()
+            }
+            proseLines.append(line)
+            index += 1
+        } else if !listItems.isEmpty {
+            // リスト項目の継続行（遅延継続行を含む）は直前の項目の本文に続ける
+            listItems[listItems.count - 1].text += "\n" + line.trimmingCharacters(in: .whitespaces)
             index += 1
         } else {
             proseLines.append(line)
@@ -922,7 +1022,7 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
     if inCodeBlock {
         blocks.append(.code(language: codeLanguage, content: codeLines.joined(separator: "\n")))
     } else {
-        flushProse()
+        flushOpenBlocks()
     }
 
     return blocks
@@ -1065,6 +1165,20 @@ private nonisolated func parseMarkdownHeading(_ line: String) -> (level: Int, te
     return (level, text)
 }
 
+/// `- 項目`・`* 項目`・`+ 項目`・`1. 項目`・`1) 項目` の形のリスト項目なら、マーカーのインデント・マーカー・本文を返す
+private nonisolated func parseMarkdownListItem(_ line: String) -> (indent: Int, marker: MarkdownListMarker, text: String)? {
+    let leading = line.prefix(while: { $0 == " " || $0 == "\t" })
+    let rest = line.dropFirst(leading.count)
+    // ストリーミング中は毎チャンク全行を走査するので、正規表現の前に安く弾く
+    guard let first = rest.first, "-*+".contains(first) || first.isASCII && first.isNumber else { return nil }
+    let indent = leading.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+    guard let match = rest.wholeMatch(of: #/([-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?/#) else {
+        return nil
+    }
+    let marker: MarkdownListMarker = first.isNumber ? .ordered(String(match.1)) : .bullet
+    return (indent, marker, String(match.2 ?? "").trimmingCharacters(in: .whitespaces))
+}
+
 /// 1 行まるごとが `![alt](url)` の画像記法で、ローカルファイルの画像なら alt と URL を返す。
 /// スキームのない絶対パス（`/path/to.png`）もファイル URL として扱う。
 /// リモートの画像は URL 経由でデータが漏れうるため（ACP の "Rendering Agent Content"）、自動では読み込まず扱わない。
@@ -1077,6 +1191,73 @@ nonisolated func parseMarkdownImageLine(_ line: String) -> (alt: String, url: UR
     let url = target.hasPrefix("/") ? URL(filePath: target) : URL(string: target)
     guard let url, url.isFileURL else { return nil }
     return (String(match.1), url)
+}
+
+/// CommonMark の区切り文字の規則では、`）**に` のように約物と文字に挟まれた `**` は強調にならず文字のまま残る。
+/// 日本語の文章では頻出するので、パース後も文字として残った `**…**` を太字にする
+nonisolated func applyingUnparsedStrongEmphasis(_ text: AttributedString) -> AttributedString {
+    // ストリーミング中は毎チャンク呼ばれるので、`*` がなければすぐ返す
+    guard text.characters.contains("*") else { return text }
+
+    // コード内の文字は `**` として拾わないよう、別の文字に置き換えて走査する
+    var characters: [Character] = []
+    for run in text.runs {
+        let runCharacters = text.characters[run.range]
+        if run.inlinePresentationIntent?.contains(.code) == true {
+            characters.append(contentsOf: repeatElement(" ", count: runCharacters.count))
+        } else {
+            characters.append(contentsOf: runCharacters)
+        }
+    }
+    let pairs = strongDelimiterPairs(in: characters)
+    guard !pairs.isEmpty else { return text }
+
+    let indices = Array(text.characters.indices) + [text.endIndex]
+    // ランの境界が書記素の途中にあると文字数がずれるので、その場合は何もしない
+    guard indices.count == characters.count + 1 else { return text }
+    var result = AttributedString()
+    var cursor = 0
+    for pair in pairs {
+        result.append(text[indices[cursor]..<indices[pair.open]])
+        // 内側の既存の装飾（斜体・コードなど）は保ったまま太字を足す
+        result.append(
+            AttributedString(text[indices[pair.open + 2]..<indices[pair.close]])
+                .transformingAttributes(\.inlinePresentationIntent) { intent in
+                    intent.value = (intent.value ?? []).union(.stronglyEmphasized)
+                }
+        )
+        cursor = pair.close + 2
+    }
+    result.append(text[indices[cursor]..<text.endIndex])
+    return result
+}
+
+/// 文字として残った `**` を開きと閉じの組にし、それぞれの先頭の位置を返す。
+/// 空白に接する向きの `**` と、空行をまたぐ組は対象にしない
+private nonisolated func strongDelimiterPairs(in characters: [Character]) -> [(open: Int, close: Int)] {
+    var pairs: [(open: Int, close: Int)] = []
+    var opener: Int?
+    var offset = 0
+    while offset < characters.count {
+        if characters[offset] == "\n", offset > 0, characters[offset - 1] == "\n" {
+            opener = nil
+        }
+        guard offset + 1 < characters.count,
+              characters[offset] == "*", characters[offset + 1] == "*" else {
+            offset += 1
+            continue
+        }
+        let before = offset > 0 ? characters[offset - 1] : nil
+        let after = offset + 2 < characters.count ? characters[offset + 2] : nil
+        if let open = opener, offset > open + 2, let before, !before.isWhitespace {
+            pairs.append((open, offset))
+            opener = nil
+        } else if let after, !after.isWhitespace {
+            opener = offset
+        }
+        offset += 2
+    }
+    return pairs
 }
 
 /// ACP の "Rendering Agent Content" に従い、http(s) 以外のリンクは開く前にユーザーの確認が要る
