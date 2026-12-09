@@ -104,7 +104,7 @@ struct HypergravityKitTests {
             title: "ls",
             kind: "execute",
             status: .inProgress,
-            inputText: "ls -la",
+            rawInput: .object(["CommandLine": .string("ls -la")]),
             outputText: nil
         )
         state = applySessionUpdate(.toolCall(initialTool), to: state, receivedAt: t3)
@@ -116,7 +116,6 @@ struct HypergravityKitTests {
             title: "ls",
             kind: "execute",
             status: .completed,
-            inputText: nil,
             outputText: "file.txt"
         )
         state = applySessionUpdate(.toolCallUpdate(updatedTool), to: state, receivedAt: t4)
@@ -138,7 +137,7 @@ struct HypergravityKitTests {
         state = applySessionUpdate(.agentThoughtChunk("thinking"), to: state, receivedAt: nil)
         state = applySessionUpdate(.agentMessageChunk("hello"), to: state, receivedAt: nil)
         state = applySessionUpdate(
-            .toolCall(ToolCallState(toolCallId: "t-1", name: "read_file", title: "README", kind: "read", status: .completed, inputText: nil, outputText: nil)),
+            .toolCall(ToolCallState(toolCallId: "t-1", name: "read_file", title: "README", kind: "read", status: .completed, outputText: nil)),
             to: state,
             receivedAt: nil
         )
@@ -1225,9 +1224,9 @@ struct HypergravityKitTests {
     }
 
     @Test func groupTimelineItemsGroupsConsecutiveToolCallsWhenEnabled() {
-        let tool1 = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .completed, inputText: nil, outputText: nil)
-        let tool2 = ToolCallState(toolCallId: "t2", name: "exec", title: "Run test", kind: "execute", status: .completed, inputText: nil, outputText: nil)
-        let tool3 = ToolCallState(toolCallId: "t3", name: "edit", title: "Edit B", kind: "edit", status: .inProgress, inputText: nil, outputText: nil)
+        let tool1 = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .completed, outputText: nil)
+        let tool2 = ToolCallState(toolCallId: "t2", name: "exec", title: "Run test", kind: "execute", status: .completed, outputText: nil)
+        let tool3 = ToolCallState(toolCallId: "t3", name: "edit", title: "Edit B", kind: "edit", status: .inProgress, outputText: nil)
 
         let items: [TimelineItem] = [
             .userMessage(id: "u1", text: "Hi"),
@@ -1294,7 +1293,6 @@ struct HypergravityKitTests {
                 kind: "read",
                 status: .completed,
                 locations: ["/repo/A.swift"],
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1304,7 +1302,6 @@ struct HypergravityKitTests {
                 kind: "search",
                 status: .completed,
                 locations: ["/repo/B.swift"],
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1314,7 +1311,6 @@ struct HypergravityKitTests {
                 kind: "edit",
                 status: .inProgress,
                 locations: ["/repo/HypergravityStore.swift"],
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1323,7 +1319,6 @@ struct HypergravityKitTests {
                 title: "MCP A",
                 kind: "other",
                 status: .completed,
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1332,7 +1327,6 @@ struct HypergravityKitTests {
                 title: "MCP B",
                 kind: "_custom",
                 status: .completed,
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1341,7 +1335,6 @@ struct HypergravityKitTests {
                 title: "xcodebuild",
                 kind: "execute",
                 status: .completed,
-                inputText: nil,
                 outputText: nil
             ),
             ToolCallState(
@@ -1350,7 +1343,6 @@ struct HypergravityKitTests {
                 title: "swift test",
                 kind: "execute",
                 status: .completed,
-                inputText: nil,
                 outputText: nil
             )
         ]
@@ -2675,7 +2667,6 @@ struct SessionRailTests {
                 kind: "edit",
                 status: .failed,
                 diffs: [ACPFileDiff(path: "/repo/Fail.swift", oldText: "a\n", newText: "b\n")],
-                inputText: nil,
                 outputText: nil
             )),
             .toolCall(ToolCallState(
@@ -2685,7 +2676,6 @@ struct SessionRailTests {
                 kind: "edit",
                 status: .pending,
                 diffs: [ACPFileDiff(path: "/repo/Pending.swift", oldText: "a\n", newText: "b\n")],
-                inputText: nil,
                 outputText: nil
             )),
             .toolCall(ToolCallState(
@@ -2695,7 +2685,6 @@ struct SessionRailTests {
                 kind: "edit",
                 status: .completed,
                 diffs: [ACPFileDiff(path: "/repo/Ok.swift", oldText: "a\n", newText: "b\n")],
-                inputText: nil,
                 outputText: nil
             )),
         ]

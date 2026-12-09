@@ -14,16 +14,32 @@ struct TimelineItemView: View {
         case .agentThought(_, let text, let timestamp):
             ThoughtBlockView(text: text, timestamp: timestamp, strategy: thoughtTranslationStrategy)
         case .toolCall(let state, let timestamp):
-            ToolCallCardView(toolCall: state, timestamp: timestamp)
+            if let steps = agySteps(of: state) {
+                ChecklistView(steps: steps, timestamp: timestamp)
+            } else {
+                ToolCallCardView(toolCall: state, timestamp: timestamp)
+            }
         case .plan(_, let entries, let timestamp):
-            PlanCardView(entries: entries, timestamp: timestamp)
+            ChecklistView(steps: checklistSteps(from: entries), timestamp: timestamp)
         case .error(_, let text, let timestamp):
             ErrorBannerView(text: text, timestamp: timestamp)
         }
     }
 }
 
-private struct TimelineTimestampText: View {
+extension View {
+    /// タイムライン上のカードの背景と枠線。
+    func timelineCard() -> some View {
+        padding(10)
+            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+            )
+    }
+}
+
+struct TimelineTimestampText: View {
     let timestamp: Date?
 
     var body: some View {
@@ -536,11 +552,15 @@ private struct ToolCallCardView: View {
                                 .background(statusColor.opacity(0.15), in: Capsule())
                                 .foregroundStyle(statusColor)
                         }
-                        Text(toolCall.displayTitle)
-                            .font(.body.monospaced())
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.primary)
+                        if let action = agyTaskAction(of: toolCall) {
+                            AgyTaskActionLabel(action: action)
+                        } else {
+                            Text(toolCall.displayTitle)
+                                .font(.body.monospaced())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundStyle(.primary)
+                        }
                     }
                     Spacer()
                     TimelineTimestampText(timestamp: timestamp)
@@ -554,7 +574,7 @@ private struct ToolCallCardView: View {
 
             if isExpanded {
                 Divider()
-                if let inputText = toolCall.inputText, !inputText.isEmpty {
+                if let inputText = toolCall.inputText {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Input")
                             .font(.subheadline.weight(.semibold))
@@ -582,12 +602,7 @@ private struct ToolCallCardView: View {
                 }
             }
         }
-        .padding(10)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-        )
+        .timelineCard()
     }
 
     @ViewBuilder
@@ -619,56 +634,6 @@ private struct ToolCallCardView: View {
         case .completed: return .green
         case .failed: return .red
         case .other: return .secondary
-        }
-    }
-}
-
-private struct PlanCardView: View {
-    let entries: [PlanEntry]
-    let timestamp: Date?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Label("Plan", systemImage: "list.bullet.clipboard")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                TimelineTimestampText(timestamp: timestamp)
-            }
-            ForEach(entries) { entry in
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: planIcon(for: entry.status))
-                        .foregroundStyle(planColor(for: entry.status))
-                        .font(.callout)
-                        .padding(.top, 2)
-                    Text(entry.content)
-                        .font(.body)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        .padding(10)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-        )
-    }
-
-    private func planIcon(for status: String) -> String {
-        switch status {
-        case "completed": return "checkmark.circle.fill"
-        case "in_progress": return "arrow.trianglehead.2.clockwise.rotate.90"
-        default: return "circle"
-        }
-    }
-
-    private func planColor(for status: String) -> Color {
-        switch status {
-        case "completed": return .green
-        case "in_progress": return .blue
-        default: return .secondary
         }
     }
 }

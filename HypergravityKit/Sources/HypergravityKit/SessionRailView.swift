@@ -556,7 +556,6 @@ private func copyToPasteboard(_ text: String) {
                             newText: "line1\nchanged2\naddedA\naddedB\nline4\nchanged5\naddedC\n"
                         )
                     ],
-                    inputText: nil,
                     outputText: nil
                 )
             ),
@@ -575,7 +574,6 @@ private func copyToPasteboard(_ text: String) {
                             newText: "import SwiftUI\n\nstruct SessionRailView: View {\n    var body: some View { EmptyView() }\n}\n"
                         )
                     ],
-                    inputText: nil,
                     outputText: nil
                 )
             )
