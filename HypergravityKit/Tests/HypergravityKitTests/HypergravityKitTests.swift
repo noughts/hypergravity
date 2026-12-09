@@ -265,6 +265,62 @@ struct HypergravityKitTests {
         ])
     }
 
+    @Test func splitMarkdownBlocksParsesIndentedCodeFenceInsideList() {
+        let md = """
+        - **Guided Generation**
+          - 自由文をパースする必要がなく、Swift の構造体でそのまま候補配列を受け取れます。
+          ```swift
+          import FoundationModels
+
+          @Generable
+          struct SuggestedPrompts {
+              var suggestions: [String]
+          }
+          ```
+          - 次の項目
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .list([
+                MarkdownListItem(marker: .bullet, depth: 0, text: "**Guided Generation**"),
+                MarkdownListItem(marker: .bullet, depth: 1, text: "自由文をパースする必要がなく、Swift の構造体でそのまま候補配列を受け取れます。")
+            ]),
+            .code(language: "swift", content: """
+            import FoundationModels
+
+            @Generable
+            struct SuggestedPrompts {
+                var suggestions: [String]
+            }
+            """),
+            .list([
+                MarkdownListItem(marker: .bullet, depth: 0, text: "次の項目")
+            ])
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesExtendedCodeFences() {
+        let md = """
+        ````markdown
+        ```swift
+        let x = 1
+        ```
+        ````
+
+          ~~~bash
+          echo "hi"
+          ~~~
+
+        ```inline```
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .code(language: "markdown", content: "```swift\nlet x = 1\n```"),
+            .code(language: "bash", content: "echo \"hi\""),
+            .prose("```inline```")
+        ])
+    }
+
     @Test func splitMarkdownBlocksParsesGFMTablesWithAlignmentsAndInlinePipes() {
         let md = """
         取りうる選択肢
