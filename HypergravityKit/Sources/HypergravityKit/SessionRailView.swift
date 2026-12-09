@@ -12,7 +12,7 @@ struct SessionRailView: View {
 
     @State private var copiedSessionId = false
     @State private var isCommandsExpanded = false
-    @State private var liveChanges = SessionChangesSummary(files: [])
+    @State private var fetchedChanges: (identity: String, summary: SessionChangesSummary)?
     @State private var changesRefreshTrigger = 0
 
     private var displayedConfigOptions: [ACPConfigOption] {
@@ -20,7 +20,13 @@ struct SessionRailView: View {
     }
 
     private var displayedChanges: SessionChangesSummary {
-        previewChanges ?? liveChanges
+        if let previewChanges {
+            return previewChanges
+        }
+        if let fetchedChanges, fetchedChanges.identity == sessionWatchIdentity {
+            return fetchedChanges.summary
+        }
+        return SessionChangesSummary(files: [])
     }
 
     private var sessionWatchIdentity: String {
@@ -85,9 +91,6 @@ struct SessionRailView: View {
             .font(.body)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: sessionWatchIdentity) { _, _ in
-            liveChanges = SessionChangesSummary(files: [])
-        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if previewChanges == nil {
                 changesRefreshTrigger += 1
@@ -95,9 +98,10 @@ struct SessionRailView: View {
         }
         .task(id: changesTaskID) {
             guard previewChanges == nil else { return }
+            let identity = sessionWatchIdentity
             let fetched = await fetchGitChanges(at: session.cwd)
             guard !Task.isCancelled else { return }
-            liveChanges = fetched
+            fetchedChanges = (identity: identity, summary: fetched)
         }
     }
 

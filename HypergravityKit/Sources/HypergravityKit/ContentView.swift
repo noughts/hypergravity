@@ -39,7 +39,7 @@ struct ContentView: View {
     }
 
     private var activeSessionPullRequestRefreshKey: String {
-        guard let session = store.activeSession else { return "" }
+        guard let session = store.activeSession, !store.isLoadingSession else { return "" }
         let completedToolCallCount = session.timeline.count { item in
             if case .toolCall(let call, _) = item {
                 return call.status == .completed
@@ -130,11 +130,13 @@ struct ContentView: View {
                 try? await Task.sleep(for: .seconds(15))
             }
         }
-        .onChange(of: activeSessionPullRequestRefreshKey) { _, _ in
-            guard shouldPollPullRequests, let session = store.activeSession else { return }
-            Task {
-                await store.refreshPullRequest(forCwd: session.cwd, fallbackBranch: session.gitBranch)
+        .task(id: activeSessionPullRequestRefreshKey) {
+            guard shouldPollPullRequests,
+                  !activeSessionPullRequestRefreshKey.isEmpty,
+                  let session = store.activeSession else {
+                return
             }
+            await store.refreshPullRequest(forCwd: session.cwd, fallbackBranch: session.gitBranch)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard shouldPollPullRequests else { return }
@@ -273,7 +275,9 @@ struct ContentView: View {
             .listStyle(.sidebar)
             // セッションの作成・再接続など store 側で表示中のセッションが変わったら複数選択を解く
             .onChange(of: store.activeSessionId) {
-                multiSelection = []
+                if !multiSelection.isEmpty {
+                    multiSelection = []
+                }
             }
             .contextMenu(forSelectionType: SidebarSelection.self) { selection in
                 let targets = sessions(in: selection)
@@ -659,7 +663,8 @@ struct ContentView: View {
                 }
                 .padding(16)
             }
-            .onChange(of: session.timeline.last) { _, _ in
+            .task(id: session.timeline.last) {
+                guard !session.timeline.isEmpty else { return }
                 proxy.scrollTo("bottom-anchor", anchor: .bottom)
             }
         }

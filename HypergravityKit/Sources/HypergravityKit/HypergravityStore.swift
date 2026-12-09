@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import os
 import UniformTypeIdentifiers
 
 enum ConnectionState: Equatable {
@@ -99,6 +100,9 @@ final class HypergravityStore {
     private var isCreatingSession: Bool = false
     private var client: ACPProcessClient?
     private var eventLoopTask: Task<Void, Never>?
+    private var eventFlushTask: Task<Void, Never>?
+    private let pendingEventBuffer = OSAllocatedUnfairLock(initialState: [ACPEventEnvelope]())
+    private static let eventFlushInterval: Duration = .milliseconds(33)
     private var activePromptTasks: [String: Task<Void, Never>] = [:]
     private var workspaceInspectionTask: Task<Void, Never>?
     private var modelConfigOptionsTask: Task<Void, Never>?
@@ -370,6 +374,9 @@ final class HypergravityStore {
         activePromptTasks.removeAll()
         eventLoopTask?.cancel()
         eventLoopTask = nil
+        eventFlushTask?.cancel()
+        eventFlushTask = nil
+        pendingEventBuffer.withLock { $0.removeAll() }
         workspaceInspectionTask?.cancel()
         workspaceInspectionTask = nil
         modelConfigOptionsTask?.cancel()
@@ -576,6 +583,7 @@ final class HypergravityStore {
             )
             minConfigEventSequence[loaded.sessionId] = await client.currentEventSequence()
             let gitInfo = await gitInspectionTask
+            flushPendingEvents()
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
                 recordConfigOptions(configOptions)
@@ -719,6 +727,7 @@ final class HypergravityStore {
                     self.appendError(error.localizedDescription, for: sessionId)
                 }
 
+                flushPendingEvents()
                 if let current = self.loadedSessions[sessionId] {
                     self.loadedSessions[sessionId] = current.updating(
                         pendingPermissions: [],
@@ -1014,70 +1023,124 @@ final class HypergravityStore {
 
     private func startEventLoop(for client: ACPProcessClient) {
         eventLoopTask?.cancel()
-        eventLoopTask = Task { [weak self] in
+        eventFlushTask?.cancel()
+        eventFlushTask = nil
+        pendingEventBuffer.withLock { $0.removeAll() }
+
+        let buffer = pendingEventBuffer
+        eventLoopTask = Task.detached { [weak self] in
             for await envelope in client.events {
-                guard let self else { return }
-                self.handleEvent(envelope)
+                let needsSchedule = buffer.withLock { pending -> Bool in
+                    let wasEmpty = pending.isEmpty
+                    pending.append(envelope)
+                    return wasEmpty
+                }
+                if needsSchedule {
+                    await self?.scheduleEventFlush()
+                }
             }
         }
     }
 
-    private func handleEvent(_ envelope: ACPEventEnvelope) {
-        switch envelope.event {
-        case .sessionUpdate(let sessionId, let update, let receivedAt):
-            if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
-                cachedSlashCommands = commands
+    private func scheduleEventFlush() {
+        guard eventFlushTask == nil else { return }
+        eventFlushTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.eventFlushInterval)
+            guard !Task.isCancelled, let self else { return }
+            self.eventFlushTask = nil
+            self.flushPendingEvents()
+            if !self.pendingEventBuffer.withLock({ $0.isEmpty }) {
+                self.scheduleEventFlush()
             }
-            if let current = loadedSessions[sessionId] {
-                if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
-                    switch update {
-                    case .configOptionUpdate, .currentModeUpdate:
-                        return
-                    default:
-                        break
+        }
+    }
+
+    private func flushPendingEvents() {
+        let batch = pendingEventBuffer.withLock { pending -> [ACPEventEnvelope] in
+            guard !pending.isEmpty else { return [] }
+            let drained = pending
+            pending.removeAll(keepingCapacity: true)
+            return drained
+        }
+        guard !batch.isEmpty else { return }
+        handleEvents(batch)
+    }
+
+    private func handleEvents(_ batch: [ACPEventEnvelope]) {
+        var updatedLoadedSessions = loadedSessions
+        var didChangeLoadedSessions = false
+        var updatedSessions = sessions
+        var didChangeSessions = false
+
+        for envelope in batch {
+            switch envelope.event {
+            case .sessionUpdate(let sessionId, let update, let receivedAt):
+                if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
+                    cachedSlashCommands = commands
+                }
+                if let current = updatedLoadedSessions[sessionId] {
+                    if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
+                        switch update {
+                        case .configOptionUpdate, .currentModeUpdate:
+                            continue
+                        default:
+                            break
+                        }
+                    }
+                    updatedLoadedSessions[sessionId] = applySessionUpdate(update, to: current, receivedAt: receivedAt)
+                    didChangeLoadedSessions = true
+                    if case .configOptionUpdate(let options) = update, !options.isEmpty {
+                        cachedConfigOptions = options
+                        recordConfigOptions(options)
                     }
                 }
-                loadedSessions[sessionId] = applySessionUpdate(update, to: current, receivedAt: receivedAt)
-                if case .configOptionUpdate(let options) = update, !options.isEmpty {
-                    cachedConfigOptions = options
-                    recordConfigOptions(options)
+
+                if case .sessionInfoUpdate(let newTitle, let newUpdatedAt) = update {
+                    updatedSessions = applySessionInfoUpdateToSummaries(
+                        sessionId: sessionId,
+                        title: newTitle,
+                        updatedAt: newUpdatedAt,
+                        to: updatedSessions,
+                        loadedSession: updatedLoadedSessions[sessionId],
+                        deletedIds: deletedSessionIds
+                    )
+                    didChangeSessions = true
+                }
+
+            case .permissionRequest(let request):
+                guard let current = updatedLoadedSessions[request.sessionId] else { continue }
+                updatedLoadedSessions[request.sessionId] = appendPermissionRequest(request, to: current)
+                didChangeLoadedSessions = true
+
+            case .elicitationRequest(let request):
+                // 表示先のセッションがない（request スコープなど）場合は、ユーザーが応答できないので cancel を返す
+                guard let current = updatedLoadedSessions[request.sessionId] else {
+                    respondToElicitation(request, response: .cancel)
+                    continue
+                }
+                updatedLoadedSessions[request.sessionId] = appendElicitationRequest(request, to: current)
+                didChangeLoadedSessions = true
+
+            case .terminated(let code, let stderr):
+                let message = ACPClientError.processTerminated(code: code, stderr: stderr).localizedDescription
+                connectionState = .failed(message)
+                for (sessionId, current) in updatedLoadedSessions {
+                    updatedLoadedSessions[sessionId] = cancelPromptMetrics(in: current).updating(
+                        pendingPermissions: [],
+                        pendingElicitations: [],
+                        isRunning: false,
+                        errorMessage: .some(message)
+                    )
+                    didChangeLoadedSessions = true
                 }
             }
+        }
 
-            if case .sessionInfoUpdate(let newTitle, let newUpdatedAt) = update {
-                sessions = applySessionInfoUpdateToSummaries(
-                    sessionId: sessionId,
-                    title: newTitle,
-                    updatedAt: newUpdatedAt,
-                    to: sessions,
-                    loadedSession: loadedSessions[sessionId],
-                    deletedIds: deletedSessionIds
-                )
-            }
-
-        case .permissionRequest(let request):
-            guard let current = loadedSessions[request.sessionId] else { return }
-            loadedSessions[request.sessionId] = appendPermissionRequest(request, to: current)
-
-        case .elicitationRequest(let request):
-            // 表示先のセッションがない（request スコープなど）場合は、ユーザーが応答できないので cancel を返す
-            guard let current = loadedSessions[request.sessionId] else {
-                respondToElicitation(request, response: .cancel)
-                return
-            }
-            loadedSessions[request.sessionId] = appendElicitationRequest(request, to: current)
-
-        case .terminated(let code, let stderr):
-            let message = ACPClientError.processTerminated(code: code, stderr: stderr).localizedDescription
-            connectionState = .failed(message)
-            for (sessionId, current) in loadedSessions {
-                loadedSessions[sessionId] = cancelPromptMetrics(in: current).updating(
-                    pendingPermissions: [],
-                    pendingElicitations: [],
-                    isRunning: false,
-                    errorMessage: .some(message)
-                )
-            }
+        if didChangeLoadedSessions {
+            loadedSessions = updatedLoadedSessions
+        }
+        if didChangeSessions {
+            sessions = updatedSessions
         }
     }
 
