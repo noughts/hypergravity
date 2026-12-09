@@ -92,7 +92,7 @@ final class HypergravityStore {
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var composerText: String = ""
     var composerImages: [ACPImageContent] = []
-    var draftErrorMessage: String?
+    var transientErrorMessage: String?
 
     private let userDefaults: UserDefaults
     private var isCreatingSession: Bool = false
@@ -120,6 +120,10 @@ final class HypergravityStore {
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
+    }
+
+    var activeErrorMessage: String? {
+        activeSession?.errorMessage ?? transientErrorMessage
     }
 
     var isLoadingSession: Bool {
@@ -359,6 +363,7 @@ final class HypergravityStore {
         loadedSessions.removeAll()
         loadingSessionIds.removeAll()
         activeSessionId = nil
+        transientErrorMessage = nil
         isCreatingSession = false
         minConfigEventSequence.removeAll()
         deletedSessionIds.removeAll()
@@ -401,7 +406,7 @@ final class HypergravityStore {
 
     func startNewSessionDraft() {
         activeSessionId = nil
-        draftErrorMessage = nil
+        transientErrorMessage = nil
         pendingConfigOverrides = [:]
         if let latestCwd = sessions.first?.cwd, !latestCwd.isEmpty,
            userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") == nil {
@@ -415,7 +420,7 @@ final class HypergravityStore {
         let normalized = normalizeWorkspacePath(path)
         guard !normalized.isEmpty else { return }
         selectedWorkspacePath = normalized
-        draftErrorMessage = nil
+        transientErrorMessage = nil
         userDefaults.set(normalized, forKey: "Hypergravity.selectedWorkspacePath")
         refreshSelectedWorkspaceGitInfo()
     }
@@ -438,7 +443,7 @@ final class HypergravityStore {
         let baseCwd = cwd ?? selectedWorkspacePath
         let initialDesiredConfigOptions = draftConfigOptions
         let pendingOverridesSnapshot = pendingConfigOverrides
-        draftErrorMessage = nil
+        transientErrorMessage = nil
         isCreatingSession = true
         defer { isCreatingSession = false }
 
@@ -509,15 +514,13 @@ final class HypergravityStore {
             await refreshSessions()
             return created.sessionId
         } catch {
-            draftErrorMessage = error.localizedDescription
-            if let activeSessionId {
-                setSessionError(error.localizedDescription, for: activeSessionId)
-            }
+            transientErrorMessage = error.localizedDescription
             return nil
         }
     }
 
     func selectSession(_ summary: ACPSessionSummary) async {
+        transientErrorMessage = nil
         guard let client else { return }
         activeSessionId = summary.sessionId
 
@@ -630,6 +633,7 @@ final class HypergravityStore {
         let imagesToSend = supportsImagePrompt ? composerImages : []
         guard (!trimmed.isEmpty || !imagesToSend.isEmpty), let client else { return }
         if activeSession?.isRunning == true { return }
+        transientErrorMessage = nil
         composerText = ""
         composerImages = []
 
@@ -1090,13 +1094,8 @@ final class HypergravityStore {
     func setSessionError(_ message: String, for sessionId: String) {
         if let current = loadedSessions[sessionId] {
             loadedSessions[sessionId] = current.updating(errorMessage: .some(message))
-        }
-        if sessionId != activeSessionId || loadedSessions[sessionId] == nil {
-            if let activeSessionId, let active = loadedSessions[activeSessionId] {
-                loadedSessions[activeSessionId] = active.updating(errorMessage: .some(message))
-            } else {
-                draftErrorMessage = message
-            }
+        } else {
+            transientErrorMessage = message
         }
     }
 }
