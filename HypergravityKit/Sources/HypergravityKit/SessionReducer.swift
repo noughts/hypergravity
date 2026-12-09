@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
     case userMessage(id: String, text: String, images: [ACPImageContent] = [], timestamp: Date? = nil)
@@ -295,6 +296,7 @@ nonisolated func applySessionUpdate(
                     status: incoming.status,
                     locations: incoming.locations.isEmpty ? existing.locations : incoming.locations,
                     diffs: incoming.diffs.isEmpty ? existing.diffs : incoming.diffs,
+                    images: incoming.images.isEmpty ? existing.images : incoming.images,
                     rawInput: incoming.rawInput ?? existing.rawInput,
                     outputText: incoming.outputText ?? existing.outputText
                 )
@@ -957,6 +959,164 @@ private nonisolated func uniqueFileNames(from calls: [ToolCallState]) -> [String
         }
     }
     return names
+}
+
+// MARK: - Tool Call Image Thumbnails
+
+nonisolated enum ToolCallThumbnail: Identifiable, Equatable, Sendable {
+    case inline(ACPImageContent)
+    case file(URL)
+
+    var id: String {
+        switch self {
+        case .inline(let image): return "inline-\(image.id)"
+        case .file(let url): return "file-\(url.standardizedFileURL.path)"
+        }
+    }
+
+    var fileURL: URL? {
+        switch self {
+        case .inline(let image):
+            guard let uri = image.uri, let url = URL(string: uri), url.isFileURL else {
+                return nil
+            }
+            return url
+        case .file(let url):
+            return url
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .inline(let image):
+            return image.filename ?? fileURL?.lastPathComponent ?? String(localized: "Image")
+        case .file(let url):
+            return url.lastPathComponent
+        }
+    }
+}
+
+/// ツールコールからサムネイル表示すべき画像を導出する。
+/// ACP の `content` に含まれる `image` ブロックに加え、画像ファイルの読み込みコマンド（`kind == "read"` 等）の
+/// ローカルファイルパス（`locations` または入力 JSON のパス）を対象とする。
+nonisolated func toolCallThumbnails(
+    for toolCall: ToolCallState,
+    cwd: String? = nil
+) -> [ToolCallThumbnail] {
+    guard toolCall.status != .failed else { return [] }
+
+    var result: [ToolCallThumbnail] = []
+    var seenFilePaths = Set<String>()
+
+    for image in toolCall.images {
+        let thumbnail = ToolCallThumbnail.inline(image)
+        result.append(thumbnail)
+        if let fileURL = thumbnail.fileURL {
+            seenFilePaths.insert(fileURL.standardizedFileURL.path)
+        }
+    }
+
+    guard isImageReadToolCall(toolCall) else {
+        return result
+    }
+
+    var imageURLs = toolCall.locations.compactMap { resolveLocalImageURL(from: $0, cwd: cwd) }
+    if imageURLs.isEmpty, let inputPath = extractInputFilePath(from: toolCall.rawInput),
+       let url = resolveLocalImageURL(from: inputPath, cwd: cwd) {
+        imageURLs.append(url)
+    }
+
+    for url in imageURLs {
+        let normalizedPath = url.standardizedFileURL.path
+        if seenFilePaths.insert(normalizedPath).inserted {
+            result.append(.file(url))
+        }
+    }
+
+    return result
+}
+
+nonisolated func toolCallGroupThumbnails(
+    for toolCalls: [ToolCallState],
+    cwd: String? = nil
+) -> [ToolCallThumbnail] {
+    var result: [ToolCallThumbnail] = []
+    var seenIDs = Set<String>()
+    var seenFilePaths = Set<String>()
+
+    for toolCall in toolCalls {
+        for thumbnail in toolCallThumbnails(for: toolCall, cwd: cwd) {
+            if let fileURL = thumbnail.fileURL {
+                let path = fileURL.standardizedFileURL.path
+                guard seenFilePaths.insert(path).inserted else { continue }
+            }
+            if seenIDs.insert(thumbnail.id).inserted {
+                result.append(thumbnail)
+            }
+        }
+    }
+
+    return result
+}
+
+private nonisolated func isImageReadToolCall(_ toolCall: ToolCallState) -> Bool {
+    if toolCall.kind == "read" {
+        return true
+    }
+    return toolCall.kind == nil && toolCall.name == "read_file"
+}
+
+private nonisolated func extractInputFilePath(from rawInput: JSONValue?) -> String? {
+    guard let object = rawInput?.objectValue else {
+        return nil
+    }
+    for key in ["Path", "path", "file_path", "filePath"] {
+        if let path = object[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !path.isEmpty {
+            return path
+        }
+    }
+    return nil
+}
+
+private nonisolated func resolveLocalImageURL(from rawPath: String, cwd: String?) -> URL? {
+    let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+
+    let url: URL
+    if trimmed.hasPrefix("file://") {
+        guard let parsed = URL(string: trimmed), parsed.isFileURL else { return nil }
+        url = parsed
+    } else if trimmed.hasPrefix("/") {
+        url = URL(filePath: trimmed)
+    } else if let cwd, !cwd.isEmpty {
+        url = URL(filePath: cwd).appending(path: trimmed)
+    } else {
+        return nil
+    }
+
+    let ext = url.pathExtension
+    guard !ext.isEmpty,
+          let type = UTType(filenameExtension: ext),
+          type.conforms(to: .image) else {
+        return nil
+    }
+    return url
+}
+
+nonisolated func thumbnailDisplaySize(
+    for imageSize: CGSize,
+    maxWidth: CGFloat = 200,
+    maxHeight: CGFloat = 120
+) -> CGSize {
+    guard imageSize.width > 0, imageSize.height > 0 else {
+        return CGSize(width: maxWidth, height: maxHeight)
+    }
+    let scale = min(maxWidth / imageSize.width, maxHeight / imageSize.height, 1.0)
+    return CGSize(
+        width: max(1, (imageSize.width * scale).rounded()),
+        height: max(1, (imageSize.height * scale).rounded())
+    )
 }
 
 // MARK: - Session Changes Summary (ACP ToolCallContent Diff)

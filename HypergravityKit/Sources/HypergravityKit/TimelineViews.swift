@@ -1,9 +1,11 @@
+import ImageIO
 import SwiftUI
 import Translation
 
 struct TimelineItemView: View {
     let item: TimelineItem
     let thoughtTranslationStrategy: ThoughtTranslationStrategy
+    var cwd: String? = nil
 
     var body: some View {
         switch item {
@@ -17,7 +19,7 @@ struct TimelineItemView: View {
             if let steps = agySteps(of: state) {
                 ChecklistView(steps: steps, timestamp: timestamp)
             } else {
-                ToolCallCardView(toolCall: state, timestamp: timestamp)
+                ToolCallCardView(toolCall: state, timestamp: timestamp, cwd: cwd)
             }
         case .plan(_, let entries, let timestamp):
             ChecklistView(steps: checklistSteps(from: entries), timestamp: timestamp)
@@ -454,11 +456,16 @@ private struct ThoughtBlockView: View {
 
 struct ToolCallGroupView: View {
     let toolCalls: [ToolCallState]
+    var cwd: String? = nil
     @Environment(\.locale) private var locale
     @State private var isExpanded = false
 
     private var segments: [ToolCallSummarySegment] {
         summarizeToolCallGroup(toolCalls, locale: locale)
+    }
+
+    private var thumbnails: [ToolCallThumbnail] {
+        toolCallGroupThumbnails(for: toolCalls, cwd: cwd)
     }
 
     private var hasActiveTool: Bool {
@@ -519,10 +526,12 @@ struct ToolCallGroupView: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(toolCalls) { toolCall in
-                        ToolCallCardView(toolCall: toolCall, timestamp: nil)
+                        ToolCallCardView(toolCall: toolCall, timestamp: nil, cwd: cwd)
                     }
                 }
                 .padding(.leading, 8)
+            } else if !thumbnails.isEmpty {
+                ToolCallThumbnailStripView(thumbnails: thumbnails)
             }
         }
     }
@@ -531,7 +540,12 @@ struct ToolCallGroupView: View {
 private struct ToolCallCardView: View {
     let toolCall: ToolCallState
     let timestamp: Date?
+    var cwd: String? = nil
     @State private var isExpanded = false
+
+    private var thumbnails: [ToolCallThumbnail] {
+        toolCallThumbnails(for: toolCall, cwd: cwd)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -571,6 +585,11 @@ private struct ToolCallCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if !thumbnails.isEmpty {
+                ToolCallThumbnailStripView(thumbnails: thumbnails)
+                    .padding(.top, 2)
+            }
 
             if isExpanded {
                 Divider()
@@ -638,6 +657,98 @@ private struct ToolCallCardView: View {
     }
 }
 
+private struct ToolCallThumbnailStripView: View {
+    let thumbnails: [ToolCallThumbnail]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(thumbnails) { thumbnail in
+                    ToolCallThumbnailView(thumbnail: thumbnail)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct ToolCallThumbnailView: View {
+    let thumbnail: ToolCallThumbnail
+    @State private var loadedImage: NSImage?
+
+    init(thumbnail: ToolCallThumbnail) {
+        self.thumbnail = thumbnail
+        _loadedImage = State(initialValue: Self.loadImage(for: thumbnail))
+    }
+
+    var body: some View {
+        Group {
+            if let nsImage = loadedImage {
+                thumbnailContainer(nsImage)
+            }
+        }
+        .onChange(of: thumbnail) { _, newValue in
+            loadedImage = Self.loadImage(for: newValue)
+        }
+    }
+
+    @ViewBuilder
+    private func thumbnailContainer(_ nsImage: NSImage) -> some View {
+        let displaySize = thumbnailDisplaySize(for: nsImage.size)
+        let styled = Image(nsImage: nsImage)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: displaySize.width, height: displaySize.height)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            )
+
+        if let url = thumbnail.fileURL {
+            Button {
+                NSWorkspace.shared.open(url)
+            } label: {
+                styled
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .accessibilityLabel(thumbnail.label)
+            .help(displayLocation(of: url))
+        } else {
+            styled
+                .accessibilityLabel(thumbnail.label)
+                .help(thumbnail.label)
+        }
+    }
+
+    /// 副作用: ローカル画像ファイルからダウンサンプリングしたサムネイルを読み込む。
+    private static func loadImage(for thumbnail: ToolCallThumbnail) -> NSImage? {
+        switch thumbnail {
+        case .inline(let image):
+            return NSImage(data: image.data)
+        case .file(let url):
+            return loadLocalThumbnailImage(from: url)
+        }
+    }
+}
+
+/// 副作用: ローカル画像ファイルからサムネイル用の `NSImage` を読み込む。
+private nonisolated func loadLocalThumbnailImage(from url: URL, maxPixelSize: Int = 400) -> NSImage? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+        return nil
+    }
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+    ]
+    guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        return nil
+    }
+    return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+}
 private struct ErrorBannerView: View {
     let text: String
     let timestamp: Date?
@@ -1259,3 +1370,81 @@ private nonisolated func isThematicBreak(_ line: String) -> Bool {
         || trimmed.allSatisfy({ $0 == "*" })
         || trimmed.allSatisfy({ $0 == "_" })
 }
+
+#if DEBUG
+private struct ToolCallImageThumbnailsPreview: View {
+    private static func makePreviewPNG(top: NSColor, bottom: NSColor) -> Data {
+        let size = NSSize(width: 320, height: 200)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSGradient(starting: top, ending: bottom)?.draw(in: NSRect(origin: .zero, size: size), angle: -45)
+        NSColor.white.withAlphaComponent(0.25).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 24, y: 36, width: 272, height: 128), xRadius: 12, yRadius: 12).fill()
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else {
+            return Data()
+        }
+        return png
+    }
+
+    private let fileReadCall: ToolCallState
+    private let inlineReadCall: ToolCallState
+
+    init() {
+        let fileURL = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-preview-screenshot.png")
+        try? Self.makePreviewPNG(top: .systemIndigo, bottom: .systemTeal).write(to: fileURL)
+
+        let inlineImage = ACPImageContent(
+            data: Self.makePreviewPNG(top: .systemOrange, bottom: .systemPink),
+            mimeType: "image/png",
+            filename: "mockup.png"
+        )
+
+        self.fileReadCall = ToolCallState(
+            toolCallId: "preview-read-file",
+            name: "read_file",
+            title: "File \(fileURL.path)",
+            kind: "read",
+            status: .completed,
+            locations: [],
+            rawInput: .object(["Path": .string(fileURL.path)]),
+            outputText: "Showing binary file of type image/png"
+        )
+        self.inlineReadCall = ToolCallState(
+            toolCallId: "preview-read-inline",
+            name: "read_file",
+            title: "File mockup.png",
+            kind: "read",
+            status: .completed,
+            images: [inlineImage],
+            rawInput: nil,
+            outputText: nil
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Grouped (Collapsed)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ToolCallGroupView(toolCalls: [fileReadCall, inlineReadCall])
+
+            Divider()
+
+            Text("Single Card (Collapsed)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ToolCallCardView(toolCall: fileReadCall, timestamp: Date())
+        }
+        .padding(20)
+        .frame(width: 560)
+    }
+}
+
+#Preview("Tool Call Image Thumbnails") {
+    ToolCallImageThumbnailsPreview()
+}
+#endif

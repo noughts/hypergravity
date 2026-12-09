@@ -296,6 +296,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
     let status: ToolCallStatus
     let locations: [String]
     let diffs: [ACPFileDiff]
+    let images: [ACPImageContent]
     /// ACP の `rawInput`(agy は旧形式の `args` にも同じ値を入れる)。
     let rawInput: JSONValue?
     let outputText: String?
@@ -308,6 +309,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         status: ToolCallStatus,
         locations: [String] = [],
         diffs: [ACPFileDiff] = [],
+        images: [ACPImageContent] = [],
         rawInput: JSONValue? = nil,
         outputText: String?
     ) {
@@ -318,6 +320,7 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         self.status = status
         self.locations = locations
         self.diffs = diffs
+        self.images = images
         self.rawInput = rawInput
         self.outputText = outputText
     }
@@ -698,6 +701,7 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
         return (path?.isEmpty == false) ? path : nil
     }
     let diffs = extractToolDiffs(from: obj)
+    let images = extractToolImages(from: obj)
 
     let outputText = extractToolOutput(from: obj)
 
@@ -709,6 +713,7 @@ private nonisolated func parseToolCall(_ obj: [String: JSONValue]) -> ToolCallSt
         status: status,
         locations: locations,
         diffs: diffs,
+        images: images,
         rawInput: obj["rawInput"] ?? obj["args"],
         outputText: outputText
     )
@@ -729,6 +734,16 @@ private nonisolated func extractToolDiffs(from obj: [String: JSONValue]) -> [ACP
             oldText: itemObj["oldText"]?.stringValue,
             newText: newText
         )
+    }
+}
+
+private nonisolated func extractToolImages(from obj: [String: JSONValue]) -> [ACPImageContent] {
+    guard let contentArray = obj["content"]?.arrayValue else { return [] }
+    return contentArray.compactMap { item -> ACPImageContent? in
+        guard case .image(let image) = parseContentBlock(from: item) else {
+            return nil
+        }
+        return image
     }
 }
 

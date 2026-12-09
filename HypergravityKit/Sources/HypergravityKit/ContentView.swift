@@ -574,10 +574,14 @@ struct ContentView: View {
                         ForEach(entries) { entry in
                             switch entry {
                             case .item(let item):
-                                TimelineItemView(item: item, thoughtTranslationStrategy: store.thoughtTranslationStrategy)
+                                TimelineItemView(
+                                    item: item,
+                                    thoughtTranslationStrategy: store.thoughtTranslationStrategy,
+                                    cwd: session.cwd
+                                )
                                     .id(entry.id)
                             case .toolCallGroup(_, let toolCalls):
-                                ToolCallGroupView(toolCalls: toolCalls)
+                                ToolCallGroupView(toolCalls: toolCalls, cwd: session.cwd)
                                     .id(entry.id)
                             }
                         }
