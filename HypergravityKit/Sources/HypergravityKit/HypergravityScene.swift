@@ -31,10 +31,7 @@ public struct HypergravityScene: Scene {
             }
 
             CommandGroup(after: .sidebar) {
-                Toggle("Show Session Rail", isOn: $store.showSessionRail)
-                    .keyboardShortcut("i", modifiers: [.command, .option])
-
-                Toggle("Group Tool Calls", isOn: $store.groupToolCalls)
+                Toggle("Collapse Tool Calls", isOn: $store.groupToolCalls)
                     .keyboardShortcut("t", modifiers: [.command, .shift])
             }
         }

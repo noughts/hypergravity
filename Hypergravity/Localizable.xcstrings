@@ -553,6 +553,23 @@
         }
       }
     },
+    "Collapse Tool Calls" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse Tool Calls"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツール呼び出しを折りたたむ"
+          }
+        }
+      }
+    },
     "Commands" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1388,23 +1405,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "グローバルルール"
-          }
-        }
-      }
-    },
-    "Group Tool Calls" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Group Tool Calls"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ツール呼び出しをグループ化"
           }
         }
       }
