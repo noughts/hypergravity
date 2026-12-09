@@ -612,6 +612,22 @@
         }
       }
     },
+    "Failed to load plugins" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to load plugins"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインの読み込みに失敗しました"
+          }
+        }
+      }
+    },
     "Fetched %lld sources" : {
       "localizations" : {
         "en" : {
@@ -696,6 +712,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Git ワークツリーブランチ: %@"
+          }
+        }
+      }
+    },
+    "Global" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Global"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グローバル"
           }
         }
       }
@@ -907,6 +939,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "プラン"
+          }
+        }
+      }
+    },
+    "Plugin" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plugin"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグイン"
           }
         }
       }
@@ -1733,22 +1781,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "`agy mcp add` で追加するか、%@ を編集してください。"
-          }
-        }
-      }
-    },
-    "Configured Servers" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Configured Servers"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "設定済みサーバー"
           }
         }
       }

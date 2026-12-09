@@ -147,38 +147,15 @@ nonisolated func defaultWorktreesBaseDirectory(
 
 // MARK: - Side-Effecting Git Operations
 
-private nonisolated struct GitCommandOutput: Sendable {
-    let status: Int32
-    let stdout: String
-    let stderr: String
-}
-
 private nonisolated func runGitCommand(
     arguments: [String],
     workingDirectory: String
-) async throws -> GitCommandOutput {
-    try await Task.detached(priority: .userInitiated) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        proc.arguments = arguments
-        proc.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        proc.standardOutput = stdoutPipe
-        proc.standardError = stderrPipe
-
-        try proc.run()
-        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-
-        return GitCommandOutput(
-            status: proc.terminationStatus,
-            stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-            stderr: String(data: stderrData, encoding: .utf8) ?? ""
-        )
-    }.value
+) async throws -> ProcessOutput {
+    try await runProcess(
+        executablePath: "/usr/bin/git",
+        arguments: arguments,
+        workingDirectory: workingDirectory
+    )
 }
 
 nonisolated func inspectGitWorkspace(at path: String) async -> GitWorkspaceInspection {
