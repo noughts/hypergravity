@@ -1284,6 +1284,28 @@ struct HypergravityKitTests {
         #expect(String(translatedThought("\n \n", translations: [:]).characters) == "")
     }
 
+    @Test @MainActor func thoughtTranslationCacheSeparatesByTextStrategyAndTargetAndIgnoresEmpty() {
+        let cache = ThoughtTranslationCache()
+        let text = "Planning\n\nReading files"
+        let japanese = Locale.Language(identifier: "ja-JP")
+        let french = Locale.Language(identifier: "fr-FR")
+        let highFidelityTranslations = ["Planning": AttributedString("計画中")]
+        let lowLatencyTranslations = ["Planning": AttributedString("プランニング")]
+
+        #expect(cache.translations(for: text, strategy: .highFidelity, target: japanese) == nil)
+
+        cache.store([:], for: text, strategy: .highFidelity, target: japanese)
+        #expect(cache.translations(for: text, strategy: .highFidelity, target: japanese) == nil)
+
+        cache.store(highFidelityTranslations, for: text, strategy: .highFidelity, target: japanese)
+        cache.store(lowLatencyTranslations, for: text, strategy: .lowLatency, target: japanese)
+
+        #expect(cache.translations(for: text, strategy: .highFidelity, target: japanese) == highFidelityTranslations)
+        #expect(cache.translations(for: text, strategy: .lowLatency, target: japanese) == lowLatencyTranslations)
+        #expect(cache.translations(for: text, strategy: .highFidelity, target: french) == nil)
+        #expect(cache.translations(for: "Other", strategy: .highFidelity, target: japanese) == nil)
+    }
+
     @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {
         let calls = [
             ToolCallState(
@@ -2880,5 +2902,50 @@ struct SessionRailTests {
         #expect(thumbnailDisplaySize(for: CGSize(width: 320, height: 200)) == CGSize(width: 192, height: 120))
         #expect(thumbnailDisplaySize(for: CGSize(width: 1920, height: 1080)) == CGSize(width: 200, height: 113))
         #expect(thumbnailDisplaySize(for: CGSize(width: 64, height: 64)) == CGSize(width: 64, height: 64))
+    }
+
+    @Test func windowNavigationTitleReflectsActiveSessionAndState() {
+        #expect(
+            windowNavigationTitle(
+                isShowingMCPServers: false,
+                isConnected: true,
+                activeSessionTitle: "PR状態のサイドバー表示追加"
+            ) == "PR状態のサイドバー表示追加"
+        )
+        #expect(
+            windowNavigationTitle(
+                isShowingMCPServers: false,
+                isConnected: true,
+                activeSessionTitle: "  Trimmed Title  \n"
+            ) == "Trimmed Title"
+        )
+        #expect(
+            windowNavigationTitle(
+                isShowingMCPServers: false,
+                isConnected: true,
+                activeSessionTitle: "   "
+            ) == "Hypergravity"
+        )
+        #expect(
+            windowNavigationTitle(
+                isShowingMCPServers: false,
+                isConnected: true,
+                activeSessionTitle: nil
+            ) == String(localized: "New Session")
+        )
+        #expect(
+            windowNavigationTitle(
+                isShowingMCPServers: false,
+                isConnected: false,
+                activeSessionTitle: "Ignored While Disconnected"
+            ) == "Hypergravity"
+        )
+        #expect(
+            windowNavigationTitle(
+                isShowingMCPServers: true,
+                isConnected: true,
+                activeSessionTitle: "Active Session"
+            ) == String(localized: "MCP Servers")
+        )
     }
 }

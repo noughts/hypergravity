@@ -5,23 +5,18 @@ struct SessionRailView: View {
     let session: SessionState
     let repositoryName: String?
     let skipPermissionPrompts: Bool
-    var previewPullRequest: GitHubPullRequest? = nil
+    var pullRequest: GitHubPullRequest? = nil
+    var onRefreshPullRequest: () -> Void = {}
     var previewChanges: SessionChangesSummary? = nil
     let onSelectConfigOption: (String, String) -> Void
 
     @State private var copiedSessionId = false
     @State private var isCommandsExpanded = false
-    @State private var livePullRequest: GitHubPullRequest?
-    @State private var prRefreshTrigger = 0
     @State private var liveChanges = SessionChangesSummary(files: [])
     @State private var changesRefreshTrigger = 0
 
     private var displayedConfigOptions: [ACPConfigOption] {
         visibleConfigOptions(session.configOptions, skipPermissionPrompts: skipPermissionPrompts)
-    }
-
-    private var displayedPullRequest: GitHubPullRequest? {
-        previewPullRequest ?? livePullRequest
     }
 
     private var displayedChanges: SessionChangesSummary {
@@ -41,14 +36,9 @@ struct SessionRailView: View {
         }
     }
 
-    private var pullRequestTaskID: String {
-        "\(sessionWatchIdentity)|\(completedToolCallCount)|\(prRefreshTrigger)"
-    }
-
     private var changesTaskID: String {
         "\(sessionWatchIdentity)|\(completedToolCallCount)|\(session.isRunning)|\(changesRefreshTrigger)"
     }
-
     private var workspaceDisplayName: String {
         if let repositoryName, !repositoryName.isEmpty {
             return repositoryName
@@ -62,12 +52,12 @@ struct SessionRailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 environmentSection
 
-                if let pullRequest = displayedPullRequest {
+                if let pullRequest {
                     Divider()
 
                     SessionPullRequestSection(
                         pullRequest: pullRequest,
-                        onRefresh: { prRefreshTrigger += 1 }
+                        onRefresh: onRefreshPullRequest
                     )
                 }
 
@@ -92,27 +82,11 @@ struct SessionRailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: sessionWatchIdentity) { _, _ in
-            livePullRequest = nil
             liveChanges = SessionChangesSummary(files: [])
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if previewPullRequest == nil {
-                prRefreshTrigger += 1
-            }
             if previewChanges == nil {
                 changesRefreshTrigger += 1
-            }
-        }
-        .task(id: pullRequestTaskID) {
-            guard previewPullRequest == nil else { return }
-            while !Task.isCancelled {
-                let fetched = await fetchGitHubPullRequest(
-                    at: session.cwd,
-                    fallbackBranch: session.gitBranch
-                )
-                guard !Task.isCancelled else { return }
-                livePullRequest = fetched
-                try? await Task.sleep(for: .seconds(15))
             }
         }
         .task(id: changesTaskID) {
@@ -441,7 +415,7 @@ private struct SessionPullRequestSection: View {
     }
 }
 
-private struct PullRequestStatusBadge: View {
+struct PullRequestStatusBadge: View {
     let status: PullRequestStatus
 
     var body: some View {
@@ -461,7 +435,7 @@ private struct PullRequestStatusBadge: View {
     }
 }
 
-private func pullRequestStatusLabel(_ status: PullRequestStatus) -> String {
+func pullRequestStatusLabel(_ status: PullRequestStatus) -> String {
     switch status {
     case .draft:
         return String(localized: "Draft")
@@ -479,7 +453,7 @@ private func pullRequestStatusLabel(_ status: PullRequestStatus) -> String {
     }
 }
 
-private func pullRequestStatusIcon(_ status: PullRequestStatus) -> String {
+func pullRequestStatusIcon(_ status: PullRequestStatus) -> String {
     switch status {
     case .draft:
         return "pencil.circle"
@@ -494,7 +468,7 @@ private func pullRequestStatusIcon(_ status: PullRequestStatus) -> String {
     }
 }
 
-private func pullRequestStatusColor(_ status: PullRequestStatus) -> Color {
+func pullRequestStatusColor(_ status: PullRequestStatus) -> Color {
     switch status {
     case .draft:
         return .secondary
@@ -824,7 +798,7 @@ private func copyToPasteboard(_ text: String) {
         session: sampleSession,
         repositoryName: "hypergravity",
         skipPermissionPrompts: false,
-        previewPullRequest: GitHubPullRequest(
+        pullRequest: GitHubPullRequest(
             number: 59,
             title: "Show live GitHub pull request status in session rail",
             url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,

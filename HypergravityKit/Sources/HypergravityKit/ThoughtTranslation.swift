@@ -69,3 +69,35 @@ nonisolated func translatedThought(_ text: String, translations: [String: Attrib
     }
     return result
 }
+
+/// 思考ブロックの訳文をアプリ終了までメモリに保持するキャッシュ。
+/// スクロールやセッション切り替えでビューが再生成されても、再翻訳とレイアウトシフトを防ぐ。
+final class ThoughtTranslationCache {
+    static let shared = ThoughtTranslationCache()
+
+    private struct Key: Hashable {
+        let text: String
+        let strategy: ThoughtTranslationStrategy
+        let targetLanguage: String
+    }
+
+    private var storage: [Key: [String: AttributedString]] = [:]
+
+    func translations(
+        for text: String,
+        strategy: ThoughtTranslationStrategy,
+        target: Locale.Language
+    ) -> [String: AttributedString]? {
+        storage[Key(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)]
+    }
+
+    func store(
+        _ translations: [String: AttributedString],
+        for text: String,
+        strategy: ThoughtTranslationStrategy,
+        target: Locale.Language
+    ) {
+        guard !translations.isEmpty else { return }
+        storage[Key(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)] = translations
+    }
+}

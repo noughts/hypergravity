@@ -16,6 +16,38 @@ struct ContentView: View {
     @State private var multiSelection: Set<SidebarSelection> = []
     @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
     @State private var keyDownMonitor: Any?
+    @State private var prRefreshTrigger = 0
+
+    private var shouldPollPullRequests: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return env["XCTestConfigurationFilePath"] == nil && env["XCODE_RUNNING_FOR_PREVIEWS"] != "1"
+    }
+
+    private var pullRequestPollKey: String {
+        var cwds = Set(
+            store.sessions
+                .map { normalizeWorkspacePath($0.cwd) }
+                .filter { !$0.isEmpty }
+        )
+        if let active = store.activeSession {
+            let normalized = normalizeWorkspacePath(active.cwd)
+            if !normalized.isEmpty {
+                cwds.insert(normalized)
+            }
+        }
+        return "\(cwds.sorted().joined(separator: "\n"))|\(prRefreshTrigger)"
+    }
+
+    private var activeSessionPullRequestRefreshKey: String {
+        guard let session = store.activeSession else { return "" }
+        let completedToolCallCount = session.timeline.count { item in
+            if case .toolCall(let call, _) = item {
+                return call.status == .completed
+            }
+            return false
+        }
+        return "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")|\(completedToolCallCount)"
+    }
 
     private var canShowSessionRail: Bool {
         store.activeSession != nil && !isShowingMCPServers
@@ -23,6 +55,14 @@ struct ContentView: View {
 
     private var isShowingSessionRail: Bool {
         canShowSessionRail && store.showSessionRail
+    }
+
+    private var windowTitle: String {
+        windowNavigationTitle(
+            isShowingMCPServers: isShowingMCPServers,
+            isConnected: store.isConnected,
+            activeSessionTitle: store.activeSession?.title
+        )
     }
 
     var body: some View {
@@ -39,14 +79,30 @@ struct ContentView: View {
                     SessionRailView(
                         session: session,
                         repositoryName: store.repositoryName(for: session.cwd),
-                        skipPermissionPrompts: store.skipPermissionPrompts
+                        skipPermissionPrompts: store.skipPermissionPrompts,
+                        pullRequest: store.pullRequest(forCwd: session.cwd),
+                        onRefreshPullRequest: {
+                            Task {
+                                await store.refreshPullRequest(
+                                    forCwd: session.cwd,
+                                    fallbackBranch: session.gitBranch
+                                )
+                            }
+                        }
                     ) { configId, value in
                         store.setConfigOption(configId: configId, value: value)
                     }
                     .frame(width: 280)
                 }
             }
+            .navigationTitle(windowTitle)
             .toolbar {
+                if store.isLoadingSession {
+                    ToolbarItem(placement: .automatic) {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         store.showSessionRail.toggle()
@@ -61,11 +117,28 @@ struct ContentView: View {
         }
         .task {
             // Xcode のユニットテストホストや Preview 実行時は agy を起動しない
-            let env = ProcessInfo.processInfo.environment
-            if env["XCTestConfigurationFilePath"] == nil && env["XCODE_RUNNING_FOR_PREVIEWS"] != "1" {
+            if shouldPollPullRequests {
                 await store.connect()
             }
             isComposerFocused = true
+        }
+        .task(id: pullRequestPollKey) {
+            guard shouldPollPullRequests, !store.sessions.isEmpty || store.activeSession != nil else { return }
+            while !Task.isCancelled {
+                await store.refreshPullRequests()
+                guard !Task.isCancelled else { return }
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+        .onChange(of: activeSessionPullRequestRefreshKey) { _, _ in
+            guard shouldPollPullRequests, let session = store.activeSession else { return }
+            Task {
+                await store.refreshPullRequest(forCwd: session.cwd, fallbackBranch: session.gitBranch)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard shouldPollPullRequests else { return }
+            prRefreshTrigger += 1
         }
         .onAppear {
             installPasteMonitor()
@@ -156,6 +229,7 @@ struct ContentView: View {
                 Section("Conversations") {
                     ForEach(store.sessions) { session in
                         let loadedState = store.loadedSessions[session.sessionId]
+                        let pullRequest = store.pullRequest(forCwd: session.cwd)
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(session.displayTitle)
@@ -166,6 +240,9 @@ struct ContentView: View {
                                         .font(.callout)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
+                                }
+                                if let pullRequest {
+                                    SidebarPullRequestRow(pullRequest: pullRequest)
                                 }
                             }
                             Spacer(minLength: 4)
@@ -245,7 +322,10 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
-                    Task { await store.refreshSessions() }
+                    Task {
+                        await store.refreshSessions()
+                        await store.refreshPullRequests()
+                    }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -317,8 +397,6 @@ struct ContentView: View {
                 ProgressView("Starting Antigravity CLI...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let session = store.activeSession {
-                sessionHeader(session: session)
-                Divider()
                 timelineView(session: session)
                 if !session.pendingPermissions.isEmpty || !session.pendingElicitations.isEmpty {
                     VStack(spacing: 8) {
@@ -355,21 +433,6 @@ struct ContentView: View {
 
     private var newSessionView: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("New Session")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if store.isLoadingSession {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-
-            Divider()
-
             VStack(spacing: 12) {
                 Spacer()
 
@@ -544,23 +607,6 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func sessionHeader(session: SessionState) -> some View {
-        HStack(spacing: 12) {
-            Text(session.title)
-                .font(.title3.weight(.semibold))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-
-            if store.isLoadingSession {
-                ProgressView()
-                    .controlSize(.small)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
     }
 
     private func timelineView(session: SessionState) -> some View {
@@ -884,6 +930,25 @@ private struct NewSessionOptionsCard: View {
     }
 }
 
+/// ウィンドウのタイトルバーに表示するタイトルを決定する。
+nonisolated func windowNavigationTitle(
+    isShowingMCPServers: Bool,
+    isConnected: Bool,
+    activeSessionTitle: String?
+) -> String {
+    if isShowingMCPServers {
+        return String(localized: "MCP Servers")
+    }
+    guard isConnected else {
+        return "Hypergravity"
+    }
+    guard let activeSessionTitle else {
+        return String(localized: "New Session")
+    }
+    let trimmed = activeSessionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? "Hypergravity" : trimmed
+}
+
 /// 表示用にホームディレクトリを `~` に縮める。
 func abbreviateHomePath(_ path: String) -> String {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -1028,4 +1093,96 @@ func abbreviateHomePath(_ path: String) -> String {
     return ContentView(store: store)
         .font(.title3)
         .frame(width: 760, height: 740)
+}
+
+private struct SidebarPullRequestRow: View {
+    let pullRequest: GitHubPullRequest
+
+    var body: some View {
+        HStack(spacing: 6) {
+            PullRequestStatusBadge(status: pullRequest.status)
+            Text("#\(pullRequest.number)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.top, 2)
+        .help("#\(pullRequest.number) \(pullRequest.title)")
+    }
+}
+
+#Preview("Sidebar - Pull Request Statuses") {
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    let now = ISO8601DateFormatter().string(from: Date())
+
+    let cwdOpen = "/Users/noughts/.hypergravity/worktrees/hypergravity/swift-falcon-517e"
+    let cwdQueue = "/Users/noughts/.hypergravity/worktrees/hypergravity/gold-pebble-236d"
+    let cwdDraft = "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f"
+    let cwdMerged = "/Users/noughts/.hypergravity/worktrees/hypergravity/calm-harbor-91c2"
+    let cwdClosed = "/Users/noughts/.hypergravity/worktrees/hypergravity/quiet-ridge-44a1"
+    let cwdNoPR = "/Users/noughts/Developer/hypergravity"
+
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.26",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    store.sessions = [
+        ACPSessionSummary(sessionId: "s-open", cwd: cwdOpen, title: "Show PR status in sidebar", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-queue", cwd: cwdQueue, title: "Queue PR for merge", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-draft", cwd: cwdDraft, title: "WIP: Refactor session rail", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-merged", cwd: cwdMerged, title: "Enlarge session rail fonts", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-closed", cwd: cwdClosed, title: "Closed experiment", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-nopr", cwd: cwdNoPR, title: "Local investigation", updatedAt: now)
+    ]
+    store.pullRequestsByCwd = [
+        cwdOpen: GitHubPullRequest(
+            number: 61,
+            title: "Show PR status in sidebar",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/61")!,
+            status: .open,
+            headRefName: "hypergravity/swift-falcon-517e"
+        ),
+        cwdQueue: GitHubPullRequest(
+            number: 60,
+            title: "Queue PR for merge",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/60")!,
+            status: .inMergeQueue(position: 2),
+            headRefName: "hypergravity/gold-pebble-236d"
+        ),
+        cwdDraft: GitHubPullRequest(
+            number: 59,
+            title: "WIP: Refactor session rail",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
+            status: .draft,
+            headRefName: "hypergravity/brisk-summit-ab5f"
+        ),
+        cwdMerged: GitHubPullRequest(
+            number: 58,
+            title: "Enlarge session rail fonts",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/58")!,
+            status: .merged,
+            headRefName: "hypergravity/calm-harbor-91c2"
+        ),
+        cwdClosed: GitHubPullRequest(
+            number: 57,
+            title: "Closed experiment",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/57")!,
+            status: .closed,
+            headRefName: "hypergravity/quiet-ridge-44a1"
+        )
+    ]
+    store.loadedSessions["s-open"] = SessionState(
+        sessionId: "s-open",
+        cwd: cwdOpen,
+        title: "Show PR status in sidebar",
+        updatedAt: now,
+        gitBranch: "hypergravity/swift-falcon-517e",
+        isWorktree: true
+    )
+    store.activeSessionId = "s-open"
+
+    return ContentView(store: store)
+        .frame(width: 980, height: 640)
 }
