@@ -1210,17 +1210,80 @@ struct HypergravityKitTests {
         #expect(fallbackOnly == "/Users/test/.local/bin:/opt/homebrew/bin:/opt/local/bin:/usr/local/bin:/usr/bin:/bin")
     }
 
-    @Test func extractMarkedShellOutputIgnoresSurroundingNoise() {
-        let raw = "welcome banner\n__HYPERGRAVITY_PATH__/opt/local/bin:/usr/bin__HYPERGRAVITY_PATH__\ntrailing\n"
-        #expect(extractMarkedShellOutput(raw) == "/opt/local/bin:/usr/bin")
-        #expect(extractMarkedShellOutput("no markers here") == nil)
-        #expect(extractMarkedShellOutput("__HYPERGRAVITY_PATH__   __HYPERGRAVITY_PATH__") == nil)
+    @Test func parseMarkedNullSeparatedEnvironmentIgnoresNoiseAndPreservesSpecialValues() {
+        let marker = "__HYPERGRAVITY_ENV__"
+        var data = Data("welcome banner\n\(marker)".utf8)
+        data.append(Data("PATH=/opt/local/bin:/usr/bin".utf8))
+        data.append(0x00)
+        data.append(Data("GEMINI_API_KEY=abc=def==123".utf8))
+        data.append(0x00)
+        data.append(Data("MULTILINE=line1\nline2".utf8))
+        data.append(0x00)
+        data.append(Data("EMPTY_VALUE=".utf8))
+        data.append(0x00)
+        data.append(Data("MALFORMED_WITHOUT_EQUALS".utf8))
+        data.append(0x00)
+        data.append(Data("\(marker)\ntrailing\n".utf8))
+
+        let parsed = parseMarkedNullSeparatedEnvironment(data, marker: marker)
+        #expect(parsed == [
+            "PATH": "/opt/local/bin:/usr/bin",
+            "GEMINI_API_KEY": "abc=def==123",
+            "MULTILINE": "line1\nline2",
+            "EMPTY_VALUE": ""
+        ])
+
+        #expect(parseMarkedNullSeparatedEnvironment(Data("no markers here".utf8), marker: marker) == nil)
+        #expect(parseMarkedNullSeparatedEnvironment(Data("\(marker)\(marker)".utf8), marker: marker) == nil)
     }
 
-    @Test func resolveLoginShellPathReturnsNonEmptyPath() async {
-        let path = await resolveLoginShellPath(shell: "/bin/zsh")
-        #expect(path != nil)
-        #expect(path?.contains("/usr/bin") == true)
+    @Test func mergeShellEnvironmentSupplementsMissingKeysAndMergesPath() {
+        let merged = mergeShellEnvironment(
+            current: [
+                "HOME": "/Users/test",
+                "PATH": "/usr/bin:/custom/bin",
+                "EXISTING": "from-current"
+            ],
+            shell: [
+                "PATH": "/opt/local/bin:/usr/bin",
+                "GEMINI_API_KEY": "secret-from-shell",
+                "EXISTING": "from-shell",
+                "SHLVL": "2",
+                "_": "/usr/bin/env",
+                "PWD": "/Users/test",
+                "OLDPWD": "/"
+            ],
+            homeDirectory: "/Users/test"
+        )
+
+        #expect(merged["HOME"] == "/Users/test")
+        #expect(merged["GEMINI_API_KEY"] == "secret-from-shell")
+        #expect(merged["EXISTING"] == "from-current")
+        #expect(merged["SHLVL"] == nil)
+        #expect(merged["_"] == nil)
+        #expect(merged["PWD"] == nil)
+        #expect(merged["OLDPWD"] == nil)
+        #expect(merged["PATH"] == "/opt/local/bin:/usr/bin:/custom/bin:/Users/test/.local/bin:/opt/homebrew/bin:/usr/local/bin:/bin")
+
+        let withoutShell = mergeShellEnvironment(
+            current: ["HOME": "/Users/test"],
+            shell: nil,
+            homeDirectory: "/Users/test"
+        )
+        #expect(withoutShell["HOME"] == "/Users/test")
+        #expect(withoutShell["PATH"] == "/Users/test/.local/bin:/opt/homebrew/bin:/opt/local/bin:/usr/local/bin:/usr/bin:/bin")
+    }
+
+    @Test func resolveShellEnvironmentReturnsNonEmptyPath() async {
+        let env = await resolveShellEnvironment(shell: "/bin/zsh")
+        #expect(env != nil)
+        #expect(env?["PATH"]?.contains("/usr/bin") == true)
+    }
+
+    @Test func isAuthenticationRequiredErrorMatchesOnlyACPAuthRequiredCode() {
+        #expect(isAuthenticationRequiredError(ACPClientError.rpcError(ACPRPCError(code: -32000, message: "Authentication required"))) == true)
+        #expect(isAuthenticationRequiredError(ACPClientError.rpcError(ACPRPCError(code: -32002, message: "Not found"))) == false)
+        #expect(isAuthenticationRequiredError(ACPClientError.processNotRunning) == false)
     }
 
     @Test(.timeLimit(.minutes(1)))

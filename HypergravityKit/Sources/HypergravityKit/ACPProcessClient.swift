@@ -42,6 +42,13 @@ nonisolated func isIgnorableCloseSessionError(_ error: Error) -> Bool {
     return false
 }
 
+nonisolated func isAuthenticationRequiredError(_ error: Error) -> Bool {
+    if case ACPClientError.rpcError(let rpcError) = error {
+        return rpcError.code == -32000
+    }
+    return false
+}
+
 nonisolated func isIgnorableDeleteConversationError(_ error: Error) -> Bool {
     if case ACPClientError.processTerminated(_, let stderr) = error {
         let normalized = stderr.lowercased()
@@ -102,12 +109,12 @@ actor ACPProcessClient {
             return
         }
 
-        var env = ProcessInfo.processInfo.environment
+        let currentEnv = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let loginShellPath = await resolveLoginShellPath(shell: env["SHELL"])
-        env["PATH"] = mergeSearchPaths(
-            loginShellPath: loginShellPath,
-            currentPath: env["PATH"],
+        let shellEnv = await resolveShellEnvironment(shell: currentEnv["SHELL"])
+        let env = mergeShellEnvironment(
+            current: currentEnv,
+            shell: shellEnv,
             homeDirectory: home
         )
 
@@ -482,7 +489,14 @@ actor ACPProcessClient {
     }
 }
 
-// MARK: - Environment PATH Resolution
+// MARK: - Shell Environment Resolution
+
+private nonisolated let transientShellEnvironmentKeys: Set<String> = [
+    "SHLVL",
+    "_",
+    "PWD",
+    "OLDPWD"
+]
 
 nonisolated func mergeSearchPaths(
     loginShellPath: String?,
@@ -509,71 +523,142 @@ nonisolated func mergeSearchPaths(
     return merged.joined(separator: ":")
 }
 
-nonisolated func extractMarkedShellOutput(
-    _ raw: String,
-    marker: String = "__HYPERGRAVITY_PATH__"
-) -> String? {
-    guard let startRange = raw.range(of: marker),
-          let endRange = raw.range(of: marker, range: startRange.upperBound..<raw.endIndex) else {
+nonisolated func parseMarkedNullSeparatedEnvironment(
+    _ data: Data,
+    marker: String = "__HYPERGRAVITY_ENV__"
+) -> [String: String]? {
+    let markerData = Data(marker.utf8)
+    guard let startRange = data.range(of: markerData),
+          let endRange = data.range(of: markerData, in: startRange.upperBound..<data.endIndex) else {
         return nil
     }
-    let extracted = String(raw[startRange.upperBound..<endRange.lowerBound])
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    return extracted.isEmpty ? nil : extracted
+
+    let payload = data[startRange.upperBound..<endRange.lowerBound]
+    var result: [String: String] = [:]
+    for entry in payload.split(separator: 0x00, omittingEmptySubsequences: true) {
+        guard let separatorIndex = entry.firstIndex(of: 0x3D) else { continue }
+        let keyData = entry[entry.startIndex..<separatorIndex]
+        let valueData = entry[entry.index(after: separatorIndex)..<entry.endIndex]
+        let key = String(decoding: keyData, as: UTF8.self)
+        guard !key.isEmpty else { continue }
+        result[key] = String(decoding: valueData, as: UTF8.self)
+    }
+    return result.isEmpty ? nil : result
 }
 
-nonisolated func resolveLoginShellPath(
+nonisolated func mergeShellEnvironment(
+    current: [String: String],
+    shell: [String: String]?,
+    homeDirectory: String
+) -> [String: String] {
+    var merged = current
+    if let shell {
+        for (key, value) in shell {
+            guard key != "PATH",
+                  !transientShellEnvironmentKeys.contains(key),
+                  merged[key] == nil else {
+                continue
+            }
+            merged[key] = value
+        }
+    }
+    merged["PATH"] = mergeSearchPaths(
+        loginShellPath: shell?["PATH"],
+        currentPath: current["PATH"],
+        homeDirectory: homeDirectory
+    )
+    return merged
+}
+
+nonisolated func resolveShellEnvironment(
     shell: String? = ProcessInfo.processInfo.environment["SHELL"],
     timeout: TimeInterval = 2.0
-) async -> String? {
+) async -> [String: String]? {
     let shellPath = (shell?.isEmpty == false ? shell! : "/bin/zsh")
     guard FileManager.default.isExecutableFile(atPath: shellPath) else { return nil }
 
-    let marker = "__HYPERGRAVITY_PATH__"
-    return await Task.detached(priority: .userInitiated) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: shellPath)
-        proc.arguments = ["-lc", "printf '%s%s%s' '\(marker)' \"$PATH\" '\(marker)'"]
+    let marker = "__HYPERGRAVITY_ENV__"
+    let command = "printf '%s' '\(marker)'; /usr/bin/env -0; printf '%s' '\(marker)'"
 
-        let stdoutPipe = Pipe()
-        proc.standardOutput = stdoutPipe
-        proc.standardError = FileHandle.nullDevice
-        proc.standardInput = FileHandle.nullDevice
-
-        let exitSemaphore = DispatchSemaphore(value: 0)
-        proc.terminationHandler = { _ in
-            exitSemaphore.signal()
+    for flag in ["-ilc", "-lc"] {
+        if let env = await runShellEnvironmentQuery(
+            shellPath: shellPath,
+            arguments: [flag, command],
+            marker: marker,
+            timeout: timeout
+        ) {
+            return env
         }
+    }
+    return nil
+}
 
-        let outputBox = OSAllocatedUnfairLock(initialState: Data())
-        let readGroup = DispatchGroup()
-        readGroup.enter()
+private nonisolated func runShellEnvironmentQuery(
+    shellPath: String,
+    arguments: [String],
+    marker: String,
+    timeout: TimeInterval
+) async -> [String: String]? {
+    await withCheckedContinuation { continuation in
         DispatchQueue.global(qos: .userInitiated).async {
-            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            outputBox.withLock { $0 = data }
-            readGroup.leave()
+            let result = runShellEnvironmentQuerySync(
+                shellPath: shellPath,
+                arguments: arguments,
+                marker: marker,
+                timeout: timeout
+            )
+            continuation.resume(returning: result)
         }
+    }
+}
 
-        do {
-            try proc.run()
-        } catch {
-            try? stdoutPipe.fileHandleForWriting.close()
-            readGroup.wait()
-            return nil
-        }
+private nonisolated func runShellEnvironmentQuerySync(
+    shellPath: String,
+    arguments: [String],
+    marker: String,
+    timeout: TimeInterval
+) -> [String: String]? {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: shellPath)
+    proc.arguments = arguments
+
+    let stdoutPipe = Pipe()
+    proc.standardOutput = stdoutPipe
+    proc.standardError = FileHandle.nullDevice
+    proc.standardInput = FileHandle.nullDevice
+
+    let exitSemaphore = DispatchSemaphore(value: 0)
+    proc.terminationHandler = { _ in
+        exitSemaphore.signal()
+    }
+
+    let outputBox = OSAllocatedUnfairLock(initialState: Data())
+    let readGroup = DispatchGroup()
+    readGroup.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        outputBox.withLock { $0 = data }
+        readGroup.leave()
+    }
+
+    do {
+        try proc.run()
+    } catch {
         try? stdoutPipe.fileHandleForWriting.close()
+        readGroup.wait()
+        return nil
+    }
+    try? stdoutPipe.fileHandleForWriting.close()
 
-        if exitSemaphore.wait(timeout: .now() + timeout) == .timedOut {
-            if proc.isRunning {
-                proc.terminate()
-            }
-            return nil
+    if exitSemaphore.wait(timeout: .now() + timeout) == .timedOut {
+        if proc.isRunning {
+            proc.terminate()
         }
+        return nil
+    }
 
-        _ = readGroup.wait(timeout: .now() + 0.5)
-        guard proc.terminationStatus == 0 else { return nil }
-        let data = outputBox.withLock { $0 }
-        guard let output = String(data: data, encoding: .utf8) else { return nil }
-        return extractMarkedShellOutput(output, marker: marker)
-    }.value
+    _ = readGroup.wait(timeout: .now() + 0.5)
+    guard proc.terminationStatus == 0 else { return nil }
+    let data = outputBox.withLock { $0 }
+    return parseMarkedNullSeparatedEnvironment(data, marker: marker)
 }

@@ -219,6 +219,9 @@ final class HypergravityStore {
                 sessionCapabilities: initResult.sessionCapabilities
             )
             await refreshSessions()
+            if case .failed = connectionState {
+                return
+            }
             if activeSession == nil,
                let target = sessions.first(where: { $0.sessionId == previousSessionId }) ?? sessions.first {
                 await selectSession(target)
@@ -254,6 +257,8 @@ final class HypergravityStore {
         do {
             sessions = try await client.listSessions().filter { !deletedSessionIds.contains($0.sessionId) }
             await resolveSessionWorkspaceRoots(for: sessions)
+        } catch where isAuthenticationRequiredError(error) {
+            connectionState = .failed(error.localizedDescription)
         } catch {
             // Keep existing sessions if refresh transiently fails
         }
