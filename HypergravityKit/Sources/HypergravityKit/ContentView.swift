@@ -21,14 +21,8 @@ struct ContentView: View {
         store.activeSession != nil && !isShowingMCPServers
     }
 
-    private var sessionRailBinding: Binding<Bool> {
-        Binding(
-            get: { canShowSessionRail && store.showSessionRail },
-            set: { newValue in
-                guard canShowSessionRail else { return }
-                store.showSessionRail = newValue
-            }
-        )
+    private var isShowingSessionRail: Bool {
+        canShowSessionRail && store.showSessionRail
     }
 
     var body: some View {
@@ -36,30 +30,33 @@ struct ContentView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
-            detail
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            store.showSessionRail.toggle()
-                        } label: {
-                            Image(systemName: "sidebar.right")
-                        }
-                        .help(store.showSessionRail ? LocalizedStringKey("Hide Session Rail") : LocalizedStringKey("Show Session Rail"))
-                        .accessibilityLabel(store.showSessionRail ? Text("Hide Session Rail") : Text("Show Session Rail"))
-                        .disabled(!canShowSessionRail)
+            HStack(spacing: 0) {
+                detail
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+
+                if isShowingSessionRail, let session = store.activeSession {
+                    Divider()
+                    SessionRailView(
+                        session: session,
+                        repositoryName: store.repositoryName(for: session.cwd),
+                        skipPermissionPrompts: store.skipPermissionPrompts
+                    ) { configId, value in
+                        store.setConfigOption(configId: configId, value: value)
                     }
+                    .frame(width: 280)
                 }
-        }
-        .inspector(isPresented: sessionRailBinding) {
-            if let session = store.activeSession {
-                SessionRailView(
-                    session: session,
-                    repositoryName: store.repositoryName(for: session.cwd),
-                    skipPermissionPrompts: store.skipPermissionPrompts
-                ) { configId, value in
-                    store.setConfigOption(configId: configId, value: value)
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        store.showSessionRail.toggle()
+                    } label: {
+                        Image(systemName: "sidebar.right")
+                    }
+                    .help(store.showSessionRail ? LocalizedStringKey("Hide Session Rail") : LocalizedStringKey("Show Session Rail"))
+                    .accessibilityLabel(store.showSessionRail ? Text("Hide Session Rail") : Text("Show Session Rail"))
+                    .disabled(!canShowSessionRail)
                 }
-                .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
             }
         }
         .task {
@@ -403,12 +400,13 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                 }
                 .padding(6)
-                .frame(width: 340)
+                .frame(maxWidth: 340)
                 .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
                 )
+                .padding(.horizontal, 16)
                 .padding(.vertical, 16)
 
                 Spacer()
@@ -566,7 +564,7 @@ struct ContentView: View {
                     .help(session.cwd)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
 
             if !store.showSessionRail, let usage = session.usage, usage.size > 0 {
                 Text(formatTokenUsage(usage))
@@ -711,32 +709,42 @@ struct ContentView: View {
                     .help("Attach Images (or paste / drag & drop)")
                 }
 
-                TextField(
-                    store.supportsImagePrompt
-                        ? LocalizedStringKey("Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)")
-                        : LocalizedStringKey("Ask anything... (⏎ to send, ⇧⏎ for newline)"),
-                    text: $store.composerText,
-                    axis: .vertical
-                )
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...8)
-                    .focused($isComposerFocused)
-                    .padding(10)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(
-                                isImageDropTargeted && store.supportsImagePrompt
-                                    ? Color.accentColor
-                                    : Color.primary.opacity(0.12),
-                                lineWidth: isImageDropTargeted && store.supportsImagePrompt ? 2 : 1
-                            )
-                    )
-                    .onSubmit {
-                        if !isRunning && canSend {
-                            store.sendCurrentPrompt()
-                        }
+                let placeholderKey: LocalizedStringKey = store.supportsImagePrompt
+                    ? "Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)"
+                    : "Ask anything... (⏎ to send, ⇧⏎ for newline)"
+
+                ZStack(alignment: .topLeading) {
+                    if store.composerText.isEmpty {
+                        Text(placeholderKey)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .allowsHitTesting(false)
                     }
+                    TextField("", text: $store.composerText, axis: .vertical)
+                        .labelsHidden()
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...8)
+                        .focused($isComposerFocused)
+                        .accessibilityLabel(Text(placeholderKey))
+                        .onSubmit {
+                            if !isRunning && canSend {
+                                store.sendCurrentPrompt()
+                            }
+                        }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isImageDropTargeted && store.supportsImagePrompt
+                                ? Color.accentColor
+                                : Color.primary.opacity(0.12),
+                            lineWidth: isImageDropTargeted && store.supportsImagePrompt ? 2 : 1
+                        )
+                )
 
                 if isRunning {
                     Button {
@@ -770,60 +778,56 @@ struct ContentView: View {
             )
 
             if showWorkspacePicker || !displayedConfigOptions.isEmpty {
-                HStack(spacing: 12) {
-                    if showWorkspacePicker {
-                        Button {
-                            store.chooseWorkspaceFolder()
-                        } label: {
-                            Label(
-                                URL(fileURLWithPath: store.selectedWorkspacePath).lastPathComponent,
-                                systemImage: "folder"
-                            )
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help(store.selectedWorkspacePath)
-
-                        Toggle(isOn: $store.useWorktreeForNewSession) {
-                            Text("Worktree")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        if showWorkspacePicker {
+                            Button {
+                                store.chooseWorkspaceFolder()
+                            } label: {
+                                Label(
+                                    URL(fileURLWithPath: store.selectedWorkspacePath).lastPathComponent,
+                                    systemImage: "folder"
+                                )
                                 .font(.callout)
-                                .foregroundStyle(store.canCreateWorktreeForSelectedWorkspace ? .secondary : .tertiary)
+                                .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help(store.selectedWorkspacePath)
+
+                            Toggle(isOn: $store.useWorktreeForNewSession) {
+                                Text("Worktree")
+                                    .font(.callout)
+                                    .foregroundStyle(store.canCreateWorktreeForSelectedWorkspace ? .secondary : .tertiary)
+                            }
+                            .toggleStyle(.checkbox)
+                            .disabled(!store.canCreateWorktreeForSelectedWorkspace)
+                            .help(
+                                store.canCreateWorktreeForSelectedWorkspace
+                                    ? LocalizedStringKey("Create an isolated Git worktree for this session")
+                                    : LocalizedStringKey("Select a Git repository to create a worktree")
+                            )
                         }
-                        .toggleStyle(.checkbox)
-                        .disabled(!store.canCreateWorktreeForSelectedWorkspace)
-                        .help(
-                            store.canCreateWorktreeForSelectedWorkspace
-                                ? LocalizedStringKey("Create an isolated Git worktree for this session")
-                                : LocalizedStringKey("Select a Git repository to create a worktree")
-                        )
 
-                        Spacer()
-                    }
-
-                    ForEach(displayedConfigOptions) { option in
-                        Menu {
-                            ForEach(option.options) { choice in
-                                Button {
-                                    store.setConfigOption(configId: option.id, value: choice.value)
-                                } label: {
-                                    if choice.value == option.currentValue {
-                                        Label(choice.name, systemImage: "checkmark")
-                                    } else {
-                                        Text(choice.name)
+                        ForEach(displayedConfigOptions) { option in
+                            Menu {
+                                ForEach(option.options) { choice in
+                                    Button {
+                                        store.setConfigOption(configId: option.id, value: choice.value)
+                                    } label: {
+                                        if choice.value == option.currentValue {
+                                            Label(choice.name, systemImage: "checkmark")
+                                        } else {
+                                            Text(choice.name)
+                                        }
                                     }
                                 }
+                            } label: {
+                                Text("\(option.name): \(currentOptionLabel(option))")
+                                    .font(.callout)
                             }
-                        } label: {
-                            Text("\(option.name): \(currentOptionLabel(option))")
-                                .font(.callout)
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                    }
-
-                    if !showWorkspacePicker {
-                        Spacer()
                     }
                 }
             }
@@ -1000,4 +1004,68 @@ func abbreviateHomePath(_ path: String) -> String {
     return ContentView(store: store)
         .font(.title3)
         .frame(width: 1200, height: 740)
+}
+
+#Preview("Narrow Window with Session Rail") {
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    let sessionId = "0294816f-9d90-4ded-bc6b-f09088871e1c"
+    let cwd = "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f"
+
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.26",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    store.sessions = [
+        ACPSessionSummary(
+            sessionId: sessionId,
+            cwd: cwd,
+            title: "Add Session Rail",
+            updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120))
+        )
+    ]
+    store.loadedSessions[sessionId] = SessionState(
+        sessionId: sessionId,
+        cwd: cwd,
+        title: "Add Session Rail",
+        updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120)),
+        timeline: [
+            .userMessage(id: "u1", text: "Add a session rail on the right side showing context usage and changed line counts."),
+            .agentMessage(id: "a1", text: "Added the ACP-compliant session rail to the right side of the window.")
+        ],
+        configOptions: [
+            ACPConfigOption(
+                id: "model",
+                name: "Model",
+                category: "model",
+                type: "select",
+                currentValue: "gemini-3-pro",
+                options: [
+                    ACPConfigChoice(value: "gemini-3-pro", name: "Gemini 3 Pro", description: nil)
+                ]
+            ),
+            ACPConfigOption(
+                id: "thought_level",
+                name: "Thinking Level",
+                category: "thought_level",
+                type: "select",
+                currentValue: "medium",
+                options: [
+                    ACPConfigChoice(value: "medium", name: "Medium", description: nil)
+                ]
+            )
+        ],
+        availableCommands: [
+            ACPSlashCommand(name: "compact", description: "Compact conversation history")
+        ],
+        usage: ACPUsage(used: 168_000, size: 1_048_576),
+        gitBranch: "hypergravity/brisk-summit-ab5f",
+        isWorktree: true
+    )
+    store.activeSessionId = sessionId
+
+    return ContentView(store: store)
+        .font(.title3)
+        .frame(width: 760, height: 740)
 }
