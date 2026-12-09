@@ -83,6 +83,9 @@ private struct AgentMessageView: View {
     let text: String
     let timestamp: Date?
 
+    /// 開く前に確認を求めているリンク
+    @State private var pendingLinkURL: URL?
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
@@ -127,12 +130,33 @@ private struct AgentMessageView: View {
                         )
                     case .table(let table):
                         MarkdownTableView(table: table)
+                    case .image(let alt, let url):
+                        MarkdownImageView(alt: alt, url: url)
                     }
                 }
             }
             Spacer(minLength: 16)
             TimelineTimestampText(timestamp: timestamp)
                 .padding(.top, 2)
+        }
+        // ACP の "Rendering Agent Content" に従い、http(s) 以外のリンクは開く前に行き先を見せて確認する
+        .environment(\.openURL, OpenURLAction { url in
+            guard requiresLinkConfirmation(url) else { return .systemAction }
+            pendingLinkURL = url
+            return .handled
+        })
+        .confirmationDialog(
+            "Open this link?",
+            isPresented: Binding(
+                get: { pendingLinkURL != nil },
+                set: { if !$0 { pendingLinkURL = nil } }
+            ),
+            presenting: pendingLinkURL
+        ) { url in
+            // SwiftUI の openURL は file: URL を開かないため NSWorkspace を使う
+            Button("Open") { NSWorkspace.shared.open(url) }
+        } message: { url in
+            Text(displayLocation(of: url))
         }
     }
 
@@ -156,6 +180,59 @@ private func inlineMarkdownText(_ source: String) -> Text {
         return Text(attributed)
     }
     return Text(source)
+}
+
+/// Markdown の `![alt](url)` を画像として表示する。クリックすると本文中のリンクと同じく確認のうえ開く
+private struct MarkdownImageView: View {
+    let alt: String
+    let url: URL
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                Button { openURL(url) } label: {
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .frame(maxWidth: 480, maxHeight: 480, alignment: .leading)
+                .accessibilityLabel(alt.isEmpty ? String(localized: "Image") : alt)
+                .help(alt.isEmpty ? displayLocation(of: url) : alt)
+            case .failure:
+                failurePlaceholder
+            default:
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    private var failurePlaceholder: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label("Could not load image", systemImage: "photo")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text(displayLocation(of: url))
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// 表示用の行き先。ファイルはホームを `~` に縮めたパス、それ以外は URL 全体
+private func displayLocation(of url: URL) -> String {
+    url.isFileURL ? abbreviateHomePath(url.path) : url.absoluteString
 }
 
 private struct MarkdownTableView: View {
@@ -776,6 +853,7 @@ nonisolated enum MarkdownBlock: Equatable, Sendable {
     case prose(String)
     case code(language: String, content: String)
     case table(MarkdownTable)
+    case image(alt: String, url: URL)
 }
 
 nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
@@ -852,6 +930,10 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
         } else if isThematicBreak(line) {
             flushProse()
             blocks.append(.thematicBreak)
+            index += 1
+        } else if let image = parseMarkdownImageLine(line) {
+            flushProse()
+            blocks.append(.image(alt: image.alt, url: image.url))
             index += 1
         } else {
             proseLines.append(line)
@@ -1003,6 +1085,25 @@ private nonisolated func parseMarkdownHeading(_ line: String) -> (level: Int, te
     let text = rest.dropFirst().trimmingCharacters(in: .whitespaces)
     guard !text.isEmpty else { return nil }
     return (level, text)
+}
+
+/// 1 行まるごとが `![alt](url)` の画像記法で、ローカルファイルの画像なら alt と URL を返す。
+/// スキームのない絶対パス（`/path/to.png`）もファイル URL として扱う。
+/// リモートの画像は URL 経由でデータが漏れうるため（ACP の "Rendering Agent Content"）、自動では読み込まず扱わない。
+nonisolated func parseMarkdownImageLine(_ line: String) -> (alt: String, url: URL)? {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    // ストリーミング中は毎チャンク全行を走査するので、正規表現の前に安く弾く
+    guard trimmed.hasPrefix("![") else { return nil }
+    guard let match = trimmed.wholeMatch(of: #/!\[([^\]]*)\]\((\S+)\)/#) else { return nil }
+    let target = String(match.2)
+    let url = target.hasPrefix("/") ? URL(filePath: target) : URL(string: target)
+    guard let url, url.isFileURL else { return nil }
+    return (String(match.1), url)
+}
+
+/// ACP の "Rendering Agent Content" に従い、http(s) 以外のリンクは開く前にユーザーの確認が要る
+nonisolated func requiresLinkConfirmation(_ url: URL) -> Bool {
+    !["http", "https"].contains(url.scheme?.lowercased())
 }
 
 private nonisolated func isThematicBreak(_ line: String) -> Bool {

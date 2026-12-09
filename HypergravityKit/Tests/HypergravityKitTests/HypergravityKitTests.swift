@@ -324,6 +324,41 @@ struct HypergravityKitTests {
         ])
     }
 
+    @Test func splitMarkdownBlocksParsesStandaloneImageLines() {
+        let md = """
+        撮影しました。
+
+        ![Sim 1 Screenshot](file:///var/folders/T/Capture%20Sim%201-screenshot.png)
+        ![](/tmp/shot.png)
+        ![remote](https://example.com/a.png)
+        本文中の ![inline](file:///a.png) は画像にしない
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .prose("撮影しました。"),
+            .image(alt: "Sim 1 Screenshot", url: URL(string: "file:///var/folders/T/Capture%20Sim%201-screenshot.png")!),
+            .image(alt: "", url: URL(filePath: "/tmp/shot.png")),
+            .prose("![remote](https://example.com/a.png)\n本文中の ![inline](file:///a.png) は画像にしない")
+        ])
+    }
+
+    @Test func parseMarkdownImageLineAcceptsOnlyLocalImages() {
+        #expect(parseMarkdownImageLine("![a](images/a.png)") == nil)
+        #expect(parseMarkdownImageLine("![a](file:///a.png") == nil)
+        #expect(parseMarkdownImageLine("[a](file:///a.png)") == nil)
+        #expect(parseMarkdownImageLine("![a](https://example.com/a.png)") == nil)
+        #expect(parseMarkdownImageLine("![a](data:image/png;base64,AAAA)") == nil)
+        #expect(parseMarkdownImageLine("  ![a](file:///tmp/a.png)  ")?.url == URL(string: "file:///tmp/a.png"))
+    }
+
+    @Test func requiresLinkConfirmationForEverySchemeExceptHTTP() {
+        #expect(!requiresLinkConfirmation(URL(string: "https://example.com")!))
+        #expect(!requiresLinkConfirmation(URL(string: "HTTP://example.com")!))
+        #expect(requiresLinkConfirmation(URL(filePath: "/var/folders/T/a.png")))
+        #expect(requiresLinkConfirmation(URL(string: "x-apple.systempreferences:com.apple.preference")!))
+        #expect(requiresLinkConfirmation(URL(string: "relative/path")!))
+    }
+
     @Test func recentWorkspaceDirectoriesDeduplicatesAndPreservesOrder() {
         let sessions = [
             ACPSessionSummary(sessionId: "1", cwd: "/Users/me/wanderland", title: "A", updatedAt: nil),
