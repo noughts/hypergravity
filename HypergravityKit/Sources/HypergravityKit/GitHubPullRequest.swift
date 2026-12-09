@@ -294,6 +294,27 @@ nonisolated func findGitHubCLIPath(
     return nil
 }
 
+/// 現在のセッション一覧とアクティブセッションに存在しなくなった cwd の PR 情報だけを取り除く。
+nonisolated func prunedPullRequestsByCwd(
+    _ pullRequests: [String: GitHubPullRequest],
+    validSessions: [ACPSessionSummary],
+    activeSessionCwd: String?
+) -> [String: GitHubPullRequest] {
+    guard !pullRequests.isEmpty else { return pullRequests }
+    var validCwds = Set(
+        validSessions
+            .map { normalizeWorkspacePath($0.cwd) }
+            .filter { !$0.isEmpty }
+    )
+    if let activeSessionCwd {
+        let normalized = normalizeWorkspacePath(activeSessionCwd)
+        if !normalized.isEmpty {
+            validCwds.insert(normalized)
+        }
+    }
+    return pullRequests.filter { validCwds.contains($0.key) }
+}
+
 // MARK: - Side-Effecting GitHub Queries
 
 private nonisolated let pullRequestGraphQLQuery = """
