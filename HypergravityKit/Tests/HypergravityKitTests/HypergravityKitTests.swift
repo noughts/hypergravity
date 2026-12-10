@@ -472,22 +472,59 @@ struct HypergravityKitTests {
         #expect(containsInlineCode(inlineMarkdown("bold **`@Generable`** code")) == true)
     }
 
-    @Test func inlineCodeBackgroundRectsMergesAdjacentCodeRunsAndPadsEachGroup() {
-        let runs: [(rect: CGRect, isCode: Bool)] = [
-            (CGRect(x: 0, y: 0, width: 30, height: 14), false),
-            (CGRect(x: 34, y: 0, width: 40, height: 14), true),
-            (CGRect(x: 74, y: 1, width: 20, height: 12), true),
-            (CGRect(x: 98, y: 0, width: 10, height: 14), false),
-            (CGRect(x: 112, y: 0, width: 25, height: 14), true),
-        ]
+    @Test func inlineCodeBackgroundRectAccountsForPaddingAndTrailingKern() {
+        let raw = CGRect(x: 20, y: 10, width: 50, height: 14)
 
-        let rects = inlineCodeBackgroundRects(from: runs, horizontalPadding: 3, verticalPadding: 1)
-        #expect(rects == [
-            CGRect(x: 31, y: -1, width: 66, height: 16),
-            CGRect(x: 109, y: -1, width: 31, height: 16),
-        ])
-        #expect(inlineCodeBackgroundRects(from: []).isEmpty)
-        #expect(inlineCodeBackgroundRects(from: [(CGRect(x: 0, y: 0, width: 10, height: 10), false)]).isEmpty)
+        let withoutKern = inlineCodeBackgroundRect(
+            for: raw,
+            horizontalPadding: 4,
+            verticalPadding: 1,
+            trailingKern: 0,
+            outerSpacing: 1.5
+        )
+        #expect(withoutKern == CGRect(x: 16, y: 9, width: 58, height: 16))
+
+        // trailingKern があるときは raw.maxX がすでに余白を含んでいるため outerSpacing 分だけ引く
+        let withKern = inlineCodeBackgroundRect(
+            for: raw,
+            horizontalPadding: 4,
+            verticalPadding: 1,
+            trailingKern: 5.5,
+            outerSpacing: 1.5
+        )
+        #expect(withKern == CGRect(x: 16, y: 9, width: 52.5, height: 16))
+    }
+
+    @Test func makeInlineCodeNSAttributedStringMarksCodeAndPreservesPlainText() {
+        let source = "Use `foo`, **`baz`**, and [bar](https://example.com) now"
+        let ns = makeInlineCodeNSAttributedString(
+            from: inlineMarkdown(source),
+            horizontalPadding: 4,
+            outerSpacing: 1.5
+        )
+
+        // コピーされる文字列に余計な空白が挿入されないこと
+        #expect(ns.string == "Use foo, baz, and bar now")
+
+        let nsString = ns.string as NSString
+        let fooRange = nsString.range(of: "foo")
+        let bazRange = nsString.range(of: "baz")
+        let barRange = nsString.range(of: "bar")
+
+        #expect(ns.attribute(.inlineCode, at: fooRange.location, effectiveRange: nil) as? Bool == true)
+        #expect(ns.attribute(.inlineCode, at: bazRange.location, effectiveRange: nil) as? Bool == true)
+        #expect(ns.attribute(.inlineCode, at: 0, effectiveRange: nil) == nil)
+        #expect(ns.attribute(.link, at: barRange.location, effectiveRange: nil) as? URL == URL(string: "https://example.com"))
+
+        // コードの直前文字と末尾文字にカーニングが付くこと
+        #expect(ns.attribute(.kern, at: fooRange.location - 1, effectiveRange: nil) as? CGFloat == 5.5)
+        #expect(ns.attribute(.kern, at: NSMaxRange(fooRange) - 1, effectiveRange: nil) as? CGFloat == 5.5)
+
+        // 先頭・末尾にコードがある場合は範囲外アクセスせず適切に片側だけカーニングが付くこと
+        let edge = makeInlineCodeNSAttributedString(from: inlineMarkdown("`solo`"), horizontalPadding: 4, outerSpacing: 1.5)
+        #expect(edge.string == "solo")
+        #expect(edge.attribute(.inlineCode, at: 0, effectiveRange: nil) as? Bool == true)
+        #expect(edge.attribute(.kern, at: 3, effectiveRange: nil) == nil)
     }
 
     @Test func parseMarkdownImageLineAcceptsOnlyLocalImages() {
