@@ -219,11 +219,11 @@ struct ContentView: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.displayTitle)
-                    .font(.body)
+                    .font(.title3)
                     .lineLimit(1)
                 if !session.cwd.isEmpty {
                     Text(store.workspaceDisplayName(for: session.cwd))
-                        .font(.callout)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -235,12 +235,12 @@ struct ContentView: View {
             if let loadedState {
                 if !loadedState.pendingPermissions.isEmpty {
                     Image(systemName: "hand.raised.fill")
-                        .font(.callout)
+                        .font(.body)
                         .foregroundStyle(.orange)
                         .help("Permission required")
                 } else if !loadedState.pendingElicitations.isEmpty {
                     Image(systemName: "questionmark.bubble.fill")
-                        .font(.callout)
+                        .font(.body)
                         .foregroundStyle(.blue)
                         .help("Input required")
                 } else if loadedState.isRunning {
@@ -276,7 +276,7 @@ struct ContentView: View {
 
             List(selection: sidebarSelection) {
                 Label("MCP Servers", systemImage: "powerplug")
-                    .font(.body)
+                    .font(.title3)
                     .padding(.vertical, 2)
                     .tag(SidebarSelection.mcpServers)
 
@@ -293,14 +293,14 @@ struct ContentView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: isArchivedExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.caption2)
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                 Label("Archived", systemImage: "archivebox")
-                                    .font(.body)
+                                    .font(.title3)
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 Text("\(store.archivedSessions.count)")
-                                    .font(.callout)
+                                    .font(.body)
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
@@ -414,7 +414,7 @@ struct ContentView: View {
     private var skipPermissionsBadge: some View {
         SettingsLink {
             Label("Permissions Skipped", systemImage: "exclamationmark.triangle.fill")
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(.orange)
         }
         .buttonStyle(.plain)
@@ -428,7 +428,7 @@ struct ContentView: View {
                 ProgressView()
                     .controlSize(.small)
                 Text("Connecting to agy...")
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(.secondary)
             case .ready(_, let version, _, _):
                 Circle()
@@ -436,11 +436,11 @@ struct ContentView: View {
                     .frame(width: 7, height: 7)
                 if version.isEmpty {
                     Text("agy connected")
-                        .font(.callout)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                 } else {
                     Text(verbatim: "agy \(version)")
-                        .font(.callout)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                 }
             case .failed:
@@ -448,14 +448,14 @@ struct ContentView: View {
                     .fill(.red)
                     .frame(width: 7, height: 7)
                 Text("Disconnected")
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(.red)
                 Spacer()
                 Button("Retry") {
                     Task { await store.connect() }
                 }
                 .buttonStyle(.link)
-                .font(.callout)
+                .font(.body)
             }
             Spacer(minLength: 0)
             if let quotaUsage = store.quotaUsage {
@@ -541,7 +541,7 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 16)
                             Text("Choose Folder...")
-                                .font(.body)
+                                .font(.title3)
                                 .foregroundStyle(.secondary)
                             Spacer()
                         }
@@ -596,7 +596,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 0) {
             if !store.favoriteWorkspaces.isEmpty {
                 Text("Favorites")
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
                     .padding(.top, 4)
@@ -611,7 +611,7 @@ struct ContentView: View {
                         .padding(.vertical, 6)
 
                     Text("Recent")
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 4)
@@ -637,11 +637,11 @@ struct ContentView: View {
                         .frame(width: 16)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(URL(fileURLWithPath: path).lastPathComponent)
-                            .font(.body.weight(isSelected ? .medium : .regular))
+                            .font(.title3.weight(isSelected ? .medium : .regular))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text(abbreviateHomePath(path))
-                            .font(.subheadline.monospaced())
+                            .font(.callout.monospaced())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -649,7 +649,7 @@ struct ContentView: View {
                     Spacer(minLength: 8)
                     if isSelected {
                         Image(systemName: "checkmark")
-                            .font(.callout.weight(.semibold))
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(.primary)
                     }
                 }
@@ -662,7 +662,7 @@ struct ContentView: View {
                 store.toggleFavoriteWorkspace(path)
             } label: {
                 Image(systemName: isFavorite ? "star.fill" : "star")
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(isFavorite ? Color.yellow : Color.secondary.opacity(0.6))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
@@ -726,7 +726,7 @@ private struct ComposerAreaView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let errorMessage {
                 Text(errorMessage)
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(.red)
                     .lineLimit(2)
                     .padding(.horizontal, 4)
@@ -741,10 +741,10 @@ private struct ComposerAreaView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("/\(cmd.name)")
-                                        .font(.callout.monospaced().weight(.semibold))
+                                        .font(.body.monospaced().weight(.semibold))
                                     if !cmd.description.isEmpty {
                                         Text(cmd.description)
-                                            .font(.subheadline)
+                                            .font(.callout)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
@@ -767,7 +767,7 @@ private struct ComposerAreaView: View {
                             store.chooseImages()
                         } label: {
                             Image(systemName: "plus")
-                                .font(.body.weight(.medium))
+                                .font(.title3.weight(.medium))
                                 .foregroundStyle(.primary)
                                 .frame(width: 36, height: 36)
                                 .contentShape(Circle())
@@ -832,7 +832,7 @@ private struct ComposerAreaView: View {
                             store.cancelActiveTurn()
                         } label: {
                             Image(systemName: "stop.fill")
-                                .font(.callout.weight(.semibold))
+                                .font(.body.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 36, height: 36)
                                 .contentShape(Circle())
@@ -846,7 +846,7 @@ private struct ComposerAreaView: View {
                             store.sendCurrentPrompt()
                         } label: {
                             Image(systemName: "arrow.up")
-                                .font(.body.weight(.semibold))
+                                .font(.title3.weight(.semibold))
                                 .foregroundStyle(canSend ? Color.white : Color.secondary.opacity(0.5))
                                 .frame(width: 36, height: 36)
                                 .contentShape(Circle())
@@ -1016,7 +1016,7 @@ private struct NewSessionOptionsCard: View {
                 }
             }
         }
-        .font(.callout)
+        .font(.body)
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1124,7 +1124,7 @@ func abbreviateHomePath(_ path: String) -> String {
     store.activeSessionId = sessionId
 
     return ContentView(store: store)
-        .font(.title3)
+        .font(.title2)
         .frame(width: 1200, height: 740)
 }
 
@@ -1188,7 +1188,7 @@ func abbreviateHomePath(_ path: String) -> String {
     store.activeSessionId = sessionId
 
     return ContentView(store: store)
-        .font(.title3)
+        .font(.title2)
         .frame(width: 760, height: 740)
 }
 
@@ -1199,7 +1199,7 @@ private struct SidebarPullRequestRow: View {
         HStack(spacing: 6) {
             PullRequestStatusBadge(status: pullRequest.status)
             Text("#\(pullRequest.number)")
-                .font(.caption.monospacedDigit())
+                .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }

@@ -88,7 +88,7 @@ struct SessionRailView: View {
                 sessionMetadataSection
             }
             .padding(16)
-            .font(.body)
+            .font(.title3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -114,14 +114,14 @@ struct SessionRailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 railRow(systemImage: "laptopcomputer") {
                     Text(workspaceDisplayName)
-                        .font(.body.weight(.medium))
+                        .font(.title3.weight(.medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
 
                 railRow(systemImage: "folder") {
                     Text(abbreviateHomePath(session.cwd))
-                        .font(.body.monospaced())
+                        .font(.title3.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -139,13 +139,13 @@ struct SessionRailView: View {
                 if let branch = session.gitBranch {
                     railRow(systemImage: "arrow.triangle.branch") {
                         Text(branch)
-                            .font(.body.monospaced())
+                            .font(.title3.monospaced())
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 8)
                         if session.isWorktree {
                             Text("Worktree")
-                                .font(.callout)
+                                .font(.body)
                                 .foregroundStyle(.secondary)
                                 .fixedSize()
                         }
@@ -160,7 +160,7 @@ struct SessionRailView: View {
                 ForEach(session.additionalDirectories, id: \.self) { directory in
                     railRow(systemImage: "folder.badge.plus") {
                         Text(abbreviateHomePath(directory))
-                            .font(.body.monospaced())
+                            .font(.title3.monospaced())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -214,10 +214,10 @@ struct SessionRailView: View {
                                     .foregroundStyle(.secondary)
                                 Spacer(minLength: 8)
                                 Text("\(session.availableCommands.count)")
-                                    .font(.body.monospacedDigit())
+                                    .font(.title3.monospacedDigit())
                                     .foregroundStyle(.secondary)
                                 Image(systemName: isCommandsExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.subheadline.weight(.medium))
+                                    .font(.callout.weight(.medium))
                                     .foregroundStyle(.tertiary)
                             }
                             .contentShape(Rectangle())
@@ -229,10 +229,10 @@ struct SessionRailView: View {
                                 ForEach(session.availableCommands) { command in
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text("/\(command.name)")
-                                            .font(.callout.monospaced().weight(.medium))
+                                            .font(.body.monospaced().weight(.medium))
                                         if !command.description.isEmpty {
                                             Text(command.description)
-                                                .font(.subheadline)
+                                                .font(.callout)
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(2)
                                         }
@@ -259,13 +259,13 @@ struct SessionRailView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(session.sessionId)
-                                .font(.callout.monospaced())
+                                .font(.body.monospaced())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .frame(maxWidth: 110, alignment: .trailing)
                             Image(systemName: copiedSessionId ? "checkmark" : "doc.on.doc")
-                                .font(.subheadline)
+                                .font(.callout)
                                 .foregroundStyle(copiedSessionId ? .green : .secondary)
                         }
                     }
@@ -281,7 +281,7 @@ struct SessionRailView: View {
 
     private func sectionHeader(_ title: LocalizedStringKey) -> some View {
         Text(title)
-            .font(.callout.weight(.semibold))
+            .font(.body.weight(.semibold))
             .foregroundStyle(.secondary)
     }
 
@@ -368,7 +368,7 @@ private struct SessionPullRequestSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Pull Request")
-                    .font(.callout.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 PullRequestStatusBadge(status: pullRequest.status)
@@ -385,21 +385,21 @@ private struct SessionPullRequestSection: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(pullRequest.title)
-                            .font(.body)
+                            .font(.title3)
                             .foregroundStyle(.primary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
 
                         Text("#\(pullRequest.number)")
-                            .font(.callout.monospacedDigit())
+                            .font(.body.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
 
                     Spacer(minLength: 4)
 
                     Image(systemName: "arrow.up.right")
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.tertiary)
                         .padding(.top, 3)
                 }
@@ -433,7 +433,7 @@ struct PullRequestStatusBadge: View {
                 .fill(color)
                 .frame(width: 6, height: 6)
             Text(pullRequestStatusLabel(status))
-                .font(.caption.weight(.medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(color)
         }
         .padding(.horizontal, 7)
@@ -506,13 +506,13 @@ private struct SessionContextSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Context")
-                    .font(.callout.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 if let usage, usage.size > 0 {
                     let fraction = usageFraction(usage)
                     Text("\(usagePercent(usage))%")
-                        .font(.body.monospacedDigit())
+                        .font(.title3.monospacedDigit())
                         .foregroundStyle(.secondary)
                     ContextUsageBar(fraction: fraction)
                 } else {
@@ -524,18 +524,18 @@ private struct SessionContextSection: View {
             if let usage, usage.size > 0 {
                 HStack(spacing: 8) {
                     Text("\(formatTokenCountPair(usage)) tokens")
-                        .font(.callout.monospacedDigit())
+                        .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     if let cost = usage.cost {
                         Text(formatSessionCost(cost, locale: locale))
-                            .font(.callout.monospacedDigit())
+                            .font(.body.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
             } else {
                 Text("No context usage reported yet")
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(.tertiary)
             }
         }
@@ -576,12 +576,12 @@ private struct SessionPerformanceSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Performance")
-                    .font(.callout.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 if metrics.responseCount > 1 {
                     Text("\(metrics.responseCount) responses")
-                        .font(.callout.monospacedDigit())
+                        .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                 } else if !metrics.hasAnyMetrics {
                     Text("—")
@@ -601,7 +601,7 @@ private struct SessionPerformanceSection: View {
                         Spacer(minLength: 8)
                         if let ttft = metrics.averageTimeToFirstToken {
                             Text(formatTimeToFirstToken(ttft))
-                                .font(.body.monospacedDigit())
+                                .font(.title3.monospacedDigit())
                                 .lineLimit(1)
                         } else {
                             Text("—")
@@ -620,7 +620,7 @@ private struct SessionPerformanceSection: View {
                         Spacer(minLength: 8)
                         if let tps = metrics.averageTokensPerSecond {
                             Text(formatTokensPerSecond(tps, isEstimated: metrics.isTokensPerSecondEstimated))
-                                .font(.body.monospacedDigit())
+                                .font(.title3.monospacedDigit())
                                 .lineLimit(1)
                         } else {
                             Text("—")
@@ -631,7 +631,7 @@ private struct SessionPerformanceSection: View {
                 }
             } else {
                 Text("No response metrics yet")
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(.tertiary)
             }
         }
@@ -667,12 +667,12 @@ private struct SessionChangesSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Changes")
-                    .font(.callout.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 if !summary.isEmpty {
                     Text("\(summary.files.count) files")
-                        .font(.callout.monospacedDigit())
+                        .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -700,7 +700,7 @@ private struct SessionChangesSection: View {
                         )
                         Spacer(minLength: 4)
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.subheadline.weight(.medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())
@@ -712,11 +712,11 @@ private struct SessionChangesSection: View {
                         ForEach(summary.files) { file in
                             HStack(spacing: 6) {
                                 Image(systemName: file.isNewFile ? "doc.badge.plus" : "doc.text")
-                                    .font(.callout)
+                                    .font(.body)
                                     .foregroundStyle(.secondary)
                                     .frame(width: 16, alignment: .center)
                                 Text(displayFileLabel(for: file, among: summary.files, cwd: cwd))
-                                    .font(.callout.monospaced())
+                                    .font(.body.monospaced())
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -770,7 +770,7 @@ private struct DiffCountsLabel: View {
                     .foregroundStyle(.red)
             }
         }
-        .font(.body.monospacedDigit().weight(.medium))
+        .font(.title3.monospacedDigit().weight(.medium))
         .fixedSize()
     }
 }
