@@ -619,7 +619,7 @@ private struct SessionPerformanceSection: View {
                             .lineLimit(1)
                         Spacer(minLength: 8)
                         if let tps = metrics.averageTokensPerSecond {
-                            Text(formatTokensPerSecond(tps))
+                            Text(formatTokensPerSecond(tps, isEstimated: metrics.isTokensPerSecondEstimated))
                                 .font(.body.monospacedDigit())
                                 .lineLimit(1)
                         } else {
@@ -648,7 +648,7 @@ private struct SessionPerformanceSection: View {
     private var tpsHelpText: String {
         if metrics.responseCount > 1,
            let latest = metrics.latestTokensPerSecond {
-            return String(localized: "Tokens per second (latest: \(formatTokensPerSecond(latest)))")
+            return String(localized: "Tokens per second (latest: \(formatTokensPerSecond(latest, isEstimated: metrics.isLatestTokensPerSecondEstimated)))")
         }
         return String(localized: "Tokens per second")
     }

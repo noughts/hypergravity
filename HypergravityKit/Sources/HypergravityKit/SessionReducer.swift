@@ -36,9 +36,48 @@ nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
 nonisolated struct ActivePromptMetrics: Equatable, Sendable {
     let sentAt: Date
     let firstTokenAt: Date?
+    let lastTokenAt: Date?
+    let streamedOutputUTF8Bytes: Int
+    let streamedOutputUTF8BytesAfterFirst: Int
+
+    init(
+        sentAt: Date,
+        firstTokenAt: Date? = nil,
+        lastTokenAt: Date? = nil,
+        streamedOutputUTF8Bytes: Int = 0,
+        streamedOutputUTF8BytesAfterFirst: Int = 0
+    ) {
+        self.sentAt = sentAt
+        self.firstTokenAt = firstTokenAt
+        self.lastTokenAt = lastTokenAt
+        self.streamedOutputUTF8Bytes = streamedOutputUTF8Bytes
+        self.streamedOutputUTF8BytesAfterFirst = streamedOutputUTF8BytesAfterFirst
+    }
 
     var timeToFirstToken: TimeInterval? {
         firstTokenAt.map { max(0, $0.timeIntervalSince(sentAt)) }
+    }
+
+    var estimatedOutputTokens: Int? {
+        estimateTokenCount(utf8ByteCount: streamedOutputUTF8Bytes)
+    }
+
+    var estimatedOutputTokensAfterFirst: Int? {
+        estimateTokenCount(utf8ByteCount: streamedOutputUTF8BytesAfterFirst)
+    }
+
+    var estimatedGenerationDuration: TimeInterval? {
+        guard let firstTokenAt, let lastTokenAt else { return nil }
+        let duration = lastTokenAt.timeIntervalSince(firstTokenAt)
+        return duration > 0 ? duration : nil
+    }
+
+    var estimatedTokensPerSecond: Double? {
+        guard let tokens = estimatedOutputTokensAfterFirst, tokens > 0,
+              let duration = estimatedGenerationDuration, duration > 0 else {
+            return nil
+        }
+        return Double(tokens) / duration
     }
 }
 
@@ -46,6 +85,19 @@ nonisolated struct ResponseMetricsSample: Equatable, Sendable {
     let timeToFirstToken: TimeInterval?
     let outputTokens: Int?
     let generationDuration: TimeInterval?
+    let isOutputTokensEstimated: Bool
+
+    init(
+        timeToFirstToken: TimeInterval?,
+        outputTokens: Int?,
+        generationDuration: TimeInterval?,
+        isOutputTokensEstimated: Bool = false
+    ) {
+        self.timeToFirstToken = timeToFirstToken
+        self.outputTokens = outputTokens
+        self.generationDuration = generationDuration
+        self.isOutputTokensEstimated = isOutputTokensEstimated
+    }
 
     var tokensPerSecond: Double? {
         guard let outputTokens, outputTokens > 0,
@@ -84,6 +136,7 @@ nonisolated struct SessionResponseMetrics: Equatable, Sendable {
     }
 
     /// セッション全体の加重平均 TPS（総出力トークン数 / 総生成時間）。
+    /// 進行中ターンがある場合は、メッセージ・思考チャンクから推測したトークン数と経過時間も含める。
     var averageTokensPerSecond: Double? {
         var totalTokens = 0
         var totalDuration: TimeInterval = 0
@@ -95,12 +148,33 @@ nonisolated struct SessionResponseMetrics: Equatable, Sendable {
             totalTokens += tokens
             totalDuration += duration
         }
+        if let activeTokens = activePrompt?.estimatedOutputTokensAfterFirst, activeTokens > 0,
+           let activeDuration = activePrompt?.estimatedGenerationDuration, activeDuration > 0 {
+            totalTokens += activeTokens
+            totalDuration += activeDuration
+        }
         guard totalTokens > 0, totalDuration > 0 else { return nil }
         return Double(totalTokens) / totalDuration
     }
 
     var latestTokensPerSecond: Double? {
-        samples.reversed().compactMap(\.tokensPerSecond).first
+        activePrompt?.estimatedTokensPerSecond ?? samples.reversed().compactMap(\.tokensPerSecond).first
+    }
+
+    var isTokensPerSecondEstimated: Bool {
+        if activePrompt?.estimatedTokensPerSecond != nil {
+            return true
+        }
+        return samples.contains { sample in
+            sample.tokensPerSecond != nil && sample.isOutputTokensEstimated
+        }
+    }
+
+    var isLatestTokensPerSecondEstimated: Bool {
+        if activePrompt?.estimatedTokensPerSecond != nil {
+            return true
+        }
+        return samples.reversed().first { $0.tokensPerSecond != nil }?.isOutputTokensEstimated ?? false
     }
 
     var hasAnyMetrics: Bool {
@@ -461,7 +535,7 @@ nonisolated func applySessionUpdate(
         return state
     }
 
-    let responseMetrics = recordFirstTokenIfNeeded(update, receivedAt: receivedAt, in: state.responseMetrics)
+    let responseMetrics = recordActivePromptMetrics(update, receivedAt: receivedAt, in: state.responseMetrics)
 
     return SessionState(
         sessionId: state.sessionId,
@@ -488,38 +562,67 @@ nonisolated func beginPromptMetrics(
     sentAt: Date
 ) -> SessionState {
     let nextMetrics = SessionResponseMetrics(
-        activePrompt: ActivePromptMetrics(sentAt: sentAt, firstTokenAt: nil),
+        activePrompt: ActivePromptMetrics(sentAt: sentAt),
         samples: state.responseMetrics.samples
     )
     return state.updating(responseMetrics: nextMetrics)
 }
 
-nonisolated func recordFirstTokenIfNeeded(
+nonisolated func recordActivePromptMetrics(
     _ update: ACPSessionUpdate,
     receivedAt: Date?,
     in metrics: SessionResponseMetrics
 ) -> SessionResponseMetrics {
     guard let receivedAt,
-          let active = metrics.activePrompt,
-          active.firstTokenAt == nil,
-          isFirstTokenSessionUpdate(update) else {
+          let active = metrics.activePrompt else {
         return metrics
     }
+
+    let chunkUTF8Bytes = outputChunkUTF8ByteCount(for: update)
+    let isTokenEvent = chunkUTF8Bytes > 0 || isToolCallSessionUpdate(update)
+    guard isTokenEvent else {
+        return metrics
+    }
+
+    let isFirstToken = active.firstTokenAt == nil
+    let firstTokenAt = active.firstTokenAt ?? receivedAt
+    let lastTokenAt = max(active.lastTokenAt ?? receivedAt, receivedAt)
+    let totalBytes = active.streamedOutputUTF8Bytes + chunkUTF8Bytes
+    let bytesAfterFirst = isFirstToken
+        ? active.streamedOutputUTF8BytesAfterFirst
+        : active.streamedOutputUTF8BytesAfterFirst + chunkUTF8Bytes
+
     return SessionResponseMetrics(
-        activePrompt: ActivePromptMetrics(sentAt: active.sentAt, firstTokenAt: receivedAt),
+        activePrompt: ActivePromptMetrics(
+            sentAt: active.sentAt,
+            firstTokenAt: firstTokenAt,
+            lastTokenAt: lastTokenAt,
+            streamedOutputUTF8Bytes: totalBytes,
+            streamedOutputUTF8BytesAfterFirst: bytesAfterFirst
+        ),
         samples: metrics.samples
     )
 }
 
-private nonisolated func isFirstTokenSessionUpdate(_ update: ACPSessionUpdate) -> Bool {
+nonisolated func estimateTokenCount(utf8ByteCount: Int) -> Int? {
+    guard utf8ByteCount > 0 else { return nil }
+    return max(1, Int((Double(utf8ByteCount) / 4.0).rounded()))
+}
+
+private nonisolated func outputChunkUTF8ByteCount(for update: ACPSessionUpdate) -> Int {
     switch update {
     case .agentMessageChunk(let chunk), .agentThoughtChunk(let chunk):
-        return !chunk.isEmpty
-    case .toolCall:
-        return true
+        return chunk.utf8.count
     default:
-        return false
+        return 0
     }
+}
+
+private nonisolated func isToolCallSessionUpdate(_ update: ACPSessionUpdate) -> Bool {
+    if case .toolCall = update {
+        return true
+    }
+    return false
 }
 
 nonisolated func finishPromptMetrics(
@@ -531,7 +634,17 @@ nonisolated func finishPromptMetrics(
         return state
     }
     let ttft = active.timeToFirstToken
-    let outputTokens = usage.flatMap { $0.outputTokens > 0 ? $0.outputTokens : nil }
+    let exactOutputTokens = usage.flatMap { usage -> Int? in
+        if usage.outputTokens > 0 {
+            return usage.outputTokens
+        }
+        if let thoughtTokens = usage.thoughtTokens, thoughtTokens > 0 {
+            return thoughtTokens
+        }
+        return nil
+    }
+    let outputTokens = exactOutputTokens ?? active.estimatedOutputTokens
+    let isEstimated = exactOutputTokens == nil && outputTokens != nil
     let referenceStart = active.firstTokenAt ?? active.sentAt
     let rawDuration = completedAt.timeIntervalSince(referenceStart)
     let generationDuration: TimeInterval? = rawDuration > 0 ? rawDuration : nil
@@ -542,7 +655,8 @@ nonisolated func finishPromptMetrics(
             ResponseMetricsSample(
                 timeToFirstToken: ttft,
                 outputTokens: outputTokens,
-                generationDuration: generationDuration
+                generationDuration: generationDuration,
+                isOutputTokensEstimated: isEstimated
             )
         )
     }
@@ -572,8 +686,9 @@ nonisolated func formatTimeToFirstToken(_ seconds: TimeInterval) -> String {
     return String(format: "%.1f s", clamped)
 }
 
-nonisolated func formatTokensPerSecond(_ tokensPerSecond: Double) -> String {
-    String(format: "%.1f tok/s", max(0, tokensPerSecond))
+nonisolated func formatTokensPerSecond(_ tokensPerSecond: Double, isEstimated: Bool = false) -> String {
+    let formatted = String(format: "%.1f tok/s", max(0, tokensPerSecond))
+    return isEstimated ? "~\(formatted)" : formatted
 }
 
 nonisolated func formatTimelineTimestamp(
