@@ -120,7 +120,15 @@ final class HypergravityStore {
     var queuedPromptsBySession: [String: [QueuedPrompt]] = [:]
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var selectedWorkspaceBranches: GitWorktreeBaseBranches = .empty
-    var selectedWorktreeBaseRef: String?
+    var selectedWorktreeBaseRef: String? {
+        didSet {
+            guard selectedWorktreeBaseRef != oldValue,
+                  let refName = selectedWorktreeBaseRef, !refName.isEmpty,
+                  let repoRoot = selectedWorkspaceGitInfo.canonicalRepositoryRoot
+            else { return }
+            saveWorktreeBaseRef(refName, for: repoRoot)
+        }
+    }
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var quotaUsage: QuotaUsage?
     var composerText: String = ""
@@ -525,10 +533,9 @@ final class HypergravityStore {
         activeSessionId = nil
         transientErrorMessage = nil
         pendingConfigOverrides = [:]
-        selectedWorktreeBaseRef = nil
         if let latestCwd = (activeSessions.first ?? sessions.first)?.cwd, !latestCwd.isEmpty,
            userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") == nil {
-            selectedWorkspacePath = resolvedWorkspaceRoots[latestCwd] ?? latestCwd
+            selectedWorkspacePath = normalizeWorkspacePath(resolvedWorkspaceRoots[latestCwd] ?? latestCwd)
         }
         refreshSelectedWorkspaceGitInfo()
         Task { await refreshSessions() }
@@ -616,7 +623,6 @@ final class HypergravityStore {
             saveSessionConfigValues(configOptions, for: created.sessionId)
 
             pendingConfigOverrides = [:]
-            selectedWorktreeBaseRef = nil
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
                 recordConfigOptions(configOptions)
@@ -1308,6 +1314,22 @@ final class HypergravityStore {
         userDefaults.removeObject(forKey: Self.sessionConfigValuesKey(sessionId))
     }
 
+    private static let worktreeBaseBranchByProjectKey = "Hypergravity.worktreeBaseBranchByProject"
+
+    private func savedWorktreeBaseRef(for repositoryRoot: String) -> String? {
+        let map = userDefaults.dictionary(forKey: Self.worktreeBaseBranchByProjectKey) as? [String: String]
+        let saved = map?[normalizeWorkspacePath(repositoryRoot)]
+        return (saved?.isEmpty == false) ? saved : nil
+    }
+
+    private func saveWorktreeBaseRef(_ refName: String, for repositoryRoot: String) {
+        let key = normalizeWorkspacePath(repositoryRoot)
+        var map = userDefaults.dictionary(forKey: Self.worktreeBaseBranchByProjectKey) as? [String: String] ?? [:]
+        guard map[key] != refName else { return }
+        map[key] = refName
+        userDefaults.set(map, forKey: Self.worktreeBaseBranchByProjectKey)
+    }
+
     private func startEventLoop(for client: ACPProcessClient) {
         eventLoopTask?.cancel()
         eventFlushTask?.cancel()
@@ -1437,7 +1459,8 @@ final class HypergravityStore {
         workspaceInspectionTask = Task { [weak self] in
             let info = await inspectGitWorkspace(at: targetPath)
             let branches: GitWorktreeBaseBranches
-            if info.isGitRepository, let repoRoot = info.mainRepositoryRoot ?? info.repositoryRoot {
+            let repoRoot = info.canonicalRepositoryRoot
+            if let repoRoot {
                 branches = await listGitWorktreeBaseBranches(in: repoRoot)
             } else {
                 branches = .empty
@@ -1445,9 +1468,11 @@ final class HypergravityStore {
             guard !Task.isCancelled, let self, self.selectedWorkspacePath == targetPath else { return }
             self.selectedWorkspaceGitInfo = info
             self.selectedWorkspaceBranches = branches
-            if let selected = self.selectedWorktreeBaseRef, !branches.contains(refName: selected) {
-                self.selectedWorktreeBaseRef = nil
-            }
+            let savedRef = repoRoot.flatMap { self.savedWorktreeBaseRef(for: $0) }
+            self.selectedWorktreeBaseRef = resolveSelectedWorktreeBaseRef(
+                saved: savedRef,
+                availableBranches: branches
+            )
         }
     }
 

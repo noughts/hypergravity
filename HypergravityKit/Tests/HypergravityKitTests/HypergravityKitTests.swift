@@ -1012,6 +1012,128 @@ struct HypergravityKitTests {
         #expect(displayNameForGitRef("refs/remotes/origin/feat/a") == "origin/feat/a")
     }
 
+    @Test func resolveSelectedWorktreeBaseRefReturnsSavedOnlyWhenAvailable() {
+        let branches = GitWorktreeBaseBranches(
+            defaultBranch: GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
+            localBranches: [
+                GitBranchOption(refName: "refs/heads/main", displayName: "main", kind: .local),
+                GitBranchOption(refName: "refs/heads/develop", displayName: "develop", kind: .local)
+            ],
+            remoteBranches: [
+                GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
+                GitBranchOption(refName: "refs/remotes/origin/release", displayName: "origin/release", kind: .remote)
+            ]
+        )
+
+        #expect(
+            resolveSelectedWorktreeBaseRef(
+                saved: "refs/remotes/origin/release",
+                availableBranches: branches
+            ) == "refs/remotes/origin/release"
+        )
+        #expect(
+            resolveSelectedWorktreeBaseRef(
+                saved: "refs/heads/deleted",
+                availableBranches: branches
+            ) == nil
+        )
+        #expect(
+            resolveSelectedWorktreeBaseRef(
+                saved: nil,
+                availableBranches: branches
+            ) == nil
+        )
+        #expect(
+            resolveSelectedWorktreeBaseRef(
+                saved: "refs/heads/develop",
+                availableBranches: .empty
+            ) == nil
+        )
+    }
+
+    @Test @MainActor func worktreeBaseBranchPersistsAndRestoresPerProject() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-base-branch-persist-\(UUID().uuidString)", isDirectory: true)
+        let repoA = tempRoot.appendingPathComponent("repoA", isDirectory: true)
+        let repoB = tempRoot.appendingPathComponent("repoB", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        func runGit(_ args: [String], in dir: URL) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = args
+            p.currentDirectoryURL = dir
+            p.standardOutput = Pipe()
+            p.standardError = Pipe()
+            try p.run()
+            p.waitUntilExit()
+            #expect(p.terminationStatus == 0)
+        }
+
+        func initRepo(_ dir: URL, extraBranch: String) throws {
+            try runGit(["init", "-b", "main"], in: dir)
+            try runGit(["config", "user.email", "test@example.com"], in: dir)
+            try runGit(["config", "user.name", "Test User"], in: dir)
+            try "hello\n".write(to: dir.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+            try runGit(["add", "README.md"], in: dir)
+            try runGit(["commit", "-m", "initial"], in: dir)
+            try runGit(["branch", extraBranch], in: dir)
+        }
+
+        try initRepo(repoA, extraBranch: "develop")
+        try initRepo(repoB, extraBranch: "staging")
+
+        let suiteName = "HypergravityTests.baseBranch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        func waitUntilBranchesLoaded(_ store: HypergravityStore, expectedBranch: String) async {
+            for _ in 0..<100 {
+                if store.selectedWorkspaceBranches.contains(refName: expectedBranch) {
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        store.selectWorkspaceDirectory(repoA.path)
+        await waitUntilBranchesLoaded(store, expectedBranch: "refs/heads/develop")
+        #expect(store.selectedWorktreeBaseRef == nil)
+
+        store.selectedWorktreeBaseRef = "refs/heads/develop"
+
+        // Switch to repoB: no saved value yet -> nil
+        store.selectWorkspaceDirectory(repoB.path)
+        await waitUntilBranchesLoaded(store, expectedBranch: "refs/heads/staging")
+        #expect(store.selectedWorktreeBaseRef == nil)
+
+        store.selectedWorktreeBaseRef = "refs/heads/staging"
+
+        // Switch back to repoA: restores "refs/heads/develop"
+        store.selectWorkspaceDirectory(repoA.path)
+        await waitUntilBranchesLoaded(store, expectedBranch: "refs/heads/develop")
+        #expect(store.selectedWorktreeBaseRef == "refs/heads/develop")
+
+        // New store instance with same UserDefaults (simulating app relaunch): restores repoA's saved branch
+        let relaunchedStore = HypergravityStore(userDefaults: defaults)
+        await waitUntilBranchesLoaded(relaunchedStore, expectedBranch: "refs/heads/develop")
+        #expect(relaunchedStore.selectedWorktreeBaseRef == "refs/heads/develop")
+
+        // Delete saved branch in repoA and refresh: falls back to nil
+        try runGit(["branch", "-D", "develop"], in: repoA)
+        relaunchedStore.startNewSessionDraft()
+        for _ in 0..<100 {
+            if !relaunchedStore.selectedWorkspaceBranches.contains(refName: "refs/heads/develop") {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(relaunchedStore.selectedWorktreeBaseRef == nil)
+    }
+
     @Test func createGitWorktreeSupportsExplicitRemoteAndLocalBaseBranches() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("hypergravity-worktree-base-\(UUID().uuidString)", isDirectory: true)
