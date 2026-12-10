@@ -16,15 +16,9 @@ struct PluginsView: View {
     @State private var isShowingInstallSheet = false
     @State private var pluginPendingUninstall: AgyPlugin?
 
-    init(
-        initialPlugins: [AgyPlugin]? = nil,
-        initialError: String? = nil,
-        initialStatus: String? = nil
-    ) {
-        self.shouldAutoReload = initialPlugins == nil && initialError == nil
+    init(initialPlugins: [AgyPlugin]? = nil) {
+        self.shouldAutoReload = initialPlugins == nil
         _plugins = State(initialValue: initialPlugins)
-        _errorMessage = State(initialValue: initialError)
-        _statusMessage = State(initialValue: initialStatus)
     }
 
     var body: some View {
@@ -52,7 +46,7 @@ struct PluginsView: View {
             await reload()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard shouldAutoReload else { return }
+            guard shouldAutoReload, !isRunningGlobalAction, busyPluginNames.isEmpty else { return }
             reloadToken += 1
         }
         .sheet(isPresented: $isShowingInstallSheet) {
@@ -243,7 +237,7 @@ struct PluginsView: View {
             }
         } else {
             VStack(spacing: 0) {
-                ForEach(Array(visiblePlugins.enumerated()), id: \.element.id) { index, plugin in
+                ForEach(visiblePlugins) { plugin in
                     PluginRowView(
                         plugin: plugin,
                         isBusy: busyPluginNames.contains(plugin.name),
@@ -253,7 +247,7 @@ struct PluginsView: View {
                         onRevealInFinder: { revealPlugin(plugin) },
                         onUninstall: { pluginPendingUninstall = plugin }
                     )
-                    if index < visiblePlugins.count - 1 {
+                    if plugin.id != visiblePlugins.last?.id {
                         Divider()
                             .padding(.leading, 48)
                     }
@@ -271,9 +265,10 @@ struct PluginsView: View {
     }
 
     /// 副作用: `agy plugin list --json` から一覧を読み直す。
-    private func reload() async {
+    private func reload(agyPath: String? = nil) async {
         do {
-            let loaded = try await loadAgyPlugins(agyPath: resolveDefaultAgyExecutablePath())
+            let executablePath = try agyPath ?? resolveDefaultAgyExecutablePath()
+            let loaded = try await loadAgyPlugins(agyPath: executablePath)
             guard !Task.isCancelled else { return }
             plugins = loaded
             errorMessage = nil
@@ -283,19 +278,20 @@ struct PluginsView: View {
         }
     }
 
+    /// 副作用: コマンドを実行し、必要に応じて出力を反映して一覧を再取得する。
+    private func executeAndReload(_ command: AgyPluginCommand, showOutput: Bool) async throws {
+        let agyPath = try resolveDefaultAgyExecutablePath()
+        let output = try await runAgyPluginCommand(command, agyPath: agyPath)
+        if showOutput {
+            statusMessage = output.isEmpty ? nil : output
+        }
+        errorMessage = nil
+        await reload(agyPath: agyPath)
+    }
+
     /// 副作用: `agy plugin enable/disable <name>` を実行し、agy 側の最新状態で一覧を更新する。
     private func setPluginEnabled(_ plugin: AgyPlugin, enabled: Bool) async {
-        guard !busyPluginNames.contains(plugin.name) else { return }
-        busyPluginNames.insert(plugin.name)
-        defer { busyPluginNames.remove(plugin.name) }
-
-        do {
-            let command: AgyPluginCommand = enabled ? .enable(name: plugin.name) : .disable(name: plugin.name)
-            _ = try await runAgyPluginCommand(command, agyPath: resolveDefaultAgyExecutablePath())
-            await reload()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        await runPerPluginAction(plugin.name, command: enabled ? .enable(name: plugin.name) : .disable(name: plugin.name), showOutput: false)
     }
 
     /// 副作用: `agy plugin install <target>` を実行し、一覧を再取得する。
@@ -303,32 +299,12 @@ struct PluginsView: View {
         isRunningGlobalAction = true
         defer { isRunningGlobalAction = false }
 
-        let output = try await runAgyPluginCommand(
-            .install(target: target),
-            agyPath: resolveDefaultAgyExecutablePath()
-        )
-        statusMessage = output.isEmpty ? nil : output
-        errorMessage = nil
-        await reload()
+        try await executeAndReload(.install(target: target), showOutput: true)
     }
 
     /// 副作用: `agy plugin uninstall <name>` を実行し、一覧を再取得する。
     private func uninstallPlugin(_ plugin: AgyPlugin) async {
-        guard !busyPluginNames.contains(plugin.name) else { return }
-        busyPluginNames.insert(plugin.name)
-        defer { busyPluginNames.remove(plugin.name) }
-
-        do {
-            let output = try await runAgyPluginCommand(
-                .uninstall(name: plugin.name),
-                agyPath: resolveDefaultAgyExecutablePath()
-            )
-            statusMessage = output.isEmpty ? nil : output
-            errorMessage = nil
-            await reload()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        await runPerPluginAction(plugin.name, command: .uninstall(name: plugin.name), showOutput: true)
     }
 
     /// 副作用: `agy plugin import [source]` を実行し、一覧を再取得する。
@@ -338,13 +314,19 @@ struct PluginsView: View {
         defer { isRunningGlobalAction = false }
 
         do {
-            let output = try await runAgyPluginCommand(
-                .importPlugins(source: source),
-                agyPath: resolveDefaultAgyExecutablePath()
-            )
-            statusMessage = output.isEmpty ? nil : output
-            errorMessage = nil
-            await reload()
+            try await executeAndReload(.importPlugins(source: source), showOutput: true)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func runPerPluginAction(_ pluginName: String, command: AgyPluginCommand, showOutput: Bool) async {
+        guard !busyPluginNames.contains(pluginName) else { return }
+        busyPluginNames.insert(pluginName)
+        defer { busyPluginNames.remove(pluginName) }
+
+        do {
+            try await executeAndReload(command, showOutput: showOutput)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -394,7 +376,7 @@ private struct PluginRowView: View {
                     }
 
                     if !plugin.enabled {
-                        PluginLocalizedTag(title: "Disabled")
+                        PluginTag(text: String(localized: "Disabled"))
                     }
                 }
 
@@ -471,19 +453,6 @@ private struct PluginTag: View {
 
     var body: some View {
         Text(verbatim: text)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.primary.opacity(0.08), in: Capsule())
-    }
-}
-
-private struct PluginLocalizedTag: View {
-    let title: LocalizedStringKey
-
-    var body: some View {
-        Text(title)
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)

@@ -37,12 +37,10 @@ nonisolated enum AgyPluginFilter: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
-nonisolated enum AgyPluginImportSource: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum AgyPluginImportSource: String, Sendable {
     case all
     case gemini
     case claude
-
-    var id: String { rawValue }
 }
 
 nonisolated enum AgyPluginCommand: Equatable, Sendable {
@@ -87,8 +85,7 @@ nonisolated func normalizedPluginInstallTarget(_ raw: String) -> String? {
 
 /// `agy plugin list --json` の出力をプラグインの一覧（名前順）に変換する純粋関数。
 nonisolated func parseAgyPluginList(data: Data) throws -> [AgyPlugin] {
-    if let text = String(data: data, encoding: .utf8),
-       text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    if data.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }) {
         return []
     }
     return try JSONDecoder().decode([AgyPlugin].self, from: data)
@@ -140,12 +137,11 @@ nonisolated func formatAgyPluginCommandOutput(_ output: ProcessOutput) -> String
     return nil
 }
 
-/// 副作用: `agy plugin` サブコマンドを実行し、成功時は標準出力（空なら標準エラー出力）を返す。
-@discardableResult
-nonisolated func runAgyPluginCommand(
+/// 副作用: `agy plugin` サブコマンドを実行し、非ゼロ終了時はエラーを投げる。
+nonisolated private func runAgyPluginProcess(
     _ command: AgyPluginCommand,
     agyPath: String
-) async throws -> String {
+) async throws -> ProcessOutput {
     let output = try await runProcess(
         executablePath: agyPath,
         arguments: agyPluginArguments(for: command)
@@ -154,18 +150,22 @@ nonisolated func runAgyPluginCommand(
         let message = formatAgyPluginCommandOutput(output) ?? output.stderr
         throw ACPClientError.processTerminated(code: output.status, stderr: message)
     }
+    return output
+}
+
+/// 副作用: `agy plugin` サブコマンドを実行し、成功時は標準出力（空なら標準エラー出力）を返す。
+@discardableResult
+nonisolated func runAgyPluginCommand(
+    _ command: AgyPluginCommand,
+    agyPath: String
+) async throws -> String {
+    let output = try await runAgyPluginProcess(command, agyPath: agyPath)
     return formatAgyPluginCommandOutput(output) ?? ""
 }
 
 /// 副作用: `agy plugin list --json` を実行し、agy が認識しているプラグインの一覧を返す。
 /// プラグインの探索と有効・無効の判定は agy に任せる。
 nonisolated func loadAgyPlugins(agyPath: String) async throws -> [AgyPlugin] {
-    let output = try await runProcess(
-        executablePath: agyPath,
-        arguments: agyPluginArguments(for: .list)
-    )
-    guard output.status == 0 else {
-        throw ACPClientError.processTerminated(code: output.status, stderr: output.stderr)
-    }
+    let output = try await runAgyPluginProcess(.list, agyPath: agyPath)
     return try parseAgyPluginList(data: Data(output.stdout.utf8))
 }
