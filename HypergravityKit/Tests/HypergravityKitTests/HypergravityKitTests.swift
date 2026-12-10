@@ -2259,6 +2259,143 @@ struct HypergravityKitTests {
         #expect(formatToolCallDuration(3725.0) == "1h 2m")
     }
 
+    @Test func toolCallGroupStartDateReturnsEarliestStartedAt() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let finished = ToolCallState(
+            toolCallId: "live-1",
+            name: "read_file",
+            title: "Read",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(0.4)
+        )
+        let running = ToolCallState(
+            toolCallId: "live-2",
+            name: "run_command",
+            title: "Running",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.5),
+            completedAt: nil
+        )
+        let replayedRunning = ToolCallState(
+            toolCallId: "live-3",
+            name: "run_command",
+            title: "Replayed",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: nil,
+            completedAt: nil
+        )
+
+        #expect(toolCallGroupStartDate([]) == nil)
+        #expect(toolCallGroupStartDate([replayedRunning]) == nil)
+        #expect(toolCallGroupStartDate([running, finished]) == base)
+        #expect(toolCallGroupStartDate([replayedRunning, running]) == base.addingTimeInterval(0.5))
+    }
+
+    @Test func thinkingStartedAtDerivesCurrentPhaseStart() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let tPrompt = base
+        let tThought1 = base.addingTimeInterval(1.0)
+        let tToolStart = base.addingTimeInterval(2.0)
+        let tToolEndLate = base.addingTimeInterval(10.0)
+        let tToolEndEarly = base.addingTimeInterval(6.0)
+        let tThought2 = base.addingTimeInterval(11.0)
+
+        let idleSession = SessionState(
+            sessionId: "s-idle",
+            cwd: "/tmp",
+            timeline: [.userMessage(id: "u1", text: "Hi", timestamp: tPrompt)],
+            isRunning: false
+        )
+        #expect(thinkingStartedAt(for: idleSession) == nil)
+
+        // プロンプト送信直後〜最初の思考チャンク群は送信時刻を基準にする
+        let initialThinking = SessionState(
+            sessionId: "s-1",
+            cwd: "/tmp",
+            timeline: [
+                .userMessage(id: "u1", text: "Hi", timestamp: tPrompt),
+                .agentThought(id: "th1", text: "Thinking", timestamp: tThought1),
+                .plan(id: "p1", entries: [PlanEntry(id: "e1", content: "Step 1", status: "in_progress")], timestamp: tThought1)
+            ],
+            isRunning: true
+        )
+        #expect(thinkingStartedAt(for: initialThinking) == tPrompt)
+
+        // 複数ツール完了後は、並列順序に関わらず最も遅い完了時刻を基準にし、後続の思考チャンクでも維持する
+        let slowTool = ToolCallState(
+            toolCallId: "t-slow",
+            name: "run_command",
+            title: "Slow",
+            kind: "execute",
+            status: .completed,
+            outputText: nil,
+            startedAt: tToolStart,
+            completedAt: tToolEndLate
+        )
+        let fastTool = ToolCallState(
+            toolCallId: "t-fast",
+            name: "read_file",
+            title: "Fast",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: tToolStart,
+            completedAt: tToolEndEarly
+        )
+        let postToolThinking = SessionState(
+            sessionId: "s-2",
+            cwd: "/tmp",
+            timeline: [
+                .userMessage(id: "u1", text: "Hi", timestamp: tPrompt),
+                .toolCall(slowTool, timestamp: tToolStart),
+                .toolCall(fastTool, timestamp: tToolStart),
+                .agentThought(id: "th2", text: "Next step", timestamp: tThought2)
+            ],
+            isRunning: true
+        )
+        #expect(thinkingStartedAt(for: postToolThinking) == tToolEndLate)
+
+        // 実行中ツールが含まれるときはそのツール群の開始時刻
+        let runningTool = ToolCallState(
+            toolCallId: "t-run",
+            name: "run_command",
+            title: "Run",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: tToolStart.addingTimeInterval(1.0),
+            completedAt: nil
+        )
+        let duringTool = SessionState(
+            sessionId: "s-3",
+            cwd: "/tmp",
+            timeline: [
+                .userMessage(id: "u1", text: "Hi", timestamp: tPrompt),
+                .toolCall(fastTool, timestamp: tToolStart),
+                .toolCall(runningTool, timestamp: tToolStart.addingTimeInterval(1.0))
+            ],
+            isRunning: true
+        )
+        #expect(thinkingStartedAt(for: duringTool) == tToolStart)
+
+        // タイムラインにタイムスタンプがない場合は activePrompt.sentAt にフォールバックする
+        let fallbackSession = SessionState(
+            sessionId: "s-4",
+            cwd: "/tmp",
+            timeline: [.userMessage(id: "u1", text: "Hi", timestamp: nil)],
+            responseMetrics: SessionResponseMetrics(activePrompt: ActivePromptMetrics(sentAt: tPrompt)),
+            isRunning: true
+        )
+        #expect(thinkingStartedAt(for: fallbackSession) == tPrompt)
+    }
+
     @Test func mergeSearchPathsPreservesLoginShellOrderAndIncludesMacPortsFallback() {
         let merged = mergeSearchPaths(
             loginShellPath: "/opt/local/bin:/Users/test/.cargo/bin:/usr/bin",
