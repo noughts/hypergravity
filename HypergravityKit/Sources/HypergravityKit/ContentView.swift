@@ -765,8 +765,16 @@ private struct ComposerAreaView: View {
 
     var body: some View {
         let filteredCommands = store.filteredSlashCommands
+        let queuedPrompts = store.activeQueuedPrompts
         let fieldShape = RoundedRectangle(cornerRadius: 19, style: .continuous)
         let isDropHighlighted = isImageDropTargeted && store.supportsImagePrompt
+        let placeholderText: LocalizedStringKey = if !isRunning {
+            "Ask anything..."
+        } else if !queuedPrompts.isEmpty {
+            "Press Return to steer, or type to queue..."
+        } else {
+            "Queue a follow-up..."
+        }
 
         VStack(alignment: .leading, spacing: 8) {
             if let errorMessage {
@@ -775,6 +783,14 @@ private struct ComposerAreaView: View {
                     .foregroundStyle(.red)
                     .lineLimit(2)
                     .padding(.horizontal, 4)
+            }
+
+            if !queuedPrompts.isEmpty {
+                QueuedPromptsStripView(
+                    prompts: queuedPrompts,
+                    onSteer: { store.steerQueuedPrompt(id: $0) },
+                    onRemove: { store.removeQueuedPrompt(id: $0) }
+                )
             }
 
             if !filteredCommands.isEmpty {
@@ -819,8 +835,6 @@ private struct ComposerAreaView: View {
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)
-                        .opacity(isRunning ? 0.45 : 1)
-                        .disabled(isRunning)
                         .accessibilityLabel("Attach Images")
                         .help("Attach Images (or paste / drag & drop)")
                     }
@@ -834,7 +848,7 @@ private struct ComposerAreaView: View {
                         }
 
                         ZStack(alignment: .topLeading) {
-                            Text("Ask anything...")
+                            Text(placeholderText)
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -846,10 +860,12 @@ private struct ComposerAreaView: View {
                                 .textFieldStyle(.plain)
                                 .lineLimit(1...8)
                                 .focused(isFocused)
-                                .accessibilityLabel(Text("Ask anything..."))
+                                .accessibilityLabel(Text(placeholderText))
                                 .onSubmit {
-                                    if !isRunning && canSend {
+                                    if canSend {
                                         store.sendCurrentPrompt()
+                                    } else if isRunning, !queuedPrompts.isEmpty {
+                                        store.steerNextQueuedPrompt()
                                     }
                                 }
                         }
@@ -873,6 +889,22 @@ private struct ComposerAreaView: View {
                     )
 
                     if isRunning {
+                        if canSend {
+                            Button {
+                                store.sendCurrentPrompt()
+                            } label: {
+                                Image(systemName: "arrow.up")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Color.white)
+                                    .frame(width: 36, height: 36)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.tint(.accentColor).interactive(), in: .circle)
+                            .accessibilityLabel("Queue Prompt")
+                            .help("Queue Prompt")
+                        }
+
                         Button {
                             store.cancelActiveTurn()
                         } label: {
@@ -926,14 +958,23 @@ private struct ComposerAreaView: View {
         removePasteMonitor()
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags == .command,
-                  event.charactersIgnoringModifiers?.lowercased() == "v",
-                  isFocused.wrappedValue,
-                  store.supportsImagePrompt else {
+            guard isFocused.wrappedValue else {
                 return event
             }
-            if store.pasteImagesFromPasteboard() {
+            if flags.isEmpty,
+               (event.keyCode == 36 || event.keyCode == 76),
+               isRunning,
+               !canSend,
+               !store.activeQueuedPrompts.isEmpty {
+                store.steerNextQueuedPrompt()
                 return nil
+            }
+            if flags == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "v",
+               store.supportsImagePrompt {
+                if store.pasteImagesFromPasteboard() {
+                    return nil
+                }
             }
             return event
         }
@@ -943,6 +984,71 @@ private struct ComposerAreaView: View {
         if let monitor = keyDownMonitor {
             NSEvent.removeMonitor(monitor)
             keyDownMonitor = nil
+        }
+    }
+}
+
+private struct QueuedPromptsStripView: View {
+    let prompts: [QueuedPrompt]
+    let onSteer: (UUID) -> Void
+    let onRemove: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(prompts) { item in
+                HStack(spacing: 8) {
+                    Image(systemName: "clock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if !item.text.isEmpty {
+                        Text(item.text)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else {
+                        Text("Image attachment")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if !item.images.isEmpty {
+                        Label("\(item.images.count)", systemImage: "photo")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        onSteer(item.id)
+                    } label: {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Send Immediately (Steer)")
+                    .help("Send Immediately (Steer)")
+
+                    Button {
+                        onRemove(item.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove Queued Prompt")
+                    .help("Remove Queued Prompt")
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    Color.primary.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+            }
         }
     }
 }
@@ -1357,4 +1463,41 @@ private struct SidebarPullRequestRow: View {
 
     return ContentView(store: store)
         .frame(width: 980, height: 640)
+}
+
+#Preview("Queued Prompts") {
+    @Previewable @FocusState var isFocused: Bool
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    let now = ISO8601DateFormatter().string(from: Date())
+    let cwd = "/Users/noughts/Developer/hypergravity"
+
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.27",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    store.loadedSessions["s-queue-demo"] = SessionState(
+        sessionId: "s-queue-demo",
+        cwd: cwd,
+        title: "Queue & Steer Demo",
+        updatedAt: now,
+        isRunning: true
+    )
+    store.activeSessionId = "s-queue-demo"
+    store.queuedPromptsBySession["s-queue-demo"] = [
+        QueuedPrompt(text: "あ、先に ContentView.swift のレイアウトだけ確認して"),
+        QueuedPrompt(text: "終わったら変更内容のサマリーも書いてください")
+    ]
+
+    return VStack(spacing: 0) {
+        Spacer()
+        ComposerAreaView(
+            store: store,
+            isRunning: true,
+            errorMessage: nil,
+            isFocused: $isFocused
+        )
+    }
+    .frame(width: 680, height: 220)
 }
