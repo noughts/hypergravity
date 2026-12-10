@@ -170,9 +170,9 @@ struct HypergravityKitTests {
         #expect(formatTimelineTimestamp(lateNight, calendar: calendar) == "23:59:59")
     }
 
-    @Test func agyACPArgumentsAddsSkipPermissionsFlagOnlyWhenEnabled() {
-        #expect(agyACPArguments(skipPermissions: false) == ["acp"])
-        #expect(agyACPArguments(skipPermissions: true) == ["acp", "--dangerously-skip-permissions"])
+    @Test func agyACPArgumentsIncludesProcessPerSessionAndOptionalSkipPermissionsFlag() {
+        #expect(agyACPArguments(skipPermissions: false) == ["acp", "--process-per-session"])
+        #expect(agyACPArguments(skipPermissions: true) == ["acp", "--process-per-session", "--dangerously-skip-permissions"])
     }
 
     @Test func visibleConfigOptionsHidesModeWhenSkipPermissionPromptsEnabled() {
