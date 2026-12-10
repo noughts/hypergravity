@@ -9,12 +9,14 @@ struct SessionRailView: View {
     var onRefreshPullRequest: () -> Void = {}
     var previewChanges: SessionChangesSummary? = nil
     var previewCost: SessionCostSummary? = nil
+    var previewContextBreakdown: SessionContextBreakdown? = nil
     let onSelectConfigOption: (String, String) -> Void
 
     @State private var copiedSessionId = false
     @State private var isCommandsExpanded = false
     @State private var fetchedChanges: (identity: String, summary: SessionChangesSummary)?
     @State private var fetchedCost: (sessionId: String, summary: SessionCostSummary)?
+    @State private var fetchedContextBreakdown: (sessionId: String, breakdown: SessionContextBreakdown)?
     @State private var changesRefreshTrigger = 0
     @State private var appActivationTrigger = 0
 
@@ -42,6 +44,16 @@ struct SessionRailView: View {
         return nil
     }
 
+    private var displayedContextBreakdown: SessionContextBreakdown? {
+        if let previewContextBreakdown {
+            return previewContextBreakdown
+        }
+        if let fetchedContextBreakdown, fetchedContextBreakdown.sessionId == session.sessionId {
+            return fetchedContextBreakdown.breakdown
+        }
+        return nil
+    }
+
     private var sessionWatchIdentity: String {
         "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")"
     }
@@ -61,6 +73,10 @@ struct SessionRailView: View {
 
     private var costTaskID: String {
         "\(session.sessionId)|\(session.isRunning)|\(appActivationTrigger)"
+    }
+
+    private var contextBreakdownTaskID: String {
+        "\(session.sessionId)|\(session.isRunning)|\(session.usage?.used ?? -1)|\(session.usage?.size ?? -1)|\(appActivationTrigger)"
     }
     private var activeSubagents: [AgySubagentInvocation] {
         activeTurnSubagents(in: session.timeline, isRunning: session.isRunning)
@@ -101,7 +117,8 @@ struct SessionRailView: View {
 
                 SessionContextSection(
                     usage: session.usage,
-                    lastPromptUsage: session.lastPromptUsage
+                    lastPromptUsage: session.lastPromptUsage,
+                    breakdown: displayedContextBreakdown
                 )
 
                 Divider()
@@ -159,6 +176,33 @@ struct SessionRailView: View {
                     fetchedCost = (sessionId: sessionId, summary: fetched)
                 } else if fetchedCost?.sessionId != sessionId {
                     fetchedCost = nil
+                }
+                guard isRunning else { return }
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
+        }
+        .task(id: contextBreakdownTaskID) {
+            guard previewContextBreakdown == nil else { return }
+            let sessionId = session.sessionId
+            let isRunning = session.isRunning
+            let reportedUsage = session.usage
+            while !Task.isCancelled {
+                let worker = Task.detached(priority: .utility) {
+                    loadSessionContextBreakdown(
+                        sessionId: sessionId,
+                        reportedUsage: reportedUsage
+                    )
+                }
+                let fetched = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard !Task.isCancelled else { return }
+                if let fetched {
+                    fetchedContextBreakdown = (sessionId: sessionId, breakdown: fetched)
+                } else if fetchedContextBreakdown?.sessionId != sessionId {
+                    fetchedContextBreakdown = nil
                 }
                 guard isRunning else { return }
                 try? await Task.sleep(for: .milliseconds(1500))
@@ -668,6 +712,7 @@ func pullRequestStatusColor(_ status: PullRequestStatus) -> Color {
 private struct SessionContextSection: View {
     let usage: ACPUsage?
     let lastPromptUsage: ACPPromptUsage?
+    let breakdown: SessionContextBreakdown?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -681,7 +726,9 @@ private struct SessionContextSection: View {
                     Text("\(usagePercent(usage))%")
                         .font(.title3.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    ContextUsageBar(fraction: fraction)
+                    if breakdown == nil {
+                        ContextUsageBar(fraction: fraction)
+                    }
                 } else {
                     Text("—")
                         .foregroundStyle(.tertiary)
@@ -696,6 +743,36 @@ private struct SessionContextSection: View {
                 Text("No context usage reported yet")
                     .font(.body)
                     .foregroundStyle(.tertiary)
+            }
+
+            if let breakdown {
+                VStack(alignment: .leading, spacing: 6) {
+                    ContextBreakdownBar(breakdown: breakdown)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(breakdown.segments) { segment in
+                            contextBreakdownRow(segment: segment, breakdown: breakdown)
+                        }
+                    }
+
+                    if breakdown.compactionCount > 0 {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16, alignment: .center)
+                            Text("Compactions")
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text("\(breakdown.compactionCount)")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .font(.callout)
+                    }
+                }
+                .help(String(localized: "Estimated context breakdown from session transcript"))
             }
 
             if let lastPromptUsage,
@@ -722,6 +799,90 @@ private struct SessionContextSection: View {
                 )
             }
         }
+    }
+
+    private func contextBreakdownRow(
+        segment: ContextBreakdownSegment,
+        breakdown: SessionContextBreakdown
+    ) -> some View {
+        let sharePercent = Int((breakdown.shareOfUsed(for: segment.category) * 100.0).rounded())
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(contextBreakdownCategoryColor(segment.category))
+                .frame(width: 8, height: 8)
+                .frame(width: 16, alignment: .center)
+                .accessibilityHidden(true)
+            Text(contextBreakdownCategoryLabel(segment.category))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Text("~\(formatCompactCount(segment.tokens))")
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text("\(sharePercent)%")
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+                .frame(minWidth: 32, alignment: .trailing)
+                .lineLimit(1)
+        }
+        .font(.callout)
+    }
+}
+
+private func contextBreakdownCategoryColor(_ category: ContextBreakdownCategory) -> Color {
+    switch category {
+    case .systemAndTools:
+        return .purple
+    case .toolCalls:
+        return .orange
+    case .agentResponses:
+        return .blue
+    case .userMessages:
+        return .green
+    }
+}
+
+private func contextBreakdownCategoryLabel(_ category: ContextBreakdownCategory) -> LocalizedStringKey {
+    switch category {
+    case .systemAndTools:
+        return "System & tools"
+    case .toolCalls:
+        return "Tool calls"
+    case .agentResponses:
+        return "Agent responses"
+    case .userMessages:
+        return "User messages"
+    }
+}
+
+private struct ContextBreakdownBar: View {
+    let breakdown: SessionContextBreakdown
+
+    var body: some View {
+        GeometryReader { proxy in
+            let totalWidth = proxy.size.width
+            let nonZeroSegments = breakdown.segments.filter { $0.tokens > 0 }
+            let useWindowScale = breakdown.contextWindowSize > 0
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.12))
+                HStack(spacing: 1) {
+                    ForEach(nonZeroSegments) { segment in
+                        let fraction = useWindowScale
+                            ? breakdown.shareOfWindow(for: segment.category)
+                            : breakdown.shareOfUsed(for: segment.category)
+                        Rectangle()
+                            .fill(contextBreakdownCategoryColor(segment.category))
+                            .frame(width: max(totalWidth * fraction, 2))
+                    }
+                }
+                .clipShape(Capsule())
+            }
+        }
+        .frame(height: 8)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1651,6 +1812,17 @@ private struct SubagentStepRow: View {
             subagentsCostUSD: 0.06,
             subagentCount: 2,
             hasUnpricedModels: false
+        ),
+        previewContextBreakdown: SessionContextBreakdown(
+            totalUsedTokens: 168_000,
+            contextWindowSize: 1_048_576,
+            segments: [
+                ContextBreakdownSegment(category: .systemAndTools, tokens: 18_400),
+                ContextBreakdownSegment(category: .toolCalls, tokens: 121_500),
+                ContextBreakdownSegment(category: .agentResponses, tokens: 24_200),
+                ContextBreakdownSegment(category: .userMessages, tokens: 3_900),
+            ],
+            compactionCount: 0
         ),
         onSelectConfigOption: { _, _ in }
     )
