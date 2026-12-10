@@ -559,6 +559,23 @@
         }
       }
     },
+    "Base Branch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Base Branch"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ベースブランチ"
+          }
+        }
+      }
+    },
     "Cannot be changed while a turn is running" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -634,6 +651,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "フォルダを選択..."
+          }
+        }
+      }
+    },
+    "Choose the base branch for the new worktree" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the base branch for the new worktree"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいワークツリーのベースブランチを選択"
           }
         }
       }
@@ -889,6 +923,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拒否"
+          }
+        }
+      }
+    },
+    "Default" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルト"
+          }
+        }
+      }
+    },
+    "Default (%@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default (%@)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルト (%@)"
           }
         }
       }

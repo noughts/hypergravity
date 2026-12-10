@@ -659,6 +659,8 @@ struct ContentView: View {
                 NewSessionOptionsCard(
                     useWorktree: $store.useWorktreeForNewSession,
                     canCreateWorktree: store.canCreateWorktreeForSelectedWorkspace,
+                    selectedWorktreeBaseRef: $store.selectedWorktreeBaseRef,
+                    worktreeBaseBranches: store.selectedWorkspaceBranches,
                     configOptions: visibleConfigOptions(
                         store.draftConfigOptions,
                         skipPermissionPrompts: store.skipPermissionPrompts
@@ -1189,6 +1191,8 @@ private struct VerticalFittingScrollView<Content: View>: View {
 private struct NewSessionOptionsCard: View {
     @Binding var useWorktree: Bool
     let canCreateWorktree: Bool
+    @Binding var selectedWorktreeBaseRef: String?
+    let worktreeBaseBranches: GitWorktreeBaseBranches
     let configOptions: [ACPConfigOption]
     let onSelectConfigOption: (String, String) -> Void
 
@@ -1213,6 +1217,13 @@ private struct NewSessionOptionsCard: View {
                     : LocalizedStringKey("Select a Git repository to create a worktree")
             )
 
+            if useWorktree && canCreateWorktree {
+                WorktreeBaseBranchRow(
+                    selectedBaseRef: $selectedWorktreeBaseRef,
+                    branches: worktreeBaseBranches
+                )
+            }
+
             ForEach(configOptions) { option in
                 ConfigOptionRow(option: option) { value in
                     onSelectConfigOption(option.id, value)
@@ -1227,6 +1238,101 @@ private struct NewSessionOptionsCard: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
         )
+    }
+}
+
+private struct WorktreeBaseBranchRow: View {
+    @Binding var selectedBaseRef: String?
+    let branches: GitWorktreeBaseBranches
+
+    // borderlessButton の Menu ラベルは環境のフォントを継承しないため、明示的に引き継ぐ。
+    @Environment(\.font) private var font
+
+    private var currentLabel: String {
+        if let selectedBaseRef {
+            return branches.option(for: selectedBaseRef)?.displayName
+                ?? displayNameForGitRef(selectedBaseRef)
+        }
+        return branches.defaultBranch?.displayName ?? String(localized: "Default")
+    }
+
+    private var defaultOptionLabel: String {
+        if let defaultBranch = branches.defaultBranch {
+            return String(localized: "Default (\(defaultBranch.displayName))")
+        }
+        return String(localized: "Default")
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.turn.down.right")
+                .foregroundStyle(.secondary)
+                .frame(width: 16, alignment: .center)
+            Text("Base Branch")
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 8)
+            if branches.isEmpty {
+                Text(currentLabel)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else {
+                Menu {
+                    Button {
+                        selectedBaseRef = nil
+                    } label: {
+                        if selectedBaseRef == nil {
+                            Label(defaultOptionLabel, systemImage: "checkmark")
+                        } else {
+                            Text(defaultOptionLabel)
+                        }
+                    }
+
+                    if !branches.remoteBranches.isEmpty {
+                        Section("Remote") {
+                            ForEach(branches.remoteBranches) { branch in
+                                Button {
+                                    selectedBaseRef = branch.refName
+                                } label: {
+                                    if selectedBaseRef == branch.refName {
+                                        Label(branch.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(branch.displayName)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if !branches.localBranches.isEmpty {
+                        Section("Local") {
+                            ForEach(branches.localBranches) { branch in
+                                Button {
+                                    selectedBaseRef = branch.refName
+                                } label: {
+                                    if selectedBaseRef == branch.refName {
+                                        Label(branch.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(branch.displayName)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text(currentLabel)
+                        .font(font)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .help(LocalizedStringKey("Choose the base branch for the new worktree"))
     }
 }
 
@@ -1593,4 +1699,61 @@ private struct SidebarPullRequestRow: View {
         )
     }
     .frame(width: 680, height: 220)
+}
+
+#Preview("New Session Options (Worktree Base Branch)") {
+    @Previewable @State var useWorktree = true
+    @Previewable @State var selectedBaseRef: String? = nil
+    @Previewable @State var selectedLongBaseRef: String? = "refs/remotes/origin/feat/worktree-base-branch-selector"
+
+    let branches = GitWorktreeBaseBranches(
+        defaultBranch: GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
+        localBranches: [
+            GitBranchOption(refName: "refs/heads/main", displayName: "main", kind: .local),
+            GitBranchOption(refName: "refs/heads/hypergravity/pine-harbor-0947", displayName: "hypergravity/pine-harbor-0947", kind: .local)
+        ],
+        remoteBranches: [
+            GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
+            GitBranchOption(refName: "refs/remotes/origin/feat/worktree-base-branch-selector", displayName: "origin/feat/worktree-base-branch-selector", kind: .remote)
+        ]
+    )
+    let configOptions = [
+        ACPConfigOption(
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "gemini-4-neon",
+            options: [ACPConfigChoice(value: "gemini-4-neon", name: "Gemini 4 Neon", description: nil)]
+        ),
+        ACPConfigOption(
+            id: "thought_level",
+            name: "Thinking Level",
+            category: "thought_level",
+            type: "select",
+            currentValue: "medium",
+            options: [ACPConfigChoice(value: "medium", name: "Medium", description: nil)]
+        )
+    ]
+
+    return VStack(spacing: 16) {
+        NewSessionOptionsCard(
+            useWorktree: $useWorktree,
+            canCreateWorktree: true,
+            selectedWorktreeBaseRef: $selectedBaseRef,
+            worktreeBaseBranches: branches,
+            configOptions: configOptions
+        ) { _, _ in }
+        .frame(width: 340)
+
+        NewSessionOptionsCard(
+            useWorktree: .constant(true),
+            canCreateWorktree: true,
+            selectedWorktreeBaseRef: $selectedLongBaseRef,
+            worktreeBaseBranches: branches,
+            configOptions: configOptions
+        ) { _, _ in }
+        .frame(width: 340)
+    }
+    .padding(24)
 }
