@@ -65,7 +65,52 @@ nonisolated func translatedThought(_ text: String, translations: [String: Attrib
     var result = AttributedString()
     for (index, line) in lines.enumerated() {
         if index > 0 { result.append(AttributedString("\n")) }
-        result.append(translations[line] ?? inlineMarkdown(line))
+        if let translated = translations[line] {
+            result.append(normalizingTranslatedInlineCode(translated))
+        } else {
+            result.append(inlineMarkdown(line))
+        }
+    }
+    return result
+}
+
+/// 翻訳結果で `.code` ランの先頭・末尾に吸い込まれた空白から `.code` 属性を外し、
+/// インラインコードの背景パディングが片側だけ広がるのを防ぐ。
+nonisolated func normalizingTranslatedInlineCode(_ attributed: AttributedString) -> AttributedString {
+    var result = attributed
+    let codeRanges = attributed.runs.compactMap { run -> (Range<AttributedString.Index>, InlinePresentationIntent)? in
+        guard let intent = run.inlinePresentationIntent, intent.contains(.code) else { return nil }
+        return (run.range, intent)
+    }
+
+    for (range, intent) in codeRanges {
+        let chars = result.characters
+        var trimmedStart = range.lowerBound
+        while trimmedStart < range.upperBound, chars[trimmedStart].isWhitespace {
+            trimmedStart = chars.index(after: trimmedStart)
+        }
+        guard trimmedStart < range.upperBound else { continue }
+
+        var trimmedEnd = range.upperBound
+        while trimmedEnd > trimmedStart {
+            let prev = chars.index(before: trimmedEnd)
+            if chars[prev].isWhitespace {
+                trimmedEnd = prev
+            } else {
+                break
+            }
+        }
+
+        var withoutCode = intent
+        withoutCode.remove(.code)
+        let replacementIntent: InlinePresentationIntent? = withoutCode.isEmpty ? nil : withoutCode
+
+        if trimmedStart > range.lowerBound {
+            result[range.lowerBound..<trimmedStart].inlinePresentationIntent = replacementIntent
+        }
+        if trimmedEnd < range.upperBound {
+            result[trimmedEnd..<range.upperBound].inlinePresentationIntent = replacementIntent
+        }
     }
     return result
 }

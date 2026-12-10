@@ -1572,6 +1572,28 @@ struct HypergravityKitTests {
         #expect(String(translatedThought("\n \n", translations: [:]).characters) == "")
     }
 
+    @Test func normalizingTranslatedInlineCodeStripsCodeIntentFromSurroundingSpaces() {
+        var translated = AttributedString("ネイティブ ")
+        var codeRun = AttributedString(" .alignmentGuide ")
+        codeRun.inlinePresentationIntent = .code
+        translated.append(codeRun)
+        translated.append(AttributedString("モディファイア"))
+
+        let normalized = translatedThought("raw", translations: ["raw": translated])
+        #expect(String(normalized.characters) == "ネイティブ  .alignmentGuide モディファイア")
+
+        let codeTexts = normalized.runs
+            .filter { $0.inlinePresentationIntent?.contains(.code) == true }
+            .map { String(normalized[$0.range].characters) }
+        #expect(codeTexts == [".alignmentGuide"])
+
+        // 空白だけのコードランはそのまま残す
+        var spacesOnly = AttributedString(" ")
+        spacesOnly.inlinePresentationIntent = .code
+        let normalizedSpaces = normalizingTranslatedInlineCode(spacesOnly)
+        #expect(normalizedSpaces.runs.first?.inlinePresentationIntent == .code)
+    }
+
     @Test @MainActor func thoughtTranslationCacheSeparatesByTextStrategyAndTargetAndIgnoresEmpty() {
         let cache = ThoughtTranslationCache()
         let text = "Planning\n\nReading files"
