@@ -62,17 +62,6 @@ nonisolated struct MCPConfigSection: Identifiable, Equatable, Sendable {
     var isEnabled: Bool { plugin?.enabled ?? true }
 }
 
-/// `agy plugin list --json` が返すプラグイン 1 件。
-nonisolated struct AgyPlugin: Decodable, Equatable, Sendable {
-    let name: String
-    let enabled: Bool
-    let path: String
-
-    var mcpConfigURL: URL {
-        URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("mcp_config.json")
-    }
-}
-
 /// `mcp_config.json` の生データを `MCPServerEntry` の一覧（名前順）に変換する純粋関数。
 /// agy と同じく、コメントや末尾のカンマを含む JSON5 を受け付ける。
 nonisolated func parseMCPConfig(data: Data) throws -> [MCPServerEntry] {
@@ -137,22 +126,6 @@ nonisolated func loadMCPConfigSection(configURL: URL, plugin: AgyPlugin?) -> MCP
         servers = servers.map { MCPServerEntry(id: "\(plugin.name)_\($0.id)", transport: $0.transport, isDisabled: $0.isDisabled) }
     }
     return MCPConfigSection(plugin: plugin, configURL: configURL, servers: servers, loadError: loadError)
-}
-
-/// `agy plugin list --json` の出力をプラグインの一覧（名前順）に変換する純粋関数。
-nonisolated func parseAgyPluginList(data: Data) throws -> [AgyPlugin] {
-    try JSONDecoder().decode([AgyPlugin].self, from: data)
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-}
-
-/// 副作用: `agy plugin list --json` を実行し、agy が認識しているプラグインの一覧を返す。
-/// プラグインの探索と有効・無効の判定は agy に任せる。
-nonisolated func loadAgyPlugins(agyPath: String) async throws -> [AgyPlugin] {
-    let output = try await runProcess(executablePath: agyPath, arguments: ["plugin", "list", "--json"])
-    guard output.status == 0 else {
-        throw ACPClientError.processTerminated(code: output.status, stderr: output.stderr)
-    }
-    return try parseAgyPluginList(data: Data(output.stdout.utf8))
 }
 
 /// 種別フィルタと検索クエリで各セクションのサーバーを絞り込み、表示するものが無いセクションを除く純粋関数。
