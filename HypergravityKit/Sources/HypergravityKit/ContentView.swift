@@ -158,6 +158,10 @@ struct ContentView: View {
                 }
             }
         }
+        .transaction(value: isShowingSessionRail) { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
         .task {
             // Xcode のユニットテストホストや Preview 実行時は agy を起動しない
             if shouldPollPullRequests {
