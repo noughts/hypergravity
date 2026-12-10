@@ -176,6 +176,144 @@ struct GitHubPullRequestTests {
         #expect(batch.query.contains("$b1: String!"))
         #expect(batch.query.contains("b0: pullRequests(headRefName: $b0"))
         #expect(batch.query.contains("b1: pullRequests(headRefName: $b1"))
+        #expect(batch.query.contains("checkRunCountsByState"))
+        #expect(batch.query.contains("statusContextCountsByState"))
+    }
+
+    @Test func parseGraphQLResponseParsesChecksSummary() throws {
+        let json = """
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "nodes": [
+                  {
+                    "number": 6201,
+                    "title": "Refactor My Page",
+                    "url": "https://github.com/smartnews/wanderland/pull/6201",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "refactor/ios-remove-mypage-following-updates",
+                    "mergeQueueEntry": null,
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": {
+                              "contexts": {
+                                "checkRunCountsByState": [
+                                  { "state": "SUCCESS", "count": 34 },
+                                  { "state": "FAILURE", "count": 1 },
+                                  { "state": "TIMED_OUT", "count": 1 },
+                                  { "state": "IN_PROGRESS", "count": 2 },
+                                  { "state": "QUEUED", "count": 1 },
+                                  { "state": "SKIPPED", "count": 1 },
+                                  { "state": "NEUTRAL", "count": 0 }
+                                ],
+                                "statusContextCountsByState": [
+                                  { "state": "SUCCESS", "count": 1 },
+                                  { "state": "PENDING", "count": 1 },
+                                  { "state": "ERROR", "count": 1 }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """
+
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        let checks = try #require(pr.checks)
+        #expect(checks == PullRequestChecksSummary(passed: 35, failed: 3, pending: 4, skipped: 1))
+        #expect(checks.total == 43)
+        #expect(checks.completed == 39)
+        #expect(checks.isPending)
+    }
+
+    @Test func parseGraphQLResponseOmitsChecksWhenEmptyOrNull() throws {
+        let json = """
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "nodes": [
+                  {
+                    "number": 62,
+                    "title": "No checks yet",
+                    "url": "https://github.com/noughts/hypergravity/pull/62",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "feat/no-checks",
+                    "mergeQueueEntry": null,
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": {
+                              "contexts": {
+                                "checkRunCountsByState": [
+                                  { "state": "SUCCESS", "count": 0 }
+                                ],
+                                "statusContextCountsByState": []
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """
+
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        #expect(pr.checks == nil)
+    }
+
+    @Test func pollIntervalSpeedsUpOnlyWhenOpenPRHasPendingChecks() {
+        let url = URL(string: "https://github.com/noughts/hypergravity/pull/1")!
+
+        #expect(pullRequestPollIntervalSeconds(for: [:]) == 15)
+
+        let completedOpen = GitHubPullRequest(
+            number: 1,
+            title: "Done",
+            url: url,
+            status: .open,
+            headRefName: "feat/done",
+            checks: PullRequestChecksSummary(passed: 10, failed: 0, pending: 0, skipped: 1)
+        )
+        #expect(pullRequestPollIntervalSeconds(for: ["/a": completedOpen]) == 15)
+
+        let pendingMerged = GitHubPullRequest(
+            number: 2,
+            title: "Merged",
+            url: url,
+            status: .merged,
+            headRefName: "feat/merged",
+            checks: PullRequestChecksSummary(passed: 9, failed: 0, pending: 1, skipped: 0)
+        )
+        #expect(pullRequestPollIntervalSeconds(for: ["/a": pendingMerged]) == 15)
+
+        let pendingOpen = GitHubPullRequest(
+            number: 3,
+            title: "Running",
+            url: url,
+            status: .open,
+            headRefName: "feat/running",
+            checks: PullRequestChecksSummary(passed: 9, failed: 0, pending: 1, skipped: 0)
+        )
+        #expect(pullRequestPollIntervalSeconds(for: ["/a": completedOpen, "/b": pendingOpen]) == 5)
     }
 
     @Test func parseBatchGraphQLResponseResolvesEachBranchWithPriority() throws {

@@ -18,6 +18,23 @@
         }
       }
     },
+    "%lld failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld failed"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件失敗"
+          }
+        }
+      }
+    },
     "%lld files" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -47,6 +64,23 @@
         }
       }
     },
+    "%lld passed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld passed"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件成功"
+          }
+        }
+      }
+    },
     "%lld responses" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -72,6 +106,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 件のレスポンス"
+          }
+        }
+      }
+    },
+    "%lld running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld running"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件実行中"
+          }
+        }
+      }
+    },
+    "%lld skipped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld skipped"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件スキップ"
           }
         }
       }
@@ -521,6 +589,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更"
+          }
+        }
+      }
+    },
+    "Checks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェック"
           }
         }
       }

@@ -126,7 +126,8 @@ struct ContentView: View {
             while !Task.isCancelled {
                 await store.refreshPullRequests()
                 guard !Task.isCancelled else { return }
-                try? await Task.sleep(for: .seconds(15))
+                let interval = pullRequestPollIntervalSeconds(for: store.pullRequestsByCwd)
+                try? await Task.sleep(for: .seconds(interval))
             }
         }
         .task(id: activeSessionPullRequestRefreshKey) {

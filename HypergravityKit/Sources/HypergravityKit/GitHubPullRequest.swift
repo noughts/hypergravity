@@ -19,12 +19,47 @@ nonisolated enum PullRequestStatus: Equatable, Sendable {
     case closed
 }
 
+nonisolated struct PullRequestChecksSummary: Equatable, Sendable {
+    let passed: Int
+    let failed: Int
+    let pending: Int
+    let skipped: Int
+
+    var total: Int { passed + failed + pending + skipped }
+    var completed: Int { passed + failed + skipped }
+    var isPending: Bool { pending > 0 }
+}
+
 nonisolated struct GitHubPullRequest: Equatable, Sendable {
     let number: Int
     let title: String
     let url: URL
     let status: PullRequestStatus
     let headRefName: String
+    let checks: PullRequestChecksSummary?
+
+    init(
+        number: Int,
+        title: String,
+        url: URL,
+        status: PullRequestStatus,
+        headRefName: String,
+        checks: PullRequestChecksSummary? = nil
+    ) {
+        self.number = number
+        self.title = title
+        self.url = url
+        self.status = status
+        self.headRefName = headRefName
+        self.checks = checks
+    }
+}
+
+nonisolated func pullRequestPollIntervalSeconds(for pullRequests: [String: GitHubPullRequest]) -> Int {
+    let hasPendingChecks = pullRequests.values.contains { pr in
+        isOpenPullRequestStatus(pr.status) && (pr.checks?.isPending == true)
+    }
+    return hasPendingChecks ? 5 : 15
 }
 
 // MARK: - Pure Parsing & Resolution
@@ -115,11 +150,38 @@ private nonisolated struct GraphQLPullRequestResponse: Decodable {
         let isDraft: Bool
         let headRefName: String
         let mergeQueueEntry: MergeQueueEntryNode?
+        let commits: CommitConnection?
     }
 
     struct MergeQueueEntryNode: Decodable {
         let state: String?
         let position: Int?
+    }
+
+    struct CommitConnection: Decodable {
+        let nodes: [PullRequestCommitNode]?
+    }
+
+    struct PullRequestCommitNode: Decodable {
+        let commit: CommitNode?
+    }
+
+    struct CommitNode: Decodable {
+        let statusCheckRollup: StatusCheckRollupNode?
+    }
+
+    struct StatusCheckRollupNode: Decodable {
+        let contexts: StatusCheckContextsNode?
+    }
+
+    struct StatusCheckContextsNode: Decodable {
+        let checkRunCountsByState: [StateCountNode]?
+        let statusContextCountsByState: [StateCountNode]?
+    }
+
+    struct StateCountNode: Decodable {
+        let state: String
+        let count: Int
     }
 }
 
@@ -129,6 +191,55 @@ private nonisolated struct BatchGraphQLPullRequestResponse: Decodable {
     struct DataNode: Decodable {
         let repository: [String: GraphQLPullRequestResponse.PullRequestConnection?]?
     }
+}
+
+private nonisolated func parseChecksSummary(
+    from commits: GraphQLPullRequestResponse.CommitConnection?
+) -> PullRequestChecksSummary? {
+    guard let contexts = commits?.nodes?.last?.commit?.statusCheckRollup?.contexts else {
+        return nil
+    }
+
+    var passed = 0
+    var failed = 0
+    var pending = 0
+    var skipped = 0
+
+    for item in contexts.checkRunCountsByState ?? [] where item.count > 0 {
+        switch item.state.uppercased() {
+        case "SUCCESS", "NEUTRAL", "COMPLETED":
+            passed += item.count
+        case "FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "CANCELLED":
+            failed += item.count
+        case "IN_PROGRESS", "QUEUED", "PENDING", "WAITING":
+            pending += item.count
+        case "SKIPPED", "STALE":
+            skipped += item.count
+        default:
+            pending += item.count
+        }
+    }
+
+    for item in contexts.statusContextCountsByState ?? [] where item.count > 0 {
+        switch item.state.uppercased() {
+        case "SUCCESS":
+            passed += item.count
+        case "FAILURE", "ERROR":
+            failed += item.count
+        case "PENDING", "EXPECTED":
+            pending += item.count
+        default:
+            pending += item.count
+        }
+    }
+
+    let summary = PullRequestChecksSummary(
+        passed: passed,
+        failed: failed,
+        pending: pending,
+        skipped: skipped
+    )
+    return summary.total > 0 ? summary : nil
 }
 
 private nonisolated func selectRepresentativePullRequest(
@@ -149,7 +260,8 @@ private nonisolated func selectRepresentativePullRequest(
             title: node.title,
             url: url,
             status: status,
-            headRefName: node.headRefName
+            headRefName: node.headRefName,
+            checks: parseChecksSummary(from: node.commits)
         )
     }
 
@@ -185,6 +297,37 @@ nonisolated struct BatchPullRequestGraphQLQuery: Equatable, Sendable {
     }
 }
 
+private nonisolated let pullRequestNodeGraphQLFields = """
+number
+title
+url
+state
+isDraft
+headRefName
+mergeQueueEntry {
+  state
+  position
+}
+commits(last: 1) {
+  nodes {
+    commit {
+      statusCheckRollup {
+        contexts {
+          checkRunCountsByState {
+            state
+            count
+          }
+          statusContextCountsByState {
+            state
+            count
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
 /// 複数ブランチの PR を 1 回の GraphQL リクエストで取得するクエリと変数マップを生成する。
 nonisolated func buildBatchPullRequestGraphQLQuery(branches: [String]) -> BatchPullRequestGraphQLQuery? {
     var uniqueBranches: [String] = []
@@ -207,16 +350,7 @@ nonisolated func buildBatchPullRequestGraphQLQuery(branches: [String]) -> BatchP
         fields.append("""
             \(alias): pullRequests(headRefName: $\(alias), first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) {
               nodes {
-                number
-                title
-                url
-                state
-                isDraft
-                headRefName
-                mergeQueueEntry {
-                  state
-                  position
-                }
+                \(pullRequestNodeGraphQLFields)
               }
             }
         """)
@@ -322,16 +456,7 @@ query($owner: String!, $repo: String!, $branch: String!) {
   repository(owner: $owner, name: $repo) {
     pullRequests(headRefName: $branch, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        number
-        title
-        url
-        state
-        isDraft
-        headRefName
-        mergeQueueEntry {
-          state
-          position
-        }
+        \(pullRequestNodeGraphQLFields)
       }
     }
   }
