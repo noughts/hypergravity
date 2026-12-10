@@ -714,6 +714,7 @@ private struct ThoughtBlockView: View {
                 Label("Thinking", systemImage: "brain")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
+                translationControl
                 TimelineTimestampText(timestamp: timestamp)
             }
 
@@ -724,24 +725,6 @@ private struct ThoughtBlockView: View {
             )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 2)
-            if hasTranslation {
-                Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
-                    showsOriginal.toggle()
-                }
-                .buttonStyle(.link)
-                .font(.subheadline)
-            } else if let pendingConfiguration {
-                // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
-                Button("Translate", systemImage: "translate") {
-                    if translationConfiguration == nil {
-                        translationConfiguration = pendingConfiguration
-                    } else {
-                        translationConfiguration?.invalidate()
-                    }
-                }
-                .buttonStyle(.link)
-                .font(.subheadline)
-            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -749,6 +732,28 @@ private struct ThoughtBlockView: View {
         // 設定で翻訳方式が変わったら、まだ訳していないブロックの準備をやり直す。
         .task(id: [text, strategy.rawValue]) { await prepareTranslation() }
         .translationTask(translationConfiguration) { session in await translate(with: session) }
+    }
+
+    @ViewBuilder
+    private var translationControl: some View {
+        if hasTranslation {
+            Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
+                showsOriginal.toggle()
+            }
+            .buttonStyle(.link)
+            .font(.subheadline)
+        } else if let pendingConfiguration {
+            // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
+            Button("Translate", systemImage: "translate") {
+                if translationConfiguration == nil {
+                    translationConfiguration = pendingConfiguration
+                } else {
+                    translationConfiguration?.invalidate()
+                }
+            }
+            .buttonStyle(.link)
+            .font(.subheadline)
+        }
     }
 
     /// システム言語でない Thinking の翻訳を準備する。言語データがあればすぐ訳し、なければボタンを出す（副作用: 言語データの状態取得）。
@@ -2081,5 +2086,32 @@ private struct ToolCallImageThumbnailsPreview: View {
     .padding(20)
     .frame(width: 680)
     .preferredColorScheme(.light)
+}
+
+#Preview("Thought Block Translated") {
+    let sourceText = """
+    **Verifying conditions in actionLogSpec.test.ts**
+
+    I confirmed that `status: Outdated`, `ios_since: 2.0.0`, and `ios_until: 2.3.0` satisfy all conditions in `actionLogSpec.test.ts`.
+    """
+    let cache = ThoughtTranslationCache()
+    cache.store(
+        [
+            "**Verifying conditions in actionLogSpec.test.ts**": inlineMarkdown("**actionLogSpec.test.ts の条件を検証しています**"),
+            "I confirmed that `status: Outdated`, `ios_since: 2.0.0`, and `ios_until: 2.3.0` satisfy all conditions in `actionLogSpec.test.ts`.": inlineMarkdown("私は、`status: Outdated`、`ios_since: 2.0.0`、`ios_until: 2.3.0` が `actionLogSpec.test.ts` のすべての条件を満たしていることを確認しました。"),
+        ],
+        for: sourceText,
+        strategy: .highFidelity,
+        target: systemLanguage()
+    )
+    return ThoughtBlockView(
+        text: sourceText,
+        timestamp: Date(),
+        strategy: .highFidelity,
+        cache: cache
+    )
+    .padding(20)
+    .frame(width: 680)
+    .preferredColorScheme(.dark)
 }
 #endif
