@@ -3788,6 +3788,67 @@ struct SessionRailTests {
         #expect(usagePercent(ACPUsage(used: 100, size: 0)) == 0)
         #expect(usageFraction(ACPUsage(used: 100, size: 0)) == 0)
 
+        let cachedTurn = ACPPromptUsage(
+            inputTokens: 2_293,
+            outputTokens: 19,
+            thoughtTokens: 17,
+            cachedReadTokens: 11_555,
+            cachedWriteTokens: 0,
+            totalTokens: 13_867
+        )
+        #expect(promptCacheTokenCounts(cachedTurn)?.cached == 11_555)
+        #expect(promptCacheTokenCounts(cachedTurn)?.totalInput == 13_848)
+        #expect(promptCacheHitPercent(cachedTurn) == 83)
+
+        let writeAndReadTurn = ACPPromptUsage(
+            inputTokens: 1_000,
+            outputTokens: 50,
+            cachedReadTokens: 8_000,
+            cachedWriteTokens: 1_000,
+            totalTokens: 10_050
+        )
+        #expect(promptCacheTokenCounts(writeAndReadTurn)?.totalInput == 10_000)
+        #expect(promptCacheHitPercent(writeAndReadTurn) == 80)
+
+        let coldTurn = ACPPromptUsage(
+            inputTokens: 13_752,
+            outputTokens: 19,
+            cachedReadTokens: 0,
+            cachedWriteTokens: 0,
+            totalTokens: 13_771
+        )
+        #expect(promptCacheHitPercent(coldTurn) == 0)
+
+        let missingCacheField = ACPPromptUsage(
+            inputTokens: 5_000,
+            outputTokens: 100,
+            totalTokens: 5_100
+        )
+        #expect(promptCacheTokenCounts(missingCacheField) == nil)
+        #expect(promptCacheHitRate(missingCacheField) == nil)
+        #expect(promptCacheHitPercent(missingCacheField) == nil)
+
+        let zeroInput = ACPPromptUsage(
+            inputTokens: 0,
+            outputTokens: 10,
+            cachedReadTokens: 0,
+            cachedWriteTokens: 0,
+            totalTokens: 10
+        )
+        #expect(promptCacheHitPercent(zeroInput) == nil)
+
+        var session = SessionState(sessionId: "s-cache", cwd: "/repo")
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        session = beginPromptMetrics(in: session, sentAt: t0)
+        session = finishPromptMetrics(in: session, completedAt: t0.addingTimeInterval(1.0), usage: coldTurn)
+        #expect(session.lastPromptUsage == coldTurn)
+        session = beginPromptMetrics(in: session, sentAt: t0.addingTimeInterval(2.0))
+        session = finishPromptMetrics(in: session, completedAt: t0.addingTimeInterval(3.0), usage: cachedTurn)
+        #expect(session.lastPromptUsage == cachedTurn)
+        session = beginPromptMetrics(in: session, sentAt: t0.addingTimeInterval(4.0))
+        session = finishPromptMetrics(in: session, completedAt: t0.addingTimeInterval(5.0), usage: nil)
+        #expect(session.lastPromptUsage == cachedTurn)
+
         let enUS = Locale(identifier: "en_US")
         #expect(formatSessionCost(ACPCost(amount: 0.24, currency: "USD"), locale: enUS) == "$0.24")
         #expect(formatSessionCost(ACPCost(amount: 0.0042, currency: "USD"), locale: enUS) == "$0.0042")

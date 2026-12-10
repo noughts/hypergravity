@@ -4001,6 +4001,40 @@
         }
       }
     },
+    "Cache hit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cache hit"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャッシュヒット"
+          }
+        }
+      }
+    },
+    "Last turn: %@ / %@ input tokens cached" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last turn: %1$@ / %2$@ input tokens cached"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直近ターン: %1$@ / %2$@ 入力トークンがキャッシュヒット"
+          }
+        }
+      }
+    },
     "Last updated %@ (%@)" : {
       "extractionState" : "manual",
       "localizations" : {
