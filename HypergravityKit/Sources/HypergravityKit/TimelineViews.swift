@@ -791,6 +791,19 @@ private struct ThoughtBlockView: View {
     }
 }
 
+struct LiveDurationText: View {
+    let startDate: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: startDate, by: 0.1)) { context in
+            Text(formatToolCallDuration(context.date.timeIntervalSince(startDate)))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .fixedSize()
+        }
+    }
+}
+
 struct ToolCallGroupView: View {
     let toolCalls: [ToolCallState]
     var cwd: String? = nil
@@ -857,7 +870,9 @@ struct ToolCallGroupView: View {
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.tertiary)
 
-                    if let durationText {
+                    if hasActiveTool, let startDate = toolCallGroupStartDate(toolCalls) {
+                        LiveDurationText(startDate: startDate)
+                    } else if let durationText {
                         Text(durationText)
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.tertiary)
@@ -917,7 +932,9 @@ private struct ToolCallCardView: View {
                                 .padding(.vertical, 1)
                                 .background(statusColor.opacity(0.15), in: Capsule())
                                 .foregroundStyle(statusColor)
-                            if let durationText {
+                            if toolCall.status.isActive, let startDate = toolCall.startedAt {
+                                LiveDurationText(startDate: startDate)
+                            } else if let durationText {
                                 Text(durationText)
                                     .font(.callout.monospacedDigit())
                                     .foregroundStyle(.tertiary)
@@ -2249,15 +2266,16 @@ private struct ToolCallImageThumbnailsPreview: View {
     let runningCall = ToolCallState(
         toolCallId: "d4",
         name: "run_command",
-        title: "Still Running",
+        title: "swift build",
         kind: "execute",
         status: .inProgress,
         outputText: nil,
-        startedAt: base,
+        startedAt: Date().addingTimeInterval(-4.2),
         completedAt: nil
     )
     VStack(alignment: .leading, spacing: 12) {
         ToolCallGroupView(toolCalls: [readCall, commandCall])
+        ToolCallGroupView(toolCalls: [runningCall])
         VStack(alignment: .leading, spacing: 6) {
             ToolCallCardView(toolCall: readCall, timestamp: nil)
             ToolCallCardView(toolCall: commandCall, timestamp: nil)

@@ -180,6 +180,9 @@ struct TimelineScrollView: View {
                             Text("Thinking...")
                                 .font(.body)
                                 .foregroundStyle(.secondary)
+                            if let startedAt = thinkingStartedAt(for: session) {
+                                LiveDurationText(startDate: startedAt)
+                            }
                         }
                         .padding(.top, 4)
                         .id("running-indicator")
@@ -298,6 +301,36 @@ struct TimelineScrollView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 80)
     }
+}
+
+#Preview("Thinking Elapsed Duration") {
+    let now = Date()
+    let completedTool = ToolCallState(
+        toolCallId: "t1",
+        name: "run_command",
+        title: "swift test",
+        kind: "execute",
+        status: .failed,
+        outputText: nil,
+        startedAt: now.addingTimeInterval(-35.1),
+        completedAt: now.addingTimeInterval(-1.2)
+    )
+    let session = SessionState(
+        sessionId: "preview-thinking",
+        cwd: "/Users/example/project",
+        title: "Preview Thinking",
+        timeline: [
+            .userMessage(id: "u-1", text: "テストを実行してください", timestamp: now.addingTimeInterval(-40)),
+            .toolCall(completedTool, timestamp: now.addingTimeInterval(-35.1)),
+        ],
+        isRunning: true
+    )
+    TimelineScrollView(
+        session: session,
+        groupToolCalls: true,
+        thoughtTranslationStrategy: .highFidelity
+    )
+    .frame(width: 560, height: 220)
 }
 
 #Preview("New Messages Pill") {

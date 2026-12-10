@@ -1382,23 +1382,67 @@ nonisolated func toolCallDuration(_ toolCall: ToolCallState) -> TimeInterval? {
     return duration > 0 ? duration : nil
 }
 
+nonisolated func toolCallGroupStartDate(_ toolCalls: [ToolCallState]) -> Date? {
+    toolCalls.compactMap(\.startedAt).min()
+}
+
 nonisolated func toolCallGroupDuration(_ toolCalls: [ToolCallState]) -> TimeInterval? {
-    var earliestStart: Date?
-    var latestEnd: Date?
-    for call in toolCalls {
-        if call.status.isActive {
-            return nil
-        }
-        if let startedAt = call.startedAt, earliestStart.map({ startedAt < $0 }) ?? true {
-            earliestStart = startedAt
-        }
-        if let completedAt = call.completedAt, latestEnd.map({ completedAt > $0 }) ?? true {
-            latestEnd = completedAt
-        }
+    guard !toolCalls.contains(where: { $0.status.isActive }),
+          let earliestStart = toolCallGroupStartDate(toolCalls),
+          let latestEnd = toolCalls.compactMap(\.completedAt).max() else {
+        return nil
     }
-    guard let earliestStart, let latestEnd else { return nil }
     let duration = latestEnd.timeIntervalSince(earliestStart)
     return duration > 0 ? duration : nil
+}
+
+/// 実行中セッションの「思考中...」インジケーターに表示する経過時間の基準時刻を返す。
+/// ツール実行の完了後やプロンプト送信後など、現在の思考フェーズが始まった時刻を既存データから導出する。
+nonisolated func thinkingStartedAt(for session: SessionState) -> Date? {
+    guard session.isRunning else { return nil }
+
+    let fallbackStart = session.responseMetrics.activePrompt?.sentAt
+    var index = session.timeline.count - 1
+    var earliestPhaseTimestamp: Date?
+
+    while index >= 0 {
+        switch session.timeline[index] {
+        case .agentThought(_, _, let timestamp), .plan(_, _, let timestamp):
+            if let timestamp {
+                earliestPhaseTimestamp = timestamp
+            }
+            index -= 1
+            continue
+        default:
+            break
+        }
+        break
+    }
+
+    guard index >= 0 else {
+        return fallbackStart ?? earliestPhaseTimestamp
+    }
+
+    switch session.timeline[index] {
+    case .toolCall:
+        var trailingCalls: [ToolCallState] = []
+        while index >= 0, case .toolCall(let call, _) = session.timeline[index] {
+            trailingCalls.append(call)
+            index -= 1
+        }
+        let boundary = trailingCalls.contains { $0.status.isActive }
+            ? toolCallGroupStartDate(trailingCalls)
+            : trailingCalls.compactMap(\.completedAt).max()
+        return boundary ?? fallbackStart
+
+    case .userMessage(_, _, _, let timestamp),
+         .agentMessage(_, _, let timestamp),
+         .error(_, _, let timestamp):
+        return timestamp ?? fallbackStart
+
+    case .agentThought, .plan:
+        return fallbackStart ?? earliestPhaseTimestamp
+    }
 }
 
 nonisolated func formatToolCallDuration(_ seconds: TimeInterval) -> String {
