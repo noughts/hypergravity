@@ -976,6 +976,149 @@ struct HypergravityKitTests {
         }
     }
 
+    @Test func parseGitWorktreeBaseBranchesSeparatesLocalRemoteAndResolvesDefault() {
+        let output = """
+        refs/heads/feat/local-wip\tfeat/local-wip\t
+        refs/remotes/origin/HEAD\torigin\trefs/remotes/origin/develop
+        refs/remotes/origin/develop\torigin/develop\t
+        refs/remotes/origin/main\torigin/main\t
+        refs/heads/main\tmain\t
+        refs/remotes/upstream/HEAD\tupstream\trefs/remotes/upstream/main
+        refs/remotes/upstream/main\tupstream/main\t
+        """
+
+        let parsed = parseGitWorktreeBaseBranches(output)
+        #expect(parsed.defaultBranch == GitBranchOption(
+            refName: "refs/remotes/origin/develop",
+            displayName: "origin/develop",
+            kind: .remote
+        ))
+        #expect(parsed.localBranches == [
+            GitBranchOption(refName: "refs/heads/feat/local-wip", displayName: "feat/local-wip", kind: .local),
+            GitBranchOption(refName: "refs/heads/main", displayName: "main", kind: .local)
+        ])
+        #expect(parsed.remoteBranches == [
+            GitBranchOption(refName: "refs/remotes/origin/develop", displayName: "origin/develop", kind: .remote),
+            GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
+            GitBranchOption(refName: "refs/remotes/upstream/main", displayName: "upstream/main", kind: .remote)
+        ])
+        #expect(parsed.contains(refName: "refs/heads/feat/local-wip"))
+        #expect(!parsed.contains(refName: "refs/remotes/origin/HEAD"))
+
+        #expect(remoteNameForRef("refs/remotes/origin/feat/foo") == "origin")
+        #expect(remoteNameForRef("refs/remotes/upstream/main") == "upstream")
+        #expect(remoteNameForRef("refs/heads/main") == nil)
+        #expect(displayNameForGitRef("refs/heads/feat/a") == "feat/a")
+        #expect(displayNameForGitRef("refs/remotes/origin/feat/a") == "origin/feat/a")
+    }
+
+    @Test func createGitWorktreeSupportsExplicitRemoteAndLocalBaseBranches() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktree-base-\(UUID().uuidString)", isDirectory: true)
+        let bareOriginDir = tempRoot.appendingPathComponent("origin.git", isDirectory: true)
+        let seedDir = tempRoot.appendingPathComponent("seed", isDirectory: true)
+        let localCloneDir = tempRoot.appendingPathComponent("local", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        @discardableResult
+        func runGit(_ args: [String], in dir: URL) throws -> String {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = args
+            p.currentDirectoryURL = dir
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = Pipe()
+            try p.run()
+            p.waitUntilExit()
+            #expect(p.terminationStatus == 0)
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        try FileManager.default.createDirectory(at: bareOriginDir, withIntermediateDirectories: true)
+        try runGit(["init", "--bare", "-b", "main"], in: bareOriginDir)
+
+        try FileManager.default.createDirectory(at: seedDir, withIntermediateDirectories: true)
+        try runGit(["init", "-b", "main"], in: seedDir)
+        try runGit(["config", "user.email", "test@example.com"], in: seedDir)
+        try runGit(["config", "user.name", "Test User"], in: seedDir)
+        try "main v1\n".write(to: seedDir.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "file.txt"], in: seedDir)
+        try runGit(["commit", "-m", "main initial"], in: seedDir)
+        try runGit(["remote", "add", "origin", bareOriginDir.path], in: seedDir)
+        try runGit(["push", "-u", "origin", "main"], in: seedDir)
+
+        // Create remote release branch
+        try runGit(["checkout", "-b", "release"], in: seedDir)
+        try "release v1\n".write(to: seedDir.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "file.txt"], in: seedDir)
+        try runGit(["commit", "-m", "release v1"], in: seedDir)
+        try runGit(["push", "-u", "origin", "release"], in: seedDir)
+
+        // Clone locally and add a local-only branch
+        try runGit(["clone", bareOriginDir.path, localCloneDir.path], in: tempRoot)
+        try runGit(["config", "user.email", "test@example.com"], in: localCloneDir)
+        try runGit(["config", "user.name", "Test User"], in: localCloneDir)
+        try runGit(["checkout", "-b", "local-wip"], in: localCloneDir)
+        try "local wip\n".write(to: localCloneDir.appendingPathComponent("wip.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "wip.txt"], in: localCloneDir)
+        try runGit(["commit", "-m", "local wip"], in: localCloneDir)
+        let localWipCommit = try runGit(["rev-parse", "HEAD"], in: localCloneDir)
+
+        // List branches and verify both remote release and local-wip appear
+        let listed = await listGitWorktreeBaseBranches(in: localCloneDir.path)
+        #expect(listed.defaultBranch?.refName == "refs/remotes/origin/main")
+        #expect(listed.remoteBranches.contains(where: { $0.refName == "refs/remotes/origin/release" }))
+        #expect(listed.localBranches.contains(where: { $0.refName == "refs/heads/local-wip" }))
+
+        // Advance origin/release after listing to verify explicit remote baseRef fetches latest
+        try "release v2\n".write(to: seedDir.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "file.txt"], in: seedDir)
+        try runGit(["commit", "-m", "release v2"], in: seedDir)
+        try runGit(["push", "origin", "release"], in: seedDir)
+        let latestReleaseCommit = try runGit(["rev-parse", "HEAD"], in: seedDir)
+
+        let remoteWorktree = try await createGitWorktree(
+            for: localCloneDir.path,
+            baseRef: "refs/remotes/origin/release",
+            baseDirectory: worktreesBase.path
+        )
+        let remoteWorktreeURL = URL(fileURLWithPath: remoteWorktree.worktreePath)
+        #expect(try runGit(["rev-parse", "HEAD"], in: remoteWorktreeURL) == latestReleaseCommit)
+        await removeGitWorktreeIfClean(at: remoteWorktree.worktreePath, baseDirectory: worktreesBase.path)
+
+        // Explicit local baseRef works even if origin is unreachable
+        try runGit(["remote", "set-url", "origin", "/nonexistent/origin.git"], in: localCloneDir)
+        let localWorktree = try await createGitWorktree(
+            for: localCloneDir.path,
+            baseRef: "refs/heads/local-wip",
+            baseDirectory: worktreesBase.path
+        )
+        let localWorktreeURL = URL(fileURLWithPath: localWorktree.worktreePath)
+        #expect(try runGit(["rev-parse", "HEAD"], in: localWorktreeURL) == localWipCommit)
+        #expect(FileManager.default.fileExists(atPath: localWorktreeURL.appendingPathComponent("wip.txt").path))
+        await removeGitWorktreeIfClean(at: localWorktree.worktreePath, baseDirectory: worktreesBase.path)
+
+        // Non-existent explicit baseRef reports gitCommandFailed (not noCommitsInRepository)
+        do {
+            _ = try await createGitWorktree(
+                for: localCloneDir.path,
+                baseRef: "refs/heads/does-not-exist",
+                baseDirectory: worktreesBase.path
+            )
+            Issue.record("Expected createGitWorktree to throw for missing explicit baseRef")
+        } catch let error as GitWorktreeError {
+            guard case .gitCommandFailed(let args, _, _) = error else {
+                Issue.record("Unexpected GitWorktreeError: \(error)")
+                return
+            }
+            #expect(args == ["rev-parse", "--verify", "refs/heads/does-not-exist"])
+        }
+    }
+
     @Test func shouldLoadSessionSkipsAlreadyLoadedOrLoadingSessions() {
         let loaded = [
             "s-loaded": SessionState(sessionId: "s-loaded", cwd: "/tmp", isRunning: true)

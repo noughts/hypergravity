@@ -119,6 +119,8 @@ final class HypergravityStore {
     }
     var queuedPromptsBySession: [String: [QueuedPrompt]] = [:]
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
+    var selectedWorkspaceBranches: GitWorktreeBaseBranches = .empty
+    var selectedWorktreeBaseRef: String?
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var quotaUsage: QuotaUsage?
     var composerText: String = ""
@@ -523,6 +525,7 @@ final class HypergravityStore {
         activeSessionId = nil
         transientErrorMessage = nil
         pendingConfigOverrides = [:]
+        selectedWorktreeBaseRef = nil
         if let latestCwd = (activeSessions.first ?? sessions.first)?.cwd, !latestCwd.isEmpty,
            userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") == nil {
             selectedWorkspacePath = resolvedWorkspaceRoots[latestCwd] ?? latestCwd
@@ -534,8 +537,13 @@ final class HypergravityStore {
     func selectWorkspaceDirectory(_ path: String) {
         let normalized = normalizeWorkspacePath(path)
         guard !normalized.isEmpty else { return }
+        let didChangeWorkspace = normalized != selectedWorkspacePath
         selectedWorkspacePath = normalized
         transientErrorMessage = nil
+        if didChangeWorkspace {
+            selectedWorktreeBaseRef = nil
+            selectedWorkspaceBranches = .empty
+        }
         userDefaults.set(normalized, forKey: "Hypergravity.selectedWorkspacePath")
         refreshSelectedWorkspaceGitInfo()
     }
@@ -558,6 +566,7 @@ final class HypergravityStore {
         let baseCwd = cwd ?? selectedWorkspacePath
         let initialDesiredConfigOptions = draftConfigOptions
         let pendingOverridesSnapshot = pendingConfigOverrides
+        let selectedWorktreeBaseRefSnapshot = selectedWorktreeBaseRef
         transientErrorMessage = nil
         isCreatingSession = true
         defer { isCreatingSession = false }
@@ -569,7 +578,11 @@ final class HypergravityStore {
 
             let baseInspection = await inspectGitWorkspace(at: baseCwd)
             if cwd == nil && useWorktreeForNewSession && baseInspection.isGitRepository {
-                let worktree = try await createGitWorktree(for: baseCwd, inspection: baseInspection)
+                let worktree = try await createGitWorktree(
+                    for: baseCwd,
+                    baseRef: selectedWorktreeBaseRefSnapshot,
+                    inspection: baseInspection
+                )
                 targetCwd = worktree.worktreePath
                 gitBranch = worktree.branchName
                 isWorktree = true
@@ -603,6 +616,7 @@ final class HypergravityStore {
             saveSessionConfigValues(configOptions, for: created.sessionId)
 
             pendingConfigOverrides = [:]
+            selectedWorktreeBaseRef = nil
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
                 recordConfigOptions(configOptions)
@@ -1422,8 +1436,18 @@ final class HypergravityStore {
         workspaceInspectionTask?.cancel()
         workspaceInspectionTask = Task { [weak self] in
             let info = await inspectGitWorkspace(at: targetPath)
+            let branches: GitWorktreeBaseBranches
+            if info.isGitRepository, let repoRoot = info.mainRepositoryRoot ?? info.repositoryRoot {
+                branches = await listGitWorktreeBaseBranches(in: repoRoot)
+            } else {
+                branches = .empty
+            }
             guard !Task.isCancelled, let self, self.selectedWorkspacePath == targetPath else { return }
             self.selectedWorkspaceGitInfo = info
+            self.selectedWorkspaceBranches = branches
+            if let selected = self.selectedWorktreeBaseRef, !branches.contains(refName: selected) {
+                self.selectedWorktreeBaseRef = nil
+            }
         }
     }
 
