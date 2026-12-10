@@ -618,64 +618,69 @@ struct ContentView: View {
 
     private var newSessionView: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 12) {
-                Spacer()
+            if store.isCreatingSession {
+                ProgressView("Starting session...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 12) {
+                    Spacer()
 
-                VStack(alignment: .leading, spacing: 0) {
-                    VerticalFittingScrollView {
-                        workspaceListContent
-                    }
-
-                    Divider()
-                        .padding(.vertical, 6)
-
-                    Button {
-                        store.chooseWorkspaceFolder()
-                        isComposerFocused = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "folder.badge.plus")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 16)
-                            Text("Choose Folder...")
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                            Spacer()
+                    VStack(alignment: .leading, spacing: 0) {
+                        VerticalFittingScrollView {
+                            workspaceListContent
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+
+                        Divider()
+                            .padding(.vertical, 6)
+
+                        Button {
+                            store.chooseWorkspaceFolder()
+                            isComposerFocused = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "folder.badge.plus")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 16)
+                                Text("Choose Folder...")
+                                    .font(.title3)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                }
-                .padding(6)
-                .frame(maxWidth: 340)
-                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-                )
-
-                NewSessionOptionsCard(
-                    useWorktree: $store.useWorktreeForNewSession,
-                    canCreateWorktree: store.canCreateWorktreeForSelectedWorkspace,
-                    selectedWorktreeBaseRef: $store.selectedWorktreeBaseRef,
-                    worktreeBaseBranches: store.selectedWorkspaceBranches,
-                    configOptions: visibleConfigOptions(
-                        store.draftConfigOptions,
-                        skipPermissionPrompts: store.skipPermissionPrompts
+                    .padding(6)
+                    .frame(maxWidth: 340)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
                     )
-                ) { configId, value in
-                    store.setConfigOption(configId: configId, value: value)
-                }
-                .frame(maxWidth: 340)
-                .fixedSize(horizontal: false, vertical: true)
 
-                Spacer()
+                    NewSessionOptionsCard(
+                        useWorktree: $store.useWorktreeForNewSession,
+                        canCreateWorktree: store.canCreateWorktreeForSelectedWorkspace,
+                        selectedWorktreeBaseRef: $store.selectedWorktreeBaseRef,
+                        worktreeBaseBranches: store.selectedWorkspaceBranches,
+                        configOptions: visibleConfigOptions(
+                            store.draftConfigOptions,
+                            skipPermissionPrompts: store.skipPermissionPrompts
+                        )
+                    ) { configId, value in
+                        store.setConfigOption(configId: configId, value: value)
+                    }
+                    .frame(maxWidth: 340)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             ComposerAreaView(
                 store: store,
@@ -1743,4 +1748,18 @@ private struct SidebarPullRequestRow: View {
         .frame(width: 340)
     }
     .padding(24)
+}
+
+#Preview("New Session Creating") {
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.27",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    store.isCreatingSession = true
+
+    return ContentView(store: store)
+        .frame(width: 980, height: 640)
 }

@@ -3048,6 +3048,23 @@
         }
       }
     },
+    "Starting session..." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting session..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションを開始中..."
+          }
+        }
+      }
+    },
     "Stop %lld subagents" : {
       "extractionState" : "manual",
       "localizations" : {
