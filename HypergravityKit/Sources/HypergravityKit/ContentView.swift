@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 nonisolated enum SidebarUtilityPage: Hashable, Sendable {
     case mcpServers
     case plugins
+    case storage
 }
 
 struct ContentView: View {
@@ -345,6 +346,11 @@ struct ContentView: View {
                     .padding(.vertical, 2)
                     .tag(SidebarSelection.utility(.plugins))
 
+                Label("Storage", systemImage: "internaldrive")
+                    .font(.title3)
+                    .padding(.vertical, 2)
+                    .tag(SidebarSelection.utility(.storage))
+
                 ForEach(store.groupedActiveSessions) { group in
                     Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
                         ForEach(group.sessions) { session in
@@ -558,6 +564,10 @@ struct ContentView: View {
                     MCPServersView()
                 case .plugins:
                     PluginsView()
+                case .storage:
+                    ConversationStorageView { deletedIds in
+                        await store.syncAfterConversationStorageChange(deletedIds: deletedIds)
+                    }
                 }
             } else if case .failed(let message) = store.connectionState {
                 connectionErrorView(message: message)
@@ -1328,6 +1338,8 @@ nonisolated func windowNavigationTitle(
         return String(localized: "MCP Servers")
     case .plugins:
         return String(localized: "Plugins")
+    case .storage:
+        return String(localized: "Storage")
     case nil:
         break
     }
