@@ -892,7 +892,7 @@ private struct SessionChangesSection: View {
     let cwd: String
     let onRefresh: () -> Void
 
-    @State private var isExpanded = true
+    @State private var isExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1001,7 +1001,7 @@ private struct DiffCountsLabel: View {
                     .foregroundStyle(.red)
             }
         }
-        .font(.title3.monospacedDigit().weight(.medium))
+        .font(.title3.monospacedDigit())
         .fixedSize()
     }
 }
