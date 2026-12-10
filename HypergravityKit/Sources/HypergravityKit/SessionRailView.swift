@@ -8,12 +8,15 @@ struct SessionRailView: View {
     var pullRequest: GitHubPullRequest? = nil
     var onRefreshPullRequest: () -> Void = {}
     var previewChanges: SessionChangesSummary? = nil
+    var previewCost: SessionCostSummary? = nil
     let onSelectConfigOption: (String, String) -> Void
 
     @State private var copiedSessionId = false
     @State private var isCommandsExpanded = false
     @State private var fetchedChanges: (identity: String, summary: SessionChangesSummary)?
+    @State private var fetchedCost: (sessionId: String, summary: SessionCostSummary)?
     @State private var changesRefreshTrigger = 0
+    @State private var appActivationTrigger = 0
 
     private var displayedConfigOptions: [ACPConfigOption] {
         visibleConfigOptions(session.configOptions, skipPermissionPrompts: skipPermissionPrompts)
@@ -27,6 +30,16 @@ struct SessionRailView: View {
             return fetchedChanges.summary
         }
         return SessionChangesSummary(files: [])
+    }
+
+    private var displayedCostSummary: SessionCostSummary? {
+        if let previewCost {
+            return previewCost
+        }
+        if let fetchedCost, fetchedCost.sessionId == session.sessionId {
+            return fetchedCost.summary
+        }
+        return nil
     }
 
     private var sessionWatchIdentity: String {
@@ -43,7 +56,11 @@ struct SessionRailView: View {
     }
 
     private var changesTaskID: String {
-        "\(sessionWatchIdentity)|\(completedToolCallCount)|\(session.isRunning)|\(changesRefreshTrigger)"
+        "\(sessionWatchIdentity)|\(completedToolCallCount)|\(session.isRunning)|\(changesRefreshTrigger)|\(appActivationTrigger)"
+    }
+
+    private var costTaskID: String {
+        "\(session.sessionId)|\(session.isRunning)|\(appActivationTrigger)"
     }
     private var activeSubagents: [AgySubagentInvocation] {
         activeTurnSubagents(in: session.timeline, isRunning: session.isRunning)
@@ -83,6 +100,13 @@ struct SessionRailView: View {
 
                 Divider()
 
+                SessionCostSection(
+                    summary: displayedCostSummary,
+                    fallbackCost: session.usage?.cost
+                )
+
+                Divider()
+
                 SessionPerformanceSection(metrics: session.responseMetrics)
 
                 Divider()
@@ -102,9 +126,7 @@ struct SessionRailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if previewChanges == nil {
-                changesRefreshTrigger += 1
-            }
+            appActivationTrigger += 1
         }
         .task(id: changesTaskID) {
             guard previewChanges == nil else { return }
@@ -112,6 +134,29 @@ struct SessionRailView: View {
             let fetched = await fetchGitChanges(at: session.cwd)
             guard !Task.isCancelled else { return }
             fetchedChanges = (identity: identity, summary: fetched)
+        }
+        .task(id: costTaskID) {
+            guard previewCost == nil else { return }
+            let sessionId = session.sessionId
+            let isRunning = session.isRunning
+            while !Task.isCancelled {
+                let worker = Task.detached(priority: .utility) {
+                    aggregateSessionCost(sessionId: sessionId)
+                }
+                let fetched = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard !Task.isCancelled else { return }
+                if let fetched {
+                    fetchedCost = (sessionId: sessionId, summary: fetched)
+                } else if fetchedCost?.sessionId != sessionId {
+                    fetchedCost = nil
+                }
+                guard isRunning else { return }
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
         }
     }
 
@@ -616,12 +661,6 @@ func pullRequestStatusColor(_ status: PullRequestStatus) -> Color {
 
 private struct SessionContextSection: View {
     let usage: ACPUsage?
-    @Environment(\.locale) private var locale
-
-    private var hasUsage: Bool {
-        if let usage, usage.size > 0 { return true }
-        return false
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -643,23 +682,94 @@ private struct SessionContextSection: View {
             }
 
             if let usage, usage.size > 0 {
-                HStack(spacing: 8) {
-                    Text("\(formatTokenCountPair(usage)) tokens")
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    if let cost = usage.cost {
-                        Text(formatSessionCost(cost, locale: locale))
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text("\(formatTokenCountPair(usage)) tokens")
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
             } else {
                 Text("No context usage reported yet")
                     .font(.body)
                     .foregroundStyle(.tertiary)
             }
         }
+    }
+}
+
+// MARK: - Cost Section
+
+private struct SessionCostSection: View {
+    let summary: SessionCostSummary?
+    let fallbackCost: ACPCost?
+    @Environment(\.locale) private var locale
+
+    private var displayedTotalCost: ACPCost? {
+        summary?.totalCost ?? fallbackCost
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Cost")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if let totalCost = displayedTotalCost {
+                    Text(formatSessionCost(totalCost, locale: locale))
+                        .font(.title3.monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                } else {
+                    Text("—")
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if let summary, summary.subagentCount > 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    costBreakdownRow(
+                        systemImage: "person",
+                        label: "Main",
+                        cost: summary.mainCost
+                    )
+                    costBreakdownRow(
+                        systemImage: "person.2",
+                        label: "Subagents (\(summary.subagentCount))",
+                        cost: summary.subagentsCost
+                    )
+                }
+            } else if displayedTotalCost == nil {
+                Text("No cost reported yet")
+                    .font(.body)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .help(helpText)
+    }
+
+    private func costBreakdownRow(
+        systemImage: String,
+        label: LocalizedStringKey,
+        cost: ACPCost
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .foregroundStyle(.secondary)
+                .frame(width: 16, alignment: .center)
+            Text(label)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(formatSessionCost(cost, locale: locale))
+                .font(.body.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private var helpText: String {
+        if let summary, summary.hasUnpricedModels {
+            return String(localized: "Estimated from Gemini API pricing (some models have unknown rates)")
+        }
+        return String(localized: "Estimated session cost including subagents")
     }
 }
 
@@ -1147,6 +1257,12 @@ private struct SessionSubagentsSection: View {
                 isNewFile: true
             )
         ]),
+        previewCost: SessionCostSummary(
+            mainCostUSD: 0.18,
+            subagentsCostUSD: 0.06,
+            subagentCount: 2,
+            hasUnpricedModels: false
+        ),
         onSelectConfigOption: { _, _ in }
     )
     .frame(width: 280, height: 680)
