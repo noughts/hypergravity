@@ -52,6 +52,11 @@ final class HypergravityStore {
             userDefaults.set(groupToolCalls, forKey: "Hypergravity.groupToolCalls")
         }
     }
+    var groupSessionsByProject: Bool {
+        didSet {
+            userDefaults.set(groupSessionsByProject, forKey: "Hypergravity.groupSessionsByProject")
+        }
+    }
     var showSessionRail: Bool {
         didSet {
             userDefaults.set(showSessionRail, forKey: "Hypergravity.showSessionRail")
@@ -168,6 +173,10 @@ final class HypergravityStore {
         partitionSessionsByArchive(sessions, archivedIds: archivedSessionIds).active
     }
 
+    var groupedActiveSessions: [SessionProjectGroup] {
+        HypergravityKit.groupSessionsByProject(activeSessions, resolvedRoots: resolvedWorkspaceRoots)
+    }
+
     var archivedSessions: [ACPSessionSummary] {
         partitionSessionsByArchive(sessions, archivedIds: archivedSessionIds).archived
     }
@@ -195,6 +204,11 @@ final class HypergravityStore {
             self.groupToolCalls = savedGroupToolCalls
         } else {
             self.groupToolCalls = true
+        }
+        if let savedGroupSessionsByProject = userDefaults.object(forKey: "Hypergravity.groupSessionsByProject") as? Bool {
+            self.groupSessionsByProject = savedGroupSessionsByProject
+        } else {
+            self.groupSessionsByProject = true
         }
         if let savedShowSessionRail = userDefaults.object(forKey: "Hypergravity.showSessionRail") as? Bool {
             self.showSessionRail = savedShowSessionRail

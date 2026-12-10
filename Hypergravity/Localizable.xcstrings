@@ -1511,6 +1511,23 @@
         }
       }
     },
+    "Group Conversations by Project" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group Conversations by Project"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロジェクトごとにグループ化"
+          }
+        }
+      }
+    },
     "Hide Session Rail" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2093,6 +2110,23 @@
         }
       }
     },
+    "Other" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その他"
+          }
+        }
+      }
+    },
     "Output" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2662,6 +2696,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "セッション ID"
+          }
+        }
+      }
+    },
+    "Show Flat Conversation List" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Flat Conversation List"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フラット表示に切り替え"
           }
         }
       }

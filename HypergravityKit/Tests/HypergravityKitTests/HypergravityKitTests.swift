@@ -3598,6 +3598,107 @@ struct SessionRailTests {
         #expect(defaults.stringArray(forKey: "Hypergravity.archivedSessionIds") == nil)
     }
 
+    @Test func groupSessionsByProjectPreservesOrderAndMergesWorktrees() {
+        let baseDir = "/Users/dev/.hypergravity/worktrees"
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/Users/dev/hypergravity/", title: "Main HG", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/Users/dev/wanderland", title: "WL 1", updatedAt: nil)
+        let s3 = ACPSessionSummary(
+            sessionId: "s3",
+            cwd: "\(baseDir)/hypergravity/keen-fjord-fbf3",
+            title: "Linked WT",
+            updatedAt: nil
+        )
+        let s4 = ACPSessionSummary(
+            sessionId: "s4",
+            cwd: "\(baseDir)/hypergravity/deleted-wt-1234",
+            title: "Orphaned WT",
+            updatedAt: nil
+        )
+        let s5 = ACPSessionSummary(sessionId: "s5", cwd: "/Users/dev/wanderland", title: "WL 2", updatedAt: nil)
+        let s6 = ACPSessionSummary(sessionId: "s6", cwd: "   ", title: "No Cwd", updatedAt: nil)
+
+        let resolvedRoots = [
+            "\(baseDir)/hypergravity/keen-fjord-fbf3": "/Users/dev/hypergravity"
+        ]
+
+        let groups = groupSessionsByProject(
+            [s1, s2, s3, s4, s5, s6],
+            resolvedRoots: resolvedRoots,
+            worktreesBaseDirectory: baseDir
+        )
+
+        #expect(groups.count == 3)
+        #expect(groups[0].id == "/Users/dev/hypergravity")
+        #expect(groups[0].displayName == "hypergravity")
+        #expect(groups[0].workspacePath == "/Users/dev/hypergravity")
+        #expect(groups[0].sessions.map(\.sessionId) == ["s1", "s3", "s4"])
+
+        #expect(groups[1].id == "/Users/dev/wanderland")
+        #expect(groups[1].displayName == "wanderland")
+        #expect(groups[1].workspacePath == "/Users/dev/wanderland")
+        #expect(groups[1].sessions.map(\.sessionId) == ["s2", "s5"])
+
+        #expect(groups[2].id == "")
+        #expect(groups[2].displayName == "")
+        #expect(groups[2].workspacePath == nil)
+        #expect(groups[2].sessions.map(\.sessionId) == ["s6"])
+    }
+
+    @Test func groupSessionsByProjectKeepsDistinctPathsWithSameNameSeparate() {
+        let baseDir = "/Users/dev/.hypergravity/worktrees"
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/Users/dev/work/app", title: "Work App", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/Users/dev/personal/app", title: "Personal App", updatedAt: nil)
+        let s3 = ACPSessionSummary(
+            sessionId: "s3",
+            cwd: "\(baseDir)/app/orphan-1",
+            title: "Orphan 1",
+            updatedAt: nil
+        )
+        let s4 = ACPSessionSummary(
+            sessionId: "s4",
+            cwd: "\(baseDir)/app/orphan-2",
+            title: "Orphan 2",
+            updatedAt: nil
+        )
+
+        let groups = groupSessionsByProject([s1, s2, s3, s4], resolvedRoots: [:], worktreesBaseDirectory: baseDir)
+
+        #expect(groups.count == 3)
+        #expect(groups[0].id == "/Users/dev/work/app")
+        #expect(groups[0].sessions.map(\.sessionId) == ["s1"])
+        #expect(groups[1].id == "/Users/dev/personal/app")
+        #expect(groups[1].sessions.map(\.sessionId) == ["s2"])
+        #expect(groups[2].id == "worktree:app")
+        #expect(groups[2].displayName == "app")
+        #expect(groups[2].workspacePath == nil)
+        #expect(groups[2].sessions.map(\.sessionId) == ["s3", "s4"])
+        #expect(groupSessionsByProject([], resolvedRoots: [:], worktreesBaseDirectory: baseDir).isEmpty)
+    }
+
+    @Test @MainActor func storeGroupSessionsByProjectDefaultsToTrueAndPersists() {
+        let suiteName = "HypergravityTests.GroupByProject.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        #expect(store.groupSessionsByProject == true)
+
+        store.sessions = [
+            ACPSessionSummary(sessionId: "s1", cwd: "/tmp/proj-a", title: "A1", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s2", cwd: "/tmp/proj-b", title: "B1", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s3", cwd: "/tmp/proj-a", title: "A2", updatedAt: nil)
+        ]
+        store.archivedSessionIds = ["s3"]
+
+        #expect(store.groupedActiveSessions.map(\.displayName) == ["proj-a", "proj-b"])
+        #expect(store.groupedActiveSessions[0].sessions.map(\.sessionId) == ["s1"])
+        #expect(store.groupedActiveSessions[1].sessions.map(\.sessionId) == ["s2"])
+
+        store.groupSessionsByProject = false
+        let restoredStore = HypergravityStore(userDefaults: defaults)
+        #expect(restoredStore.groupSessionsByProject == false)
+    }
+
     @Test(.enabled(if: liveAgyTestsEnabled))
     @MainActor func connectStaysOnNewSessionDraftWhenNoPreviousSession() async {
         let env = ProcessInfo.processInfo.environment
