@@ -498,4 +498,195 @@ struct GitHubPullRequestTests {
         #expect(store.pullRequest(forCwd: listedSession.cwd) == pr)
         #expect(store.pullRequestsByCwd.count == 1)
     }
+
+    @Test func parseGraphQLResponseExtractsHeadOidAndUnaddressedComments() throws {
+        let json = """
+        {
+          "data": {
+            "viewer": {
+              "login": "Noughts"
+            },
+            "repository": {
+              "pullRequests": {
+                "nodes": [
+                  {
+                    "number": 6201,
+                    "title": "refactor(ios): remove following updates",
+                    "url": "https://github.com/smartnews/wanderland/pull/6201",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "refactor/ios-remove",
+                    "headRefOid": "ca76ef84dfd2a59955a9a18c015a6f2409be79fc",
+                    "mergeQueueEntry": null,
+                    "reviewThreads": {
+                      "nodes": [
+                        {
+                          "isResolved": false,
+                          "comments": {
+                            "nodes": [
+                              {
+                                "id": "PRRC_copilot_1",
+                                "author": { "login": "copilot-pull-request-reviewer" }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "isResolved": false,
+                          "comments": {
+                            "nodes": [
+                              {
+                                "id": "PRRC_self_reply",
+                                "author": { "login": "noughts" }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "isResolved": true,
+                          "comments": {
+                            "nodes": [
+                              {
+                                "id": "PRRC_resolved",
+                                "author": { "login": "reviewer" }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "comments": {
+                      "nodes": [
+                        {
+                          "id": "IC_old_other",
+                          "author": { "login": "reviewer" }
+                        },
+                        {
+                          "id": "IC_self_reply",
+                          "author": { "login": "noughts" }
+                        },
+                        {
+                          "id": "IC_new_other_1",
+                          "author": { "login": "teammate" }
+                        },
+                        {
+                          "id": "IC_new_other_2",
+                          "author": null
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """
+
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        #expect(pr.headRefOid == "ca76ef84dfd2a59955a9a18c015a6f2409be79fc")
+        #expect(pr.unresolvedReviewCommentIds == ["PRRC_copilot_1"])
+        #expect(pr.unaddressedIssueCommentIds == ["IC_new_other_1", "IC_new_other_2"])
+    }
+
+    @Test func parseGraphQLResponseIgnoresCommentsWhenViewerIsMissing() throws {
+        let json = """
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "nodes": [
+                  {
+                    "number": 6201,
+                    "title": "No viewer",
+                    "url": "https://github.com/smartnews/wanderland/pull/6201",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "feat/no-viewer",
+                    "headRefOid": "abc123",
+                    "mergeQueueEntry": null,
+                    "reviewThreads": {
+                      "nodes": [
+                        {
+                          "isResolved": false,
+                          "comments": {
+                            "nodes": [
+                              { "id": "PRRC_1", "author": { "login": "someone" } }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "comments": {
+                      "nodes": [
+                        { "id": "IC_1", "author": { "login": "someone" } }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """
+
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        #expect(pr.unresolvedReviewCommentIds.isEmpty)
+        #expect(pr.unaddressedIssueCommentIds.isEmpty)
+    }
+
+    @Test func batchGraphQLQueryIncludesAutoFixFieldsAndParsesViewer() throws {
+        let batch = try #require(buildBatchPullRequestGraphQLQuery(branches: ["feat/a"]))
+        #expect(batch.query.contains("viewer {"))
+        #expect(batch.query.contains("headRefOid"))
+        #expect(batch.query.contains("reviewThreads(first: 20)"))
+        #expect(batch.query.contains("comments(last: 10)"))
+
+        let json = """
+        {
+          "data": {
+            "viewer": { "login": "noughts" },
+            "repository": {
+              "b0": {
+                "nodes": [
+                  {
+                    "number": 10,
+                    "title": "Batch PR",
+                    "url": "https://github.com/noughts/hypergravity/pull/10",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "feat/a",
+                    "headRefOid": "deadbeef",
+                    "mergeQueueEntry": null,
+                    "reviewThreads": {
+                      "nodes": [
+                        {
+                          "isResolved": false,
+                          "comments": {
+                            "nodes": [
+                              { "id": "PRRC_1", "author": { "login": "copilot-pull-request-reviewer" } }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "comments": {
+                      "nodes": [
+                        { "id": "IC_1", "author": { "login": "noughts" } }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """
+
+        let parsed = parseBatchPullRequestGraphQLResponse(Data(json.utf8), branchByAlias: batch.branchByAlias)
+        let pr = try #require(parsed["feat/a"])
+        #expect(pr.headRefOid == "deadbeef")
+        #expect(pr.unresolvedReviewCommentIds == ["PRRC_1"])
+        #expect(pr.unaddressedIssueCommentIds.isEmpty)
+    }
 }
