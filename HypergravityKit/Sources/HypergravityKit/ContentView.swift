@@ -335,30 +335,22 @@ struct ContentView: View {
                     .padding(.vertical, 2)
                     .tag(SidebarSelection.mcpServers)
 
-                if store.groupSessionsByProject {
-                    ForEach(store.groupedActiveSessions) { group in
-                        Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
-                            ForEach(group.sessions) { session in
-                                sessionRow(session, showWorkspaceName: false)
-                            }
-                        } header: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "folder")
-                                if group.displayName.isEmpty {
-                                    Text("Other")
-                                } else {
-                                    Text(group.displayName)
-                                }
-                            }
-                            .lineLimit(1)
-                            .help(group.workspacePath.map(abbreviateHomePath) ?? "")
+                ForEach(store.groupedActiveSessions) { group in
+                    Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
+                        ForEach(group.sessions) { session in
+                            sessionRow(session, showWorkspaceName: false)
                         }
-                    }
-                } else {
-                    Section("Conversations") {
-                        ForEach(store.activeSessions) { session in
-                            sessionRow(session)
+                    } header: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "folder")
+                            if group.displayName.isEmpty {
+                                Text("Other")
+                            } else {
+                                Text(group.displayName)
+                            }
                         }
+                        .lineLimit(1)
+                        .help(group.workspacePath.map(abbreviateHomePath) ?? "")
                     }
                 }
 
@@ -474,16 +466,6 @@ struct ContentView: View {
             .padding(.vertical, 8)
         }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Toggle(isOn: $store.groupSessionsByProject) {
-                    Label("Group Conversations by Project", systemImage: "folder")
-                }
-                .help(
-                    store.groupSessionsByProject
-                        ? LocalizedStringKey("Show Flat Conversation List")
-                        : LocalizedStringKey("Group Conversations by Project")
-                )
-            }
             ToolbarItem(placement: .automatic) {
                 Button {
                     Task {
@@ -1589,7 +1571,6 @@ private struct SidebarPullRequestRow: View {
         serverVersion: "1.5.27",
         promptCapabilities: ACPPromptCapabilities(image: true)
     )
-    store.groupSessionsByProject = true
     store.sessions = [
         ACPSessionSummary(sessionId: "s-hg-1", cwd: hypergravityCwd, title: "AutoFix Capability in agy", updatedAt: now),
         ACPSessionSummary(sessionId: "s-wl-1", cwd: wanderlandCwd, title: "マイページのフォロー新着削除", updatedAt: now),
