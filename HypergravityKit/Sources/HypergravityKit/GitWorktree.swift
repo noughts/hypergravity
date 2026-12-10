@@ -80,6 +80,11 @@ nonisolated struct GitWorkspaceInspection: Equatable, Sendable {
         currentBranch: nil,
         isLinkedWorktree: false
     )
+
+    var canonicalRepositoryRoot: String? {
+        guard isGitRepository else { return nil }
+        return (mainRepositoryRoot ?? repositoryRoot).map(normalizeWorkspacePath)
+    }
 }
 
 // MARK: - Pure Helpers
@@ -212,6 +217,16 @@ nonisolated func resolveWorktreeBaseRef(
         "refs/heads/master"
     ])
     return candidates.first(where: { existingRefs.contains($0) }) ?? "HEAD"
+}
+
+nonisolated func resolveSelectedWorktreeBaseRef(
+    saved: String?,
+    availableBranches: GitWorktreeBaseBranches
+) -> String? {
+    guard let saved, availableBranches.contains(refName: saved) else {
+        return nil
+    }
+    return saved
 }
 
 nonisolated func remoteNameForRef(_ refName: String) -> String? {
