@@ -944,23 +944,6 @@
         }
       }
     },
-    "Default (%@)" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Default (%@)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "デフォルト (%@)"
-          }
-        }
-      }
-    },
     "Default Model" : {
       "extractionState" : "stale",
       "localizations" : {

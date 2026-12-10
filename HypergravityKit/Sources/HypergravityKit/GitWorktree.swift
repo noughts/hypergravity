@@ -346,67 +346,6 @@ nonisolated func listGitWorktreeBaseBranches(in repositoryRoot: String) async ->
     return parseGitWorktreeBaseBranches(output.stdout)
 }
 
-/// Fetches `origin` if configured and returns the ref from which a new worktree should branch.
-private nonisolated func fetchAndResolveWorktreeBaseRef(in repoRoot: String) async throws -> String {
-    let originCheck = try await runGitCommand(
-        arguments: ["remote", "get-url", "origin"],
-        workingDirectory: repoRoot
-    )
-    let hasOrigin = originCheck.status == 0
-
-    if hasOrigin {
-        let fetchArgs = ["fetch", "origin"]
-        let fetchOutput = try await runGitCommand(arguments: fetchArgs, workingDirectory: repoRoot)
-        guard fetchOutput.status == 0 else {
-            throw GitWorktreeError.gitCommandFailed(
-                arguments: fetchArgs,
-                status: fetchOutput.status,
-                stderr: fetchOutput.stderr
-            )
-        }
-    }
-
-    let remoteHeadRef: String?
-    if hasOrigin {
-        let symRef = try? await runGitCommand(
-            arguments: ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
-            workingDirectory: repoRoot
-        )
-        let trimmed = symRef?.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        remoteHeadRef = (symRef?.status == 0 && trimmed?.isEmpty == false) ? trimmed : nil
-    } else {
-        remoteHeadRef = nil
-    }
-
-    var queryRefs = [
-        "refs/remotes/origin/main",
-        "refs/remotes/origin/master",
-        "refs/heads/main",
-        "refs/heads/master"
-    ]
-    if let remoteHeadRef, !queryRefs.contains(remoteHeadRef) {
-        queryRefs.insert(remoteHeadRef, at: 0)
-    }
-
-    let refsOutput = try? await runGitCommand(
-        arguments: ["for-each-ref", "--format=%(refname)"] + queryRefs,
-        workingDirectory: repoRoot
-    )
-    let existingRefs: Set<String>
-    if refsOutput?.status == 0, let stdout = refsOutput?.stdout {
-        existingRefs = Set(
-            stdout
-                .split(whereSeparator: \.isNewline)
-                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-        )
-    } else {
-        existingRefs = []
-    }
-
-    return resolveWorktreeBaseRef(remoteHeadRef: remoteHeadRef, existingRefs: existingRefs)
-}
-
 nonisolated func createGitWorktree(
     for workspacePath: String,
     baseRef explicitBaseRef: String? = nil,
@@ -424,23 +363,26 @@ nonisolated func createGitWorktree(
         throw GitWorktreeError.notAGitRepository(workspacePath)
     }
 
-    let trimmedExplicitBaseRef = explicitBaseRef?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedExplicitBaseRef = explicitBaseRef
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .flatMap { $0.isEmpty ? nil : $0 }
     let baseRef: String
-    if let trimmedExplicitBaseRef, !trimmedExplicitBaseRef.isEmpty {
-        if let remoteName = remoteNameForRef(trimmedExplicitBaseRef) {
-            let fetchArgs = ["fetch", remoteName]
-            let fetchOutput = try await runGitCommand(arguments: fetchArgs, workingDirectory: repoRoot)
-            guard fetchOutput.status == 0 else {
-                throw GitWorktreeError.gitCommandFailed(
-                    arguments: fetchArgs,
-                    status: fetchOutput.status,
-                    stderr: fetchOutput.stderr
-                )
-            }
-        }
-        baseRef = trimmedExplicitBaseRef
+    if let normalizedExplicitBaseRef {
+        baseRef = normalizedExplicitBaseRef
     } else {
-        baseRef = try await fetchAndResolveWorktreeBaseRef(in: repoRoot)
+        baseRef = await listGitWorktreeBaseBranches(in: repoRoot).defaultBranch?.refName ?? "HEAD"
+    }
+
+    if let remoteName = remoteNameForRef(baseRef) {
+        let fetchArgs = ["fetch", remoteName]
+        let fetchOutput = try await runGitCommand(arguments: fetchArgs, workingDirectory: repoRoot)
+        guard fetchOutput.status == 0 else {
+            throw GitWorktreeError.gitCommandFailed(
+                arguments: fetchArgs,
+                status: fetchOutput.status,
+                stderr: fetchOutput.stderr
+            )
+        }
     }
 
     let baseCheckArgs = ["rev-parse", "--verify", baseRef]
@@ -449,7 +391,7 @@ nonisolated func createGitWorktree(
         workingDirectory: repoRoot
     )
     guard baseCheck.status == 0 else {
-        if let trimmedExplicitBaseRef, !trimmedExplicitBaseRef.isEmpty {
+        if normalizedExplicitBaseRef != nil {
             throw GitWorktreeError.gitCommandFailed(
                 arguments: baseCheckArgs,
                 status: baseCheck.status,
