@@ -4,6 +4,19 @@ import Observation
 import os
 import UniformTypeIdentifiers
 
+/// ターン完了まで手元で保留しているプロンプト 1 件。
+nonisolated struct QueuedPrompt: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let text: String
+    let images: [ACPImageContent]
+
+    init(id: UUID = UUID(), text: String, images: [ACPImageContent] = []) {
+        self.id = id
+        self.text = text
+        self.images = images
+    }
+}
+
 enum ConnectionState: Equatable {
     case connecting
     case ready(
@@ -99,6 +112,7 @@ final class HypergravityStore {
             }
         }
     }
+    var queuedPromptsBySession: [String: [QueuedPrompt]] = [:]
     var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var quotaUsage: QuotaUsage?
@@ -114,6 +128,9 @@ final class HypergravityStore {
     private let pendingEventBuffer = OSAllocatedUnfairLock(initialState: [ACPEventEnvelope]())
     private static let eventFlushInterval: Duration = .milliseconds(33)
     private var activePromptTasks: [String: Task<Void, Never>] = [:]
+    /// ステア（実行中の追加 `session/prompt`）時に、`agy acp` が直前のリクエストへ即座に `end_turn` を返すため、
+    /// 最新のプロンプト世代だけが完了処理・`isRunning = false`・次キュー送信を行うように識別する。
+    private var activePromptTokens: [String: UUID] = [:]
     private var workspaceInspectionTask: Task<Void, Never>?
     private var modelConfigOptionsTask: Task<Void, Never>?
     private var sessionsRefreshTask: Task<Void, Never>?
@@ -137,6 +154,10 @@ final class HypergravityStore {
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
+    }
+
+    var activeQueuedPrompts: [QueuedPrompt] {
+        activeSessionId.flatMap { queuedPromptsBySession[$0] } ?? []
     }
 
     var activeErrorMessage: String? {
@@ -395,6 +416,8 @@ final class HypergravityStore {
             task.cancel()
         }
         activePromptTasks.removeAll()
+        activePromptTokens.removeAll()
+        queuedPromptsBySession.removeAll()
         eventLoopTask?.cancel()
         eventLoopTask = nil
         eventFlushTask?.cancel()
@@ -679,6 +702,8 @@ final class HypergravityStore {
             try? await client.closeSession(sessionId: summary.sessionId)
         }
         activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
+        activePromptTokens.removeValue(forKey: summary.sessionId)
+        queuedPromptsBySession.removeValue(forKey: summary.sessionId)
         loadedSessions.removeValue(forKey: summary.sessionId)
         loadingSessionIds.remove(summary.sessionId)
         if activeSessionId == summary.sessionId {
@@ -701,6 +726,8 @@ final class HypergravityStore {
             archivedSessionIds.remove(summary.sessionId)
             pendingSessionListIds.removeAll { $0 == summary.sessionId }
             activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
+            activePromptTokens.removeValue(forKey: summary.sessionId)
+            queuedPromptsBySession.removeValue(forKey: summary.sessionId)
             loadedSessions.removeValue(forKey: summary.sessionId)
             loadingSessionIds.remove(summary.sessionId)
             minConfigEventSequence.removeValue(forKey: summary.sessionId)
@@ -720,11 +747,17 @@ final class HypergravityStore {
     func sendCurrentPrompt() {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         let imagesToSend = supportsImagePrompt ? composerImages : []
-        guard (!trimmed.isEmpty || !imagesToSend.isEmpty), let client else { return }
-        if activeSession?.isRunning == true { return }
+        guard (!trimmed.isEmpty || !imagesToSend.isEmpty), client != nil else { return }
         transientErrorMessage = nil
         composerText = ""
         composerImages = []
+
+        if let sessionId = activeSessionId, loadedSessions[sessionId]?.isRunning == true {
+            queuedPromptsBySession[sessionId, default: []].append(
+                QueuedPrompt(text: trimmed, images: imagesToSend)
+            )
+            return
+        }
 
         let initialSessionId = activeSessionId
 
@@ -738,8 +771,7 @@ final class HypergravityStore {
             }
 
             guard let sessionId,
-                  let session = self.loadedSessions[sessionId],
-                  !session.isRunning else {
+                  let session = self.loadedSessions[sessionId] else {
                 if self.composerText.isEmpty {
                     self.composerText = trimmed
                 }
@@ -749,67 +781,136 @@ final class HypergravityStore {
                 return
             }
 
-            let promptTask = Task { [weak self] in
-                guard let self else { return }
-                defer {
-                    self.activePromptTasks.removeValue(forKey: sessionId)
-                }
-
-                let sentAt = Date()
-                let userItem = TimelineItem.userMessage(
-                    id: "user-\(UUID().uuidString)",
-                    text: trimmed,
-                    images: imagesToSend,
-                    timestamp: sentAt
+            if session.isRunning {
+                self.queuedPromptsBySession[sessionId, default: []].append(
+                    QueuedPrompt(text: trimmed, images: imagesToSend)
                 )
-                self.loadedSessions[sessionId] = beginPromptMetrics(
-                    in: session.updating(
-                        timeline: session.timeline + [userItem],
-                        isRunning: true,
-                        errorMessage: .some(nil)
-                    ),
-                    sentAt: sentAt
-                )
-
-                do {
-                    let response = try await client.sendPrompt(
-                        sessionId: sessionId,
-                        text: trimmed,
-                        images: imagesToSend
-                    )
-                    flushPendingEvents()
-                    if let current = self.loadedSessions[sessionId] {
-                        self.loadedSessions[sessionId] = finishPromptMetrics(
-                            in: current,
-                            completedAt: Date(),
-                            usage: response.usage
-                        )
-                    }
-                } catch {
-                    flushPendingEvents()
-                    if let current = self.loadedSessions[sessionId] {
-                        self.loadedSessions[sessionId] = cancelPromptMetrics(in: current)
-                    }
-                    self.appendError(error.localizedDescription, for: sessionId)
-                }
-
-                if let current = self.loadedSessions[sessionId] {
-                    self.loadedSessions[sessionId] = current.updating(
-                        pendingPermissions: [],
-                        pendingElicitations: [],
-                        isRunning: false
-                    )
-                }
-                await self.refreshSessions()
-                Task { await self.refreshQuotaUsage() }
+                return
             }
-            self.activePromptTasks[sessionId] = promptTask
+
+            self.dispatchPrompt(sessionId: sessionId, text: trimmed, images: imagesToSend)
         }
         _ = task
     }
 
+    func removeQueuedPrompt(id: UUID) {
+        guard let sessionId = activeSessionId,
+              var queue = queuedPromptsBySession[sessionId] else { return }
+        queue.removeAll { $0.id == id }
+        if queue.isEmpty {
+            queuedPromptsBySession.removeValue(forKey: sessionId)
+        } else {
+            queuedPromptsBySession[sessionId] = queue
+        }
+    }
+
+    func steerNextQueuedPrompt() {
+        guard let first = activeQueuedPrompts.first else { return }
+        steerQueuedPrompt(id: first.id)
+    }
+
+    func steerQueuedPrompt(id: UUID) {
+        guard client != nil,
+              let sessionId = activeSessionId,
+              var queue = queuedPromptsBySession[sessionId],
+              let index = queue.firstIndex(where: { $0.id == id }) else { return }
+        let item = queue.remove(at: index)
+        if queue.isEmpty {
+            queuedPromptsBySession.removeValue(forKey: sessionId)
+        } else {
+            queuedPromptsBySession[sessionId] = queue
+        }
+        dispatchPrompt(sessionId: sessionId, text: item.text, images: item.images)
+    }
+
+    private func dequeueNextPrompt(for sessionId: String) -> QueuedPrompt? {
+        guard var queue = queuedPromptsBySession[sessionId], !queue.isEmpty else { return nil }
+        let next = queue.removeFirst()
+        if queue.isEmpty {
+            queuedPromptsBySession.removeValue(forKey: sessionId)
+        } else {
+            queuedPromptsBySession[sessionId] = queue
+        }
+        return next
+    }
+
+    private func dispatchPrompt(sessionId: String, text: String, images: [ACPImageContent]) {
+        guard let client, let session = loadedSessions[sessionId] else { return }
+
+        let token = UUID()
+        activePromptTokens[sessionId] = token
+
+        let sentAt = Date()
+        let userItem = TimelineItem.userMessage(
+            id: "user-\(UUID().uuidString)",
+            text: text,
+            images: images,
+            timestamp: sentAt
+        )
+        loadedSessions[sessionId] = beginPromptMetrics(
+            in: session.updating(
+                timeline: session.timeline + [userItem],
+                isRunning: true,
+                errorMessage: .some(nil)
+            ),
+            sentAt: sentAt
+        )
+
+        let promptTask = Task { [weak self] in
+            guard let self else { return }
+
+            var shouldDequeueNext = false
+            do {
+                let response = try await client.sendPrompt(
+                    sessionId: sessionId,
+                    text: text,
+                    images: images
+                )
+                guard self.activePromptTokens[sessionId] == token else { return }
+                flushPendingEvents()
+                if let current = self.loadedSessions[sessionId] {
+                    self.loadedSessions[sessionId] = finishPromptMetrics(
+                        in: current,
+                        completedAt: Date(),
+                        usage: response.usage
+                    )
+                }
+                shouldDequeueNext = response.stopReason != "cancelled"
+            } catch {
+                guard self.activePromptTokens[sessionId] == token else { return }
+                flushPendingEvents()
+                if let current = self.loadedSessions[sessionId] {
+                    self.loadedSessions[sessionId] = cancelPromptMetrics(in: current)
+                }
+                self.appendError(error.localizedDescription, for: sessionId)
+            }
+
+            guard self.activePromptTokens[sessionId] == token else { return }
+            self.activePromptTokens.removeValue(forKey: sessionId)
+            self.activePromptTasks.removeValue(forKey: sessionId)
+
+            if let current = self.loadedSessions[sessionId] {
+                self.loadedSessions[sessionId] = current.updating(
+                    pendingPermissions: [],
+                    pendingElicitations: [],
+                    isRunning: false
+                )
+            }
+
+            if shouldDequeueNext, let next = self.dequeueNextPrompt(for: sessionId) {
+                self.dispatchPrompt(sessionId: sessionId, text: next.text, images: next.images)
+                return
+            }
+
+            await self.refreshSessions()
+            Task { await self.refreshQuotaUsage() }
+        }
+        activePromptTasks[sessionId] = promptTask
+    }
+
     func cancelActiveTurn() {
         guard let client, let sessionId = activeSessionId else { return }
+        queuedPromptsBySession.removeValue(forKey: sessionId)
         for request in loadedSessions[sessionId]?.pendingElicitations ?? [] {
             respondToElicitation(request, response: .cancel)
         }
