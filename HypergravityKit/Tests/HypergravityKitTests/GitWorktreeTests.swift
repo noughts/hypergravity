@@ -1,0 +1,678 @@
+import Foundation
+import Testing
+@testable import HypergravityKit
+
+@Suite
+struct GitWorktreeTests {
+    @Test func recentWorkspaceDirectoriesDeduplicatesAndPreservesOrder() {
+        let sessions = [
+            ACPSessionSummary(sessionId: "1", cwd: "/Users/me/wanderland", title: "A", updatedAt: nil),
+            ACPSessionSummary(sessionId: "2", cwd: "/Users/me/gravity", title: "B", updatedAt: nil),
+            ACPSessionSummary(sessionId: "3", cwd: "/Users/me/wanderland", title: "C", updatedAt: nil),
+            ACPSessionSummary(sessionId: "4", cwd: "", title: "D", updatedAt: nil)
+        ]
+
+        #expect(
+            recentWorkspaceDirectories(from: sessions, selectedPath: "/Users/me/gravity")
+                == ["/Users/me/wanderland", "/Users/me/gravity"]
+        )
+        #expect(
+            recentWorkspaceDirectories(from: sessions, selectedPath: "/Users/me/new-repo")
+                == ["/Users/me/new-repo", "/Users/me/wanderland", "/Users/me/gravity"]
+        )
+    }
+
+    @Test func recentWorkspaceDirectoriesNormalizesWorktreesToMainRepository() {
+        let sessions = [
+            ACPSessionSummary(sessionId: "1", cwd: "/Users/me/.hypergravity/worktrees/wanderland/amber-brook-0001", title: "A", updatedAt: nil),
+            ACPSessionSummary(sessionId: "2", cwd: "/Users/me/wanderland", title: "B", updatedAt: nil)
+        ]
+        let roots = [
+            "/Users/me/.hypergravity/worktrees/wanderland/amber-brook-0001": "/Users/me/wanderland"
+        ]
+
+        #expect(
+            recentWorkspaceDirectories(
+                from: sessions,
+                selectedPath: "/Users/me/wanderland",
+                resolvedRoots: roots
+            ) == ["/Users/me/wanderland"]
+        )
+    }
+
+    @Test func favoriteWorkspaceHelpersNormalizeDeduplicateAndToggle() {
+        #expect(normalizeWorkspacePath(" /Users/me/repo/// ") == "/Users/me/repo")
+        #expect(normalizeWorkspacePath("/") == "/")
+        #expect(normalizeWorkspacePath("   ") == "")
+
+        let initial = normalizedFavoriteWorkspaces(["/Users/me/a/", " ", "/Users/me/b", "/Users/me/a"])
+        #expect(initial == ["/Users/me/a", "/Users/me/b"])
+
+        #expect(addFavoriteWorkspace("/Users/me/c/", to: initial) == ["/Users/me/a", "/Users/me/b", "/Users/me/c"])
+        #expect(addFavoriteWorkspace("/Users/me/a/", to: initial) == ["/Users/me/a", "/Users/me/b"])
+        #expect(addFavoriteWorkspace("   ", to: initial) == ["/Users/me/a", "/Users/me/b"])
+
+        #expect(removeFavoriteWorkspace("/Users/me/a/", from: initial) == ["/Users/me/b"])
+        #expect(removeFavoriteWorkspace("/Users/me/missing", from: initial) == ["/Users/me/a", "/Users/me/b"])
+
+        #expect(toggleFavoriteWorkspace("/Users/me/c", in: initial) == ["/Users/me/a", "/Users/me/b", "/Users/me/c"])
+        #expect(toggleFavoriteWorkspace("/Users/me/b/", in: initial) == ["/Users/me/a"])
+    }
+
+    @Test func recentWorkspaceDirectoriesExcludesFavorites() {
+        let sessions = [
+            ACPSessionSummary(sessionId: "1", cwd: "/Users/me/fav-repo/", title: "A", updatedAt: nil),
+            ACPSessionSummary(sessionId: "2", cwd: "/Users/me/other", title: "B", updatedAt: nil)
+        ]
+
+        #expect(
+            recentWorkspaceDirectories(
+                from: sessions,
+                selectedPath: "/Users/me/fav-repo",
+                excluding: ["/Users/me/fav-repo"]
+            ) == ["/Users/me/other"]
+        )
+    }
+
+    @Test @MainActor func favoriteWorkspacesPersistInUserDefaultsAndExcludeFromRecent() throws {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("hg-fav-\(UUID().uuidString)")
+        let alphaURL = tempRoot.appendingPathComponent("alpha")
+        let betaURL = tempRoot.appendingPathComponent("beta")
+        try FileManager.default.createDirectory(at: alphaURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: betaURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let alpha = alphaURL.path
+        let beta = betaURL.path
+
+        let first = HypergravityStore(userDefaults: defaults)
+        #expect(first.favoriteWorkspaces.isEmpty)
+
+        first.selectWorkspaceDirectory(alpha)
+        first.addFavoriteWorkspace("\(alpha)/")
+        first.addFavoriteWorkspace(beta)
+        #expect(first.favoriteWorkspaces == [alpha, beta])
+        #expect(!first.recentWorkspaces.contains(alpha))
+
+        let second = HypergravityStore(userDefaults: defaults)
+        #expect(second.favoriteWorkspaces == [alpha, beta])
+
+        second.toggleFavoriteWorkspace(alpha)
+        #expect(second.favoriteWorkspaces == [beta])
+        #expect(second.recentWorkspaces.contains(alpha))
+
+        let third = HypergravityStore(userDefaults: defaults)
+        #expect(third.favoriteWorkspaces == [beta])
+    }
+
+    @Test func worktreePureHelpersFormatNamesPathsAndManagedCheck() {
+        let name = makeWorktreeName(seed: 0x0012_3456)
+        #expect(name == "gold-grove-1234")
+        #expect(makeWorktreeBranchName(worktreeName: name) == "hypergravity/gold-grove-1234")
+        #expect(sanitizeWorktreeSlug("My Cool Repo!") == "My-Cool-Repo")
+        #expect(sanitizeWorktreeSlug("   ") == "repo")
+
+        let path = makeWorktreeDirectoryPath(
+            baseDirectory: "/Users/me/.hypergravity/worktrees",
+            repositoryRoot: "/Users/me/Hyper Gravity",
+            worktreeName: name
+        )
+        #expect(path == "/Users/me/.hypergravity/worktrees/Hyper-Gravity/gold-grove-1234")
+        #expect(isManagedWorktreePath(path, baseDirectory: "/Users/me/.hypergravity/worktrees") == true)
+        #expect(isManagedWorktreePath("/Users/me/.hypergravity/worktrees-other/foo", baseDirectory: "/Users/me/.hypergravity/worktrees") == false)
+        #expect(isManagedWorktreePath("/Users/me/Hyper Gravity", baseDirectory: "/Users/me/.hypergravity/worktrees") == false)
+        #expect(managedWorktreeRepositorySlug(for: path, baseDirectory: "/Users/me/.hypergravity/worktrees") == "Hyper-Gravity")
+        #expect(managedWorktreeRepositorySlug(for: "/Users/me/.hypergravity/worktrees/Hyper-Gravity/gold-grove-1234/sub", baseDirectory: "/Users/me/.hypergravity/worktrees") == "Hyper-Gravity")
+        #expect(managedWorktreeRepositorySlug(for: "/Users/me/.hypergravity/worktrees/Hyper-Gravity", baseDirectory: "/Users/me/.hypergravity/worktrees") == nil)
+        #expect(managedWorktreeRepositorySlug(for: "/Users/me/Hyper Gravity", baseDirectory: "/Users/me/.hypergravity/worktrees") == nil)
+    }
+
+    @Test func workspaceDisplayNamePrefersResolvedRepositoryRootAndFallsBackToManagedSlugOrFolder() {
+        let baseDir = "/Users/me/.hypergravity/worktrees"
+        let managedWorktree = "/Users/me/.hypergravity/worktrees/Hyper-Gravity/gold-grove-1234"
+        let externalWorktree = "/Users/me/worktrees/feature-branch"
+
+        // Resolved root takes precedence (preserves original folder name with spaces)
+        #expect(
+            workspaceDisplayName(
+                for: managedWorktree,
+                resolvedRoots: [managedWorktree: "/Users/me/Hyper Gravity"],
+                worktreesBaseDirectory: baseDir
+            ) == "Hyper Gravity"
+        )
+
+        // External linked worktree resolves to main repository folder name
+        #expect(
+            workspaceDisplayName(
+                for: externalWorktree,
+                resolvedRoots: [externalWorktree: "/Users/me/dev/wanderland"],
+                worktreesBaseDirectory: baseDir
+            ) == "wanderland"
+        )
+
+        // Managed worktree before resolution (or after worktree removal where resolvedRoot == cwd) uses repo slug
+        #expect(
+            workspaceDisplayName(
+                for: managedWorktree,
+                resolvedRoots: [:],
+                worktreesBaseDirectory: baseDir
+            ) == "Hyper-Gravity"
+        )
+        #expect(
+            workspaceDisplayName(
+                for: managedWorktree,
+                resolvedRoots: [managedWorktree: managedWorktree],
+                worktreesBaseDirectory: baseDir
+            ) == "Hyper-Gravity"
+        )
+
+        // Regular project directory uses its folder name
+        #expect(
+            workspaceDisplayName(
+                for: "/Users/me/dev/wanderland/",
+                resolvedRoots: ["/Users/me/dev/wanderland": "/Users/me/dev/wanderland"],
+                worktreesBaseDirectory: baseDir
+            ) == "wanderland"
+        )
+        #expect(
+            workspaceDisplayName(for: "   ", resolvedRoots: [:], worktreesBaseDirectory: baseDir) == ""
+        )
+    }
+
+    @Test func parseGitWorkspaceInspectionDistinguishesMainCheckoutAndLinkedWorktree() {
+        let mainCheckout = parseGitWorkspaceInspection(
+            toplevel: "/Users/me/repo",
+            gitDir: "/Users/me/repo/.git",
+            gitCommonDir: "/Users/me/repo/.git",
+            branch: "main\n"
+        )
+        #expect(mainCheckout.isGitRepository == true)
+        #expect(mainCheckout.isLinkedWorktree == false)
+        #expect(mainCheckout.mainRepositoryRoot == "/Users/me/repo")
+        #expect(mainCheckout.currentBranch == "main")
+
+        let linked = parseGitWorkspaceInspection(
+            toplevel: "/Users/me/.hypergravity/worktrees/repo/swift-falcon-abcd",
+            gitDir: "/Users/me/repo/.git/worktrees/swift-falcon-abcd",
+            gitCommonDir: "/Users/me/repo/.git",
+            branch: "hypergravity/swift-falcon-abcd"
+        )
+        #expect(linked.isGitRepository == true)
+        #expect(linked.isLinkedWorktree == true)
+        #expect(linked.mainRepositoryRoot == "/Users/me/repo")
+        #expect(linked.currentBranch == "hypergravity/swift-falcon-abcd")
+
+        let detached = parseGitWorkspaceInspection(
+            toplevel: "/Users/me/repo",
+            gitDir: "/Users/me/repo/.git",
+            gitCommonDir: "/Users/me/repo/.git",
+            branch: "HEAD"
+        )
+        #expect(detached.currentBranch == nil)
+    }
+
+    @Test func gitWorktreeEndToEndCreateInspectAndSafeCleanup() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktree-test-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tempRoot.appendingPathComponent("sample-repo", isDirectory: true)
+        let nonGitDir = tempRoot.appendingPathComponent("plain-dir", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: nonGitDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        func runGit(_ args: [String], in dir: URL) throws {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            proc.arguments = args
+            proc.currentDirectoryURL = dir
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            #expect(proc.terminationStatus == 0)
+        }
+
+        // Non-git directory inspection and error
+        let nonGitInfo = await inspectGitWorkspace(at: nonGitDir.path)
+        #expect(nonGitInfo == .notGit)
+        await #expect(throws: GitWorktreeError.notAGitRepository(nonGitDir.path)) {
+            _ = try await createGitWorktree(for: nonGitDir.path, baseDirectory: worktreesBase.path)
+        }
+
+        // Initialize repo with one commit
+        try runGit(["init"], in: repoDir)
+        try runGit(["config", "user.email", "test@example.com"], in: repoDir)
+        try runGit(["config", "user.name", "Test User"], in: repoDir)
+        try Data("hello\n".utf8).write(to: repoDir.appendingPathComponent("README.md"))
+        try runGit(["add", "README.md"], in: repoDir)
+        try runGit(["commit", "-m", "Initial commit"], in: repoDir)
+
+        let mainInfo = await inspectGitWorkspace(at: repoDir.path)
+        #expect(mainInfo.isGitRepository == true)
+        #expect(mainInfo.isLinkedWorktree == false)
+
+        // Create worktree
+        let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        #expect(FileManager.default.fileExists(atPath: worktree.worktreePath))
+        #expect(worktree.branchName.hasPrefix("hypergravity/"))
+
+        let wtInfo = await inspectGitWorkspace(at: worktree.worktreePath)
+        #expect(wtInfo.isGitRepository == true)
+        #expect(wtInfo.isLinkedWorktree == true)
+        #expect(wtInfo.currentBranch == worktree.branchName)
+        #expect(wtInfo.mainRepositoryRoot == worktree.repositoryRoot)
+
+        // Dirty worktree must NOT be removed
+        let dirtyFile = URL(fileURLWithPath: worktree.worktreePath).appendingPathComponent("dirty.txt")
+        try Data("unsaved".utf8).write(to: dirtyFile)
+        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: worktreesBase.path)
+        #expect(FileManager.default.fileExists(atPath: worktree.worktreePath))
+
+        // Clean worktree IS removed
+        try FileManager.default.removeItem(at: dirtyFile)
+        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: worktreesBase.path)
+        #expect(!FileManager.default.fileExists(atPath: worktree.worktreePath))
+    }
+
+    @Test func resolveWorktreeBaseRefPrefersRemoteDefaultBranchThenFallbacks() {
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: "refs/remotes/origin/develop\n",
+                existingRefs: ["refs/remotes/origin/develop", "refs/remotes/origin/main", "refs/heads/main"]
+            ) == "refs/remotes/origin/develop"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: nil,
+                existingRefs: ["refs/remotes/origin/main", "refs/heads/main"]
+            ) == "refs/remotes/origin/main"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: "refs/remotes/origin/deleted",
+                existingRefs: ["refs/remotes/origin/master", "refs/heads/main"]
+            ) == "refs/remotes/origin/master"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: nil,
+                existingRefs: ["refs/heads/main", "refs/heads/master"]
+            ) == "refs/heads/main"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: nil,
+                existingRefs: ["refs/heads/master"]
+            ) == "refs/heads/master"
+        )
+        #expect(
+            resolveWorktreeBaseRef(
+                remoteHeadRef: nil,
+                existingRefs: []
+            ) == "HEAD"
+        )
+    }
+
+    @Test func createGitWorktreeFetchesOriginAndBranchesFromLatestRemoteMain() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktree-remote-\(UUID().uuidString)", isDirectory: true)
+        let originBareDir = tempRoot.appendingPathComponent("origin.git", isDirectory: true)
+        let upstreamCloneDir = tempRoot.appendingPathComponent("upstream", isDirectory: true)
+        let localCloneDir = tempRoot.appendingPathComponent("local", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        @discardableResult
+        func runGit(_ args: [String], in dir: URL) throws -> String {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            proc.arguments = args
+            proc.currentDirectoryURL = dir
+            let outPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            #expect(proc.terminationStatus == 0)
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // Create bare origin with default branch `main`
+        try runGit(["init", "--bare", "--initial-branch=main", originBareDir.path], in: tempRoot)
+
+        // Push initial commit to origin/main
+        try runGit(["clone", originBareDir.path, upstreamCloneDir.path], in: tempRoot)
+        try runGit(["config", "user.email", "test@example.com"], in: upstreamCloneDir)
+        try runGit(["config", "user.name", "Test User"], in: upstreamCloneDir)
+        try Data("v1\n".utf8).write(to: upstreamCloneDir.appendingPathComponent("file.txt"))
+        try runGit(["add", "file.txt"], in: upstreamCloneDir)
+        try runGit(["commit", "-m", "v1"], in: upstreamCloneDir)
+        try runGit(["push", "-u", "origin", "main"], in: upstreamCloneDir)
+
+        // Clone locally and switch to a diverged feature branch
+        try runGit(["clone", originBareDir.path, localCloneDir.path], in: tempRoot)
+        try runGit(["config", "user.email", "test@example.com"], in: localCloneDir)
+        try runGit(["config", "user.name", "Test User"], in: localCloneDir)
+        try runGit(["checkout", "-b", "feature/local-only"], in: localCloneDir)
+        try Data("local feature\n".utf8).write(to: localCloneDir.appendingPathComponent("feature.txt"))
+        try runGit(["add", "feature.txt"], in: localCloneDir)
+        try runGit(["commit", "-m", "local feature"], in: localCloneDir)
+
+        // Advance origin/main from upstream without fetching in localCloneDir
+        try Data("v2 from remote\n".utf8).write(to: upstreamCloneDir.appendingPathComponent("file.txt"))
+        try runGit(["add", "file.txt"], in: upstreamCloneDir)
+        try runGit(["commit", "-m", "v2 remote"], in: upstreamCloneDir)
+        try runGit(["push", "origin", "main"], in: upstreamCloneDir)
+        let latestRemoteCommit = try runGit(["rev-parse", "HEAD"], in: upstreamCloneDir)
+
+        // Creating a worktree from localCloneDir should fetch origin and branch from latest origin/main
+        let worktree = try await createGitWorktree(for: localCloneDir.path, baseDirectory: worktreesBase.path)
+        let worktreeURL = URL(fileURLWithPath: worktree.worktreePath)
+        let worktreeCommit = try runGit(["rev-parse", "HEAD"], in: worktreeURL)
+        #expect(worktreeCommit == latestRemoteCommit)
+
+        let content = try String(contentsOf: worktreeURL.appendingPathComponent("file.txt"), encoding: .utf8)
+        #expect(content == "v2 from remote\n")
+        #expect(!FileManager.default.fileExists(atPath: worktreeURL.appendingPathComponent("feature.txt").path))
+
+        // New worktree branch must not track origin/main (--no-track)
+        let upstreamCheck = Process()
+        upstreamCheck.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        upstreamCheck.arguments = ["rev-parse", "--abbrev-ref", "@{upstream}"]
+        upstreamCheck.currentDirectoryURL = worktreeURL
+        upstreamCheck.standardOutput = Pipe()
+        upstreamCheck.standardError = Pipe()
+        try upstreamCheck.run()
+        upstreamCheck.waitUntilExit()
+        #expect(upstreamCheck.terminationStatus != 0)
+
+        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: worktreesBase.path)
+
+        // Unreachable origin should fail with gitCommandFailed on fetch
+        try runGit(["remote", "set-url", "origin", "/nonexistent/origin.git"], in: localCloneDir)
+        do {
+            _ = try await createGitWorktree(for: localCloneDir.path, baseDirectory: worktreesBase.path)
+            Issue.record("Expected createGitWorktree to throw when git fetch origin fails")
+        } catch let error as GitWorktreeError {
+            guard case .gitCommandFailed(let args, _, _) = error else {
+                Issue.record("Unexpected GitWorktreeError: \(error)")
+                return
+            }
+            #expect(args == ["fetch", "origin"])
+        }
+    }
+
+    @Test func parseGitWorktreeBaseBranchesSeparatesLocalRemoteAndResolvesDefault() {
+        let output = """
+        refs/heads/feat/local-wip\tfeat/local-wip\t
+        refs/remotes/origin/HEAD\torigin\trefs/remotes/origin/develop
+        refs/remotes/origin/develop\torigin/develop\t
+        refs/remotes/origin/main\torigin/main\t
+        refs/heads/main\tmain\t
+        refs/remotes/upstream/HEAD\tupstream\trefs/remotes/upstream/main
+        refs/remotes/upstream/main\tupstream/main\t
+        """
+
+        let parsed = parseGitWorktreeBaseBranches(output)
+        #expect(parsed.defaultBranch == GitBranchOption(
+            refName: "refs/remotes/origin/develop",
+            displayName: "origin/develop",
+            kind: .remote
+        ))
+        #expect(parsed.localBranches == [
+            GitBranchOption(refName: "refs/heads/feat/local-wip", displayName: "feat/local-wip", kind: .local),
+            GitBranchOption(refName: "refs/heads/main", displayName: "main", kind: .local)
+        ])
+        #expect(parsed.remoteBranches == [
+            GitBranchOption(refName: "refs/remotes/origin/develop", displayName: "origin/develop", kind: .remote),
+            GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
+            GitBranchOption(refName: "refs/remotes/upstream/main", displayName: "upstream/main", kind: .remote)
+        ])
+        #expect(parsed.contains(refName: "refs/heads/feat/local-wip"))
+        #expect(!parsed.contains(refName: "refs/remotes/origin/HEAD"))
+
+        #expect(remoteNameForRef("refs/remotes/origin/feat/foo") == "origin")
+        #expect(remoteNameForRef("refs/remotes/upstream/main") == "upstream")
+        #expect(remoteNameForRef("refs/heads/main") == nil)
+        #expect(displayNameForGitRef("refs/heads/feat/a") == "feat/a")
+        #expect(displayNameForGitRef("refs/remotes/origin/feat/a") == "origin/feat/a")
+    }
+
+    @Test func resolveSelectedWorktreeBaseRefReturnsSavedOnlyWhenAvailable() {
+        let branches = GitWorktreeBaseBranches(
+            defaultBranch: GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
+            localBranches: [
+                GitBranchOption(refName: "refs/heads/main", displayName: "main", kind: .local),
+                GitBranchOption(refName: "refs/heads/develop", displayName: "develop", kind: .local)
+            ],
+            remoteBranches: [
+                GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
+                GitBranchOption(refName: "refs/remotes/origin/release", displayName: "origin/release", kind: .remote)
+            ]
+        )
+
+        #expect(
+            resolveSelectedWorktreeBaseRef(
+                saved: "refs/remotes/origin/release",
+                availableBranches: branches
+            ) == "refs/remotes/origin/release"
+        )
+        #expect(
+            resolveSelectedWorktreeBaseRef(
+                saved: "refs/heads/deleted",
+                availableBranches: branches
+            ) == nil
+        )
+        #expect(
+            resolveSelectedWorktreeBaseRef(
+                saved: nil,
+                availableBranches: branches
+            ) == nil
+        )
+        #expect(
+            resolveSelectedWorktreeBaseRef(
+                saved: "refs/heads/develop",
+                availableBranches: .empty
+            ) == nil
+        )
+    }
+
+    @Test @MainActor func worktreeBaseBranchPersistsAndRestoresPerProject() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-base-branch-persist-\(UUID().uuidString)", isDirectory: true)
+        let repoA = tempRoot.appendingPathComponent("repoA", isDirectory: true)
+        let repoB = tempRoot.appendingPathComponent("repoB", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        func runGit(_ args: [String], in dir: URL) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = args
+            p.currentDirectoryURL = dir
+            p.standardOutput = Pipe()
+            p.standardError = Pipe()
+            try p.run()
+            p.waitUntilExit()
+            #expect(p.terminationStatus == 0)
+        }
+
+        func initRepo(_ dir: URL, extraBranch: String) throws {
+            try runGit(["init", "-b", "main"], in: dir)
+            try runGit(["config", "user.email", "test@example.com"], in: dir)
+            try runGit(["config", "user.name", "Test User"], in: dir)
+            try "hello\n".write(to: dir.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+            try runGit(["add", "README.md"], in: dir)
+            try runGit(["commit", "-m", "initial"], in: dir)
+            try runGit(["branch", extraBranch], in: dir)
+        }
+
+        try initRepo(repoA, extraBranch: "develop")
+        try initRepo(repoB, extraBranch: "staging")
+
+        let suiteName = "HypergravityTests.baseBranch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        func waitUntilBranchesLoaded(_ store: HypergravityStore, expectedBranch: String) async {
+            for _ in 0..<100 {
+                if store.selectedWorkspaceBranches.contains(refName: expectedBranch) {
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        store.selectWorkspaceDirectory(repoA.path)
+        await waitUntilBranchesLoaded(store, expectedBranch: "refs/heads/develop")
+        #expect(store.selectedWorktreeBaseRef == nil)
+
+        store.selectedWorktreeBaseRef = "refs/heads/develop"
+
+        // Switch to repoB: no saved value yet -> nil
+        store.selectWorkspaceDirectory(repoB.path)
+        await waitUntilBranchesLoaded(store, expectedBranch: "refs/heads/staging")
+        #expect(store.selectedWorktreeBaseRef == nil)
+
+        store.selectedWorktreeBaseRef = "refs/heads/staging"
+
+        // Switch back to repoA: restores "refs/heads/develop"
+        store.selectWorkspaceDirectory(repoA.path)
+        await waitUntilBranchesLoaded(store, expectedBranch: "refs/heads/develop")
+        #expect(store.selectedWorktreeBaseRef == "refs/heads/develop")
+
+        // New store instance with same UserDefaults (simulating app relaunch): restores repoA's saved branch
+        let relaunchedStore = HypergravityStore(userDefaults: defaults)
+        await waitUntilBranchesLoaded(relaunchedStore, expectedBranch: "refs/heads/develop")
+        #expect(relaunchedStore.selectedWorktreeBaseRef == "refs/heads/develop")
+
+        // Delete saved branch in repoA and refresh: falls back to nil
+        try runGit(["branch", "-D", "develop"], in: repoA)
+        relaunchedStore.startNewSessionDraft()
+        for _ in 0..<100 {
+            if !relaunchedStore.selectedWorkspaceBranches.contains(refName: "refs/heads/develop") {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(relaunchedStore.selectedWorktreeBaseRef == nil)
+    }
+
+    @Test func createGitWorktreeSupportsExplicitRemoteAndLocalBaseBranches() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktree-base-\(UUID().uuidString)", isDirectory: true)
+        let bareOriginDir = tempRoot.appendingPathComponent("origin.git", isDirectory: true)
+        let seedDir = tempRoot.appendingPathComponent("seed", isDirectory: true)
+        let localCloneDir = tempRoot.appendingPathComponent("local", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        @discardableResult
+        func runGit(_ args: [String], in dir: URL) throws -> String {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = args
+            p.currentDirectoryURL = dir
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = Pipe()
+            try p.run()
+            p.waitUntilExit()
+            #expect(p.terminationStatus == 0)
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        try FileManager.default.createDirectory(at: bareOriginDir, withIntermediateDirectories: true)
+        try runGit(["init", "--bare", "-b", "main"], in: bareOriginDir)
+
+        try FileManager.default.createDirectory(at: seedDir, withIntermediateDirectories: true)
+        try runGit(["init", "-b", "main"], in: seedDir)
+        try runGit(["config", "user.email", "test@example.com"], in: seedDir)
+        try runGit(["config", "user.name", "Test User"], in: seedDir)
+        try "main v1\n".write(to: seedDir.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "file.txt"], in: seedDir)
+        try runGit(["commit", "-m", "main initial"], in: seedDir)
+        try runGit(["remote", "add", "origin", bareOriginDir.path], in: seedDir)
+        try runGit(["push", "-u", "origin", "main"], in: seedDir)
+
+        // Create remote release branch
+        try runGit(["checkout", "-b", "release"], in: seedDir)
+        try "release v1\n".write(to: seedDir.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "file.txt"], in: seedDir)
+        try runGit(["commit", "-m", "release v1"], in: seedDir)
+        try runGit(["push", "-u", "origin", "release"], in: seedDir)
+
+        // Clone locally and add a local-only branch
+        try runGit(["clone", bareOriginDir.path, localCloneDir.path], in: tempRoot)
+        try runGit(["config", "user.email", "test@example.com"], in: localCloneDir)
+        try runGit(["config", "user.name", "Test User"], in: localCloneDir)
+        try runGit(["checkout", "-b", "local-wip"], in: localCloneDir)
+        try "local wip\n".write(to: localCloneDir.appendingPathComponent("wip.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "wip.txt"], in: localCloneDir)
+        try runGit(["commit", "-m", "local wip"], in: localCloneDir)
+        let localWipCommit = try runGit(["rev-parse", "HEAD"], in: localCloneDir)
+
+        // List branches and verify both remote release and local-wip appear
+        let listed = await listGitWorktreeBaseBranches(in: localCloneDir.path)
+        #expect(listed.defaultBranch?.refName == "refs/remotes/origin/main")
+        #expect(listed.remoteBranches.contains(where: { $0.refName == "refs/remotes/origin/release" }))
+        #expect(listed.localBranches.contains(where: { $0.refName == "refs/heads/local-wip" }))
+
+        // Advance origin/release after listing to verify explicit remote baseRef fetches latest
+        try "release v2\n".write(to: seedDir.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "file.txt"], in: seedDir)
+        try runGit(["commit", "-m", "release v2"], in: seedDir)
+        try runGit(["push", "origin", "release"], in: seedDir)
+        let latestReleaseCommit = try runGit(["rev-parse", "HEAD"], in: seedDir)
+
+        let remoteWorktree = try await createGitWorktree(
+            for: localCloneDir.path,
+            baseRef: "refs/remotes/origin/release",
+            baseDirectory: worktreesBase.path
+        )
+        let remoteWorktreeURL = URL(fileURLWithPath: remoteWorktree.worktreePath)
+        #expect(try runGit(["rev-parse", "HEAD"], in: remoteWorktreeURL) == latestReleaseCommit)
+        await removeGitWorktreeIfClean(at: remoteWorktree.worktreePath, baseDirectory: worktreesBase.path)
+
+        // Explicit local baseRef works even if origin is unreachable
+        try runGit(["remote", "set-url", "origin", "/nonexistent/origin.git"], in: localCloneDir)
+        let localWorktree = try await createGitWorktree(
+            for: localCloneDir.path,
+            baseRef: "refs/heads/local-wip",
+            baseDirectory: worktreesBase.path
+        )
+        let localWorktreeURL = URL(fileURLWithPath: localWorktree.worktreePath)
+        #expect(try runGit(["rev-parse", "HEAD"], in: localWorktreeURL) == localWipCommit)
+        #expect(FileManager.default.fileExists(atPath: localWorktreeURL.appendingPathComponent("wip.txt").path))
+        await removeGitWorktreeIfClean(at: localWorktree.worktreePath, baseDirectory: worktreesBase.path)
+
+        // Non-existent explicit baseRef reports gitCommandFailed (not noCommitsInRepository)
+        do {
+            _ = try await createGitWorktree(
+                for: localCloneDir.path,
+                baseRef: "refs/heads/does-not-exist",
+                baseDirectory: worktreesBase.path
+            )
+            Issue.record("Expected createGitWorktree to throw for missing explicit baseRef")
+        } catch let error as GitWorktreeError {
+            guard case .gitCommandFailed(let args, _, _) = error else {
+                Issue.record("Unexpected GitWorktreeError: \(error)")
+                return
+            }
+            #expect(args == ["rev-parse", "--verify", "refs/heads/does-not-exist"])
+        }
+    }
+}

@@ -1,0 +1,600 @@
+import Foundation
+import Testing
+import Translation
+@testable import HypergravityKit
+
+@Suite
+struct ToolCallTimelineTests {
+    @Test func parseToolCallExtractsLocationsAndPreservesOnUpdate() {
+        let createJSON = """
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call-1",
+              "name": "edit_file",
+              "title": "Edit store",
+              "kind": "edit",
+              "status": "in_progress",
+              "locations": [
+                {"path": "/repo/Hypergravity/HypergravityStore.swift", "line": 12}
+              ]
+            }
+          }
+        }
+        """
+        guard case .sessionUpdate(_, let createUpdate) = parseACPMessage(from: Data(createJSON.utf8)) else {
+            Issue.record("Expected sessionUpdate")
+            return
+        }
+
+        var state = SessionState(sessionId: "s-1", cwd: "/repo")
+        state = applySessionUpdate(createUpdate, to: state)
+        if case .toolCall(let created, _) = state.timeline.first {
+            #expect(created.locations == ["/repo/Hypergravity/HypergravityStore.swift"])
+        } else {
+            Issue.record("Expected toolCall item")
+        }
+
+        let updateJSON = """
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "s-1",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call-1",
+              "status": "completed"
+            }
+          }
+        }
+        """
+        guard case .sessionUpdate(_, let completedUpdate) = parseACPMessage(from: Data(updateJSON.utf8)) else {
+            Issue.record("Expected sessionUpdate")
+            return
+        }
+
+        state = applySessionUpdate(completedUpdate, to: state)
+        if case .toolCall(let merged, _) = state.timeline.first {
+            #expect(merged.status == .completed)
+            #expect(merged.locations == ["/repo/Hypergravity/HypergravityStore.swift"])
+        } else {
+            Issue.record("Expected merged toolCall item")
+        }
+    }
+
+    @Test func groupTimelineItemsGroupsConsecutiveToolCallsWhenEnabled() {
+        let tool1 = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .completed, outputText: nil)
+        let tool2 = ToolCallState(toolCallId: "t2", name: "exec", title: "Run test", kind: "execute", status: .completed, outputText: nil)
+        let tool3 = ToolCallState(toolCallId: "t3", name: "edit", title: "Edit B", kind: "edit", status: .inProgress, outputText: nil)
+
+        let items: [TimelineItem] = [
+            .userMessage(id: "u1", text: "Hi"),
+            .toolCall(tool1),
+            .toolCall(tool2),
+            .agentMessage(id: "a1", text: "Middle"),
+            .toolCall(tool3)
+        ]
+
+        let grouped = groupTimelineItems(items, groupToolCalls: true)
+        #expect(grouped == [
+            .item(.userMessage(id: "u1", text: "Hi")),
+            .toolCallGroup(id: "tool-group-t1", toolCalls: [tool1, tool2]),
+            .item(.agentMessage(id: "a1", text: "Middle")),
+            .toolCallGroup(id: "tool-group-t3", toolCalls: [tool3])
+        ])
+
+        let ungrouped = groupTimelineItems(items, groupToolCalls: false)
+        #expect(ungrouped == items.map { .item($0) })
+    }
+
+    @Test func thoughtSourceLanguageReturnsDetectedLanguageOnlyWhenItDiffersFromTarget() {
+        let japanese = Locale.Language(identifier: "ja-JP")
+        let english = "I need to inspect the reducer before changing how thought chunks are merged."
+        #expect(thoughtSourceLanguage(english, differentFrom: japanese)?.languageCode == "en")
+        #expect(thoughtSourceLanguage(english, differentFrom: Locale.Language(identifier: "en-US")) == nil)
+        #expect(thoughtSourceLanguage("思考チャンクの結合方法を変える前にリデューサーを確認する。", differentFrom: japanese) == nil)
+        #expect(thoughtSourceLanguage("", differentFrom: japanese) == nil)
+    }
+
+    @Test func thoughtLinesDropBlankLines() {
+        #expect(thoughtLines("**Plan**\n\nFirst step:\n- read\n  \n- edit\n") == ["**Plan**", "First step:", "- read", "- edit"])
+        #expect(thoughtLines(" \n\n ") == [])
+    }
+
+    @Test func translationSourceSkipsOnlyCodeSpans() {
+        let source = translationSource("Open `Store.swift` **now**")
+        let skipped = source.runs.filter { $0.translation.skipsTranslation == true }.map { String(source[$0.range].characters) }
+        #expect(String(source.characters) == "Open Store.swift now")
+        #expect(skipped == ["Store.swift"])
+    }
+
+    @Test func translatedThoughtReplacesTranslatedLinesAndKeepsLineBreaks() {
+        let text = "**Planning**\n\nReading files"
+        let translated = translatedThought(text, translations: ["**Planning**": inlineMarkdown("**計画中**")])
+        #expect(String(translated.characters) == "計画中\n\nReading files")
+        #expect(translated.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
+        #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
+    }
+
+    @Test func translatedThoughtDropsTrailingBlankLines() {
+        let text = "Planning\n\nReading files\n\n  \n"
+        #expect(String(translatedThought(text, translations: ["Reading files": AttributedString("ファイルを読む")]).characters) == "Planning\n\nファイルを読む")
+        #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
+        #expect(String(translatedThought("\n \n", translations: [:]).characters) == "")
+    }
+
+    @Test func normalizingTranslatedInlineCodeStripsCodeIntentFromSurroundingSpaces() {
+        var translated = AttributedString("ネイティブ ")
+        var codeRun = AttributedString(" .alignmentGuide ")
+        codeRun.inlinePresentationIntent = .code
+        translated.append(codeRun)
+        translated.append(AttributedString("モディファイア"))
+
+        let normalized = translatedThought("raw", translations: ["raw": translated])
+        #expect(String(normalized.characters) == "ネイティブ  .alignmentGuide モディファイア")
+
+        let codeTexts = normalized.runs
+            .filter { $0.inlinePresentationIntent?.contains(.code) == true }
+            .map { String(normalized[$0.range].characters) }
+        #expect(codeTexts == [".alignmentGuide"])
+
+        // 空白だけのコードランはそのまま残す
+        var spacesOnly = AttributedString(" ")
+        spacesOnly.inlinePresentationIntent = .code
+        let normalizedSpaces = normalizingTranslatedInlineCode(spacesOnly)
+        #expect(normalizedSpaces.runs.first?.inlinePresentationIntent == .code)
+    }
+
+    @Test @MainActor func thoughtTranslationCacheSeparatesByTextStrategyAndTargetAndIgnoresEmpty() {
+        let cache = ThoughtTranslationCache()
+        let text = "Planning\n\nReading files"
+        let japanese = Locale.Language(identifier: "ja-JP")
+        let french = Locale.Language(identifier: "fr-FR")
+        let highFidelityTranslations = ["Planning": AttributedString("計画中")]
+        let lowLatencyTranslations = ["Planning": AttributedString("プランニング")]
+
+        #expect(cache.translations(for: text, strategy: .highFidelity, target: japanese) == nil)
+
+        cache.store([:], for: text, strategy: .highFidelity, target: japanese)
+        #expect(cache.translations(for: text, strategy: .highFidelity, target: japanese) == nil)
+
+        cache.store(highFidelityTranslations, for: text, strategy: .highFidelity, target: japanese)
+        cache.store(lowLatencyTranslations, for: text, strategy: .lowLatency, target: japanese)
+
+        #expect(cache.translations(for: text, strategy: .highFidelity, target: japanese) == highFidelityTranslations)
+        #expect(cache.translations(for: text, strategy: .lowLatency, target: japanese) == lowLatencyTranslations)
+        #expect(cache.translations(for: text, strategy: .highFidelity, target: french) == nil)
+        #expect(cache.translations(for: "Other", strategy: .highFidelity, target: japanese) == nil)
+    }
+
+    @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {
+        let calls = [
+            ToolCallState(
+                toolCallId: "t1",
+                name: "read_file",
+                title: "Read 1",
+                kind: "read",
+                status: .completed,
+                locations: ["/repo/A.swift"],
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t2",
+                name: "search",
+                title: "Search",
+                kind: "search",
+                status: .completed,
+                locations: ["/repo/B.swift"],
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t3",
+                name: "edit_file",
+                title: "Edit store",
+                kind: "edit",
+                status: .inProgress,
+                locations: ["/repo/HypergravityStore.swift"],
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t4",
+                name: "mcp_a",
+                title: "MCP A",
+                kind: "other",
+                status: .completed,
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t5",
+                name: "mcp_b",
+                title: "MCP B",
+                kind: "_custom",
+                status: .completed,
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t6",
+                name: "run_command",
+                title: "xcodebuild",
+                kind: "execute",
+                status: .completed,
+                outputText: nil
+            ),
+            ToolCallState(
+                toolCallId: "t7",
+                name: "run_command",
+                title: "swift test",
+                kind: "execute",
+                status: .completed,
+                outputText: nil
+            )
+        ]
+
+        let segments = summarizeToolCallGroup(calls)
+        #expect(segments.map(\.text) == [
+            "Editing HypergravityStore.swift",
+            "Explored 2 files",
+            "2 tools",
+            "Ran 2 commands"
+        ])
+        #expect(segments[0].isActive == true)
+        #expect(segments[1].isActive == false)
+    }
+
+    @Test func applySessionUpdateRecordsToolCallStartAndCompletionTimes() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t1 = t0.addingTimeInterval(0.3)
+        let t2 = t0.addingTimeInterval(0.8)
+        var state = SessionState(sessionId: "s-duration", cwd: "/tmp")
+
+        state = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "t1",
+                name: "read_file",
+                title: "Read",
+                kind: "read",
+                status: .inProgress,
+                outputText: nil
+            )),
+            to: state,
+            receivedAt: t0
+        )
+        state = applySessionUpdate(
+            .toolCallUpdate(ToolCallState(
+                toolCallId: "t1",
+                name: "",
+                title: "",
+                kind: nil,
+                status: .completed,
+                outputText: "ok"
+            )),
+            to: state,
+            receivedAt: t1
+        )
+        state = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "t2",
+                name: "run_command",
+                title: "Run",
+                kind: "execute",
+                status: .inProgress,
+                outputText: nil
+            )),
+            to: state,
+            receivedAt: t1
+        )
+        state = applySessionUpdate(
+            .toolCallUpdate(ToolCallState(
+                toolCallId: "t2",
+                name: "",
+                title: "",
+                kind: nil,
+                status: .completed,
+                outputText: "done"
+            )),
+            to: state,
+            receivedAt: t2
+        )
+
+        let calls: [ToolCallState] = state.timeline.compactMap { item in
+            if case .toolCall(let call, _) = item { return call }
+            return nil
+        }
+        #expect(calls.count == 2)
+        #expect(calls[0].startedAt == t0)
+        #expect(calls[0].completedAt == t1)
+        #expect(calls[1].startedAt == t1)
+        #expect(calls[1].completedAt == t2)
+
+        let duration = toolCallGroupDuration(calls)
+        #expect(duration != nil)
+        #expect(abs((duration ?? 0) - 0.8) < 0.0001)
+
+        // リプレイ（receivedAt == nil）では時刻を持たない
+        var replayed = SessionState(sessionId: "s-replay", cwd: "/tmp")
+        replayed = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "r1",
+                name: "read_file",
+                title: "Read",
+                kind: "read",
+                status: .completed,
+                outputText: "ok"
+            )),
+            to: replayed,
+            receivedAt: nil
+        )
+        let replayedCalls: [ToolCallState] = replayed.timeline.compactMap { item in
+            if case .toolCall(let call, _) = item { return call }
+            return nil
+        }
+        #expect(replayedCalls.first?.startedAt == nil)
+        #expect(replayedCalls.first?.completedAt == nil)
+        #expect(toolCallGroupDuration(replayedCalls) == nil)
+    }
+
+    @Test func toolCallDurationHandlesActiveAndBoundaryCases() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let finished = ToolCallState(
+            toolCallId: "c1",
+            name: "read_file",
+            title: "Read",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(0.4)
+        )
+        let failed = ToolCallState(
+            toolCallId: "c2",
+            name: "run_command",
+            title: "Run",
+            kind: "execute",
+            status: .failed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.1),
+            completedAt: base.addingTimeInterval(0.9)
+        )
+        let running = ToolCallState(
+            toolCallId: "c3",
+            name: "run_command",
+            title: "Running",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(1.0)
+        )
+        let instant = ToolCallState(
+            toolCallId: "c4",
+            name: "read_file",
+            title: "Instant",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base
+        )
+        let replayed = ToolCallState(
+            toolCallId: "c5",
+            name: "read_file",
+            title: "Replayed",
+            kind: "read",
+            status: .completed,
+            outputText: nil
+        )
+
+        #expect(abs((toolCallDuration(finished) ?? 0) - 0.4) < 0.0001)
+        #expect(abs((toolCallDuration(failed) ?? 0) - 0.8) < 0.0001)
+        #expect(toolCallDuration(running) == nil)
+        #expect(toolCallDuration(instant) == nil)
+        #expect(toolCallDuration(replayed) == nil)
+    }
+
+    @Test func toolCallGroupDurationHandlesActiveAndBoundaryCases() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let finished = ToolCallState(
+            toolCallId: "c1",
+            name: "read_file",
+            title: "Read",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(0.4)
+        )
+        let failed = ToolCallState(
+            toolCallId: "c2",
+            name: "run_command",
+            title: "Run",
+            kind: "execute",
+            status: .failed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.1),
+            completedAt: base.addingTimeInterval(0.9)
+        )
+        let running = ToolCallState(
+            toolCallId: "c3",
+            name: "run_command",
+            title: "Running",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.9),
+            completedAt: nil
+        )
+        let instant = ToolCallState(
+            toolCallId: "c4",
+            name: "read_file",
+            title: "Instant",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base
+        )
+
+        #expect(toolCallGroupDuration([]) == nil)
+        #expect(toolCallGroupDuration([finished, running]) == nil)
+        #expect(toolCallGroupDuration([instant]) == nil)
+        let duration = toolCallGroupDuration([finished, failed])
+        #expect(duration != nil)
+        #expect(abs((duration ?? 0) - 0.9) < 0.0001)
+    }
+
+    @Test func formatToolCallDurationFormatsSecondsMinutesAndHours() {
+        #expect(formatToolCallDuration(-1.0) == "0.0s")
+        #expect(formatToolCallDuration(0.04) == "0.0s")
+        #expect(formatToolCallDuration(0.05) == "0.1s")
+        #expect(formatToolCallDuration(0.8) == "0.8s")
+        #expect(formatToolCallDuration(12.34) == "12.3s")
+        #expect(formatToolCallDuration(59.94) == "59.9s")
+        #expect(formatToolCallDuration(59.96) == "1m")
+        #expect(formatToolCallDuration(60.0) == "1m")
+        #expect(formatToolCallDuration(85.2) == "1m 25s")
+        #expect(formatToolCallDuration(3600.0) == "1h")
+        #expect(formatToolCallDuration(3725.0) == "1h 2m")
+    }
+
+    @Test func toolCallGroupStartDateReturnsEarliestStartedAt() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let finished = ToolCallState(
+            toolCallId: "live-1",
+            name: "read_file",
+            title: "Read",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(0.4)
+        )
+        let running = ToolCallState(
+            toolCallId: "live-2",
+            name: "run_command",
+            title: "Running",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.5),
+            completedAt: nil
+        )
+        let replayedRunning = ToolCallState(
+            toolCallId: "live-3",
+            name: "run_command",
+            title: "Replayed",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: nil,
+            completedAt: nil
+        )
+
+        #expect(toolCallGroupStartDate([]) == nil)
+        #expect(toolCallGroupStartDate([replayedRunning]) == nil)
+        #expect(toolCallGroupStartDate([running, finished]) == base)
+        #expect(toolCallGroupStartDate([replayedRunning, running]) == base.addingTimeInterval(0.5))
+    }
+
+    @Test func thinkingStartedAtDerivesCurrentPhaseStart() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let tPrompt = base
+        let tThought1 = base.addingTimeInterval(1.0)
+        let tToolStart = base.addingTimeInterval(2.0)
+        let tToolEndLate = base.addingTimeInterval(10.0)
+        let tToolEndEarly = base.addingTimeInterval(6.0)
+        let tThought2 = base.addingTimeInterval(11.0)
+
+        let idleSession = SessionState(
+            sessionId: "s-idle",
+            cwd: "/tmp",
+            timeline: [.userMessage(id: "u1", text: "Hi", timestamp: tPrompt)],
+            isRunning: false
+        )
+        #expect(thinkingStartedAt(for: idleSession) == nil)
+
+        // プロンプト送信直後〜最初の思考チャンク群は送信時刻を基準にする
+        let initialThinking = SessionState(
+            sessionId: "s-1",
+            cwd: "/tmp",
+            timeline: [
+                .userMessage(id: "u1", text: "Hi", timestamp: tPrompt),
+                .agentThought(id: "th1", text: "Thinking", timestamp: tThought1),
+                .plan(id: "p1", entries: [PlanEntry(id: "e1", content: "Step 1", status: "in_progress")], timestamp: tThought1)
+            ],
+            isRunning: true
+        )
+        #expect(thinkingStartedAt(for: initialThinking) == tPrompt)
+
+        // 複数ツール完了後は、並列順序に関わらず最も遅い完了時刻を基準にし、後続の思考チャンクでも維持する
+        let slowTool = ToolCallState(
+            toolCallId: "t-slow",
+            name: "run_command",
+            title: "Slow",
+            kind: "execute",
+            status: .completed,
+            outputText: nil,
+            startedAt: tToolStart,
+            completedAt: tToolEndLate
+        )
+        let fastTool = ToolCallState(
+            toolCallId: "t-fast",
+            name: "read_file",
+            title: "Fast",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: tToolStart,
+            completedAt: tToolEndEarly
+        )
+        let postToolThinking = SessionState(
+            sessionId: "s-2",
+            cwd: "/tmp",
+            timeline: [
+                .userMessage(id: "u1", text: "Hi", timestamp: tPrompt),
+                .toolCall(slowTool, timestamp: tToolStart),
+                .toolCall(fastTool, timestamp: tToolStart),
+                .agentThought(id: "th2", text: "Next step", timestamp: tThought2)
+            ],
+            isRunning: true
+        )
+        #expect(thinkingStartedAt(for: postToolThinking) == tToolEndLate)
+
+        // 実行中ツールが含まれるときはそのツール群の開始時刻
+        let runningTool = ToolCallState(
+            toolCallId: "t-run",
+            name: "run_command",
+            title: "Run",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: tToolStart.addingTimeInterval(1.0),
+            completedAt: nil
+        )
+        let duringTool = SessionState(
+            sessionId: "s-3",
+            cwd: "/tmp",
+            timeline: [
+                .userMessage(id: "u1", text: "Hi", timestamp: tPrompt),
+                .toolCall(fastTool, timestamp: tToolStart),
+                .toolCall(runningTool, timestamp: tToolStart.addingTimeInterval(1.0))
+            ],
+            isRunning: true
+        )
+        #expect(thinkingStartedAt(for: duringTool) == tToolStart)
+
+        // タイムラインにタイムスタンプがない場合は activePrompt.sentAt にフォールバックする
+        let fallbackSession = SessionState(
+            sessionId: "s-4",
+            cwd: "/tmp",
+            timeline: [.userMessage(id: "u1", text: "Hi", timestamp: nil)],
+            responseMetrics: SessionResponseMetrics(activePrompt: ActivePromptMetrics(sentAt: tPrompt)),
+            isRunning: true
+        )
+        #expect(thinkingStartedAt(for: fallbackSession) == tPrompt)
+    }
+}
