@@ -90,7 +90,7 @@ struct GitHubPullRequestTests {
         }
         """
 
-        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)).pullRequest)
         #expect(pr.number == 51)
         #expect(pr.title == "Queued PR")
         #expect(pr.url.absoluteString == "https://github.com/noughts/hypergravity/pull/51")
@@ -129,17 +129,25 @@ struct GitHubPullRequestTests {
         }
         """
 
-        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)).pullRequest)
         #expect(pr.number == 57)
         #expect(pr.status == .merged)
     }
 
-    @Test func parseGraphQLResponseReturnsNilForEmptyOrInvalid() {
+    @Test func parseGraphQLResponseDistinguishesEmptyAndInvalid() {
         let empty = """
         {"data":{"repository":{"pullRequests":{"nodes":[]}}}}
         """
-        #expect(parsePullRequestGraphQLResponse(Data(empty.utf8)) == nil)
-        #expect(parsePullRequestGraphQLResponse(Data("not json".utf8)) == nil)
+        let rateLimited = """
+        {"errors":[{"type":"RATE_LIMIT","code":"graphql_rate_limit","message":"API rate limit already exceeded"}]}
+        """
+        let nullRepo = """
+        {"data":{"repository":null}}
+        """
+        #expect(parsePullRequestGraphQLResponse(Data(empty.utf8)) == .notFound)
+        #expect(parsePullRequestGraphQLResponse(Data(rateLimited.utf8)) == .failed)
+        #expect(parsePullRequestGraphQLResponse(Data(nullRepo.utf8)) == .failed)
+        #expect(parsePullRequestGraphQLResponse(Data("not json".utf8)) == .failed)
     }
 
     @Test func findGitHubCLIPathSearchesEnvThenFallbacks() {
@@ -229,7 +237,7 @@ struct GitHubPullRequestTests {
         }
         """
 
-        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)).pullRequest)
         let checks = try #require(pr.checks)
         #expect(checks == PullRequestChecksSummary(passed: 35, failed: 3, pending: 4, skipped: 1))
         #expect(checks.total == 43)
@@ -276,7 +284,7 @@ struct GitHubPullRequestTests {
         }
         """
 
-        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)).pullRequest)
         #expect(pr.checks == nil)
     }
 
@@ -368,14 +376,16 @@ struct GitHubPullRequestTests {
         """
 
         let branchByAlias = ["b0": "feat/a", "b1": "feat/b", "b2": "feat/c"]
-        let results = parseBatchPullRequestGraphQLResponse(Data(json.utf8), branchByAlias: branchByAlias)
-        #expect(results.count == 2)
-        #expect(results["feat/a"]?.number == 51)
-        #expect(results["feat/a"]?.status == .inMergeQueue(position: 3))
-        #expect(results["feat/b"]?.number == 48)
-        #expect(results["feat/b"]?.status == .merged)
-        #expect(results["feat/c"] == nil)
-        #expect(parseBatchPullRequestGraphQLResponse(Data("invalid".utf8), branchByAlias: branchByAlias).isEmpty)
+        let results = try #require(
+            parseBatchPullRequestGraphQLResponse(Data(json.utf8), branchByAlias: branchByAlias)
+        )
+        #expect(results.count == 3)
+        #expect(results["feat/a"]?.pullRequest?.number == 51)
+        #expect(results["feat/a"]?.pullRequest?.status == .inMergeQueue(position: 3))
+        #expect(results["feat/b"]?.pullRequest?.number == 48)
+        #expect(results["feat/b"]?.pullRequest?.status == .merged)
+        #expect(results["feat/c"] == .notFound)
+        #expect(parseBatchPullRequestGraphQLResponse(Data("invalid".utf8), branchByAlias: branchByAlias) == nil)
     }
 
     @MainActor
@@ -583,7 +593,7 @@ struct GitHubPullRequestTests {
         }
         """
 
-        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)).pullRequest)
         #expect(pr.headRefOid == "ca76ef84dfd2a59955a9a18c015a6f2409be79fc")
         #expect(pr.unresolvedReviewCommentIds == ["PRRC_copilot_1"])
         #expect(pr.unaddressedIssueCommentIds == ["IC_new_other_1", "IC_new_other_2"])
@@ -630,7 +640,7 @@ struct GitHubPullRequestTests {
         }
         """
 
-        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)))
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)).pullRequest)
         #expect(pr.unresolvedReviewCommentIds.isEmpty)
         #expect(pr.unaddressedIssueCommentIds.isEmpty)
     }
@@ -683,10 +693,136 @@ struct GitHubPullRequestTests {
         }
         """
 
-        let parsed = parseBatchPullRequestGraphQLResponse(Data(json.utf8), branchByAlias: batch.branchByAlias)
-        let pr = try #require(parsed["feat/a"])
+        let parsed = try #require(
+            parseBatchPullRequestGraphQLResponse(Data(json.utf8), branchByAlias: batch.branchByAlias)
+        )
+        let pr = try #require(parsed["feat/a"]?.pullRequest)
         #expect(pr.headRefOid == "deadbeef")
         #expect(pr.unresolvedReviewCommentIds == ["PRRC_1"])
         #expect(pr.unaddressedIssueCommentIds.isEmpty)
+    }
+
+    @Test func parseBatchPullRequestGraphQLResponseDistinguishesEmptyFromFailureAndPartialNull() throws {
+        let branchByAlias = ["b0": "feat/a", "b1": "feat/b", "b2": "feat/c"]
+
+        let rateLimited = """
+        {"errors":[{"type":"RATE_LIMIT","code":"graphql_rate_limit","message":"API rate limit already exceeded"}]}
+        """
+        #expect(parseBatchPullRequestGraphQLResponse(Data(rateLimited.utf8), branchByAlias: branchByAlias) == nil)
+        #expect(parseBatchPullRequestGraphQLResponse(Data("invalid".utf8), branchByAlias: branchByAlias) == nil)
+
+        let partial = """
+        {
+          "data": {
+            "repository": {
+              "b0": {
+                "nodes": [
+                  {
+                    "number": 110,
+                    "title": "Add duration",
+                    "url": "https://github.com/noughts/hypergravity/pull/110",
+                    "state": "MERGED",
+                    "isDraft": false,
+                    "headRefName": "feat/a",
+                    "mergeQueueEntry": null
+                  }
+                ]
+              },
+              "b1": { "nodes": [] },
+              "b2": null
+            }
+          }
+        }
+        """
+
+        let result = try #require(
+            parseBatchPullRequestGraphQLResponse(Data(partial.utf8), branchByAlias: branchByAlias)
+        )
+        #expect(result["feat/a"]?.pullRequest?.number == 110)
+        #expect(result["feat/a"]?.pullRequest?.status == .merged)
+        #expect(result["feat/b"] == .notFound)
+        #expect(!result.keys.contains("feat/c"))
+    }
+
+    @Test func mergePullRequestsByCwdPreservesExistingOnFailureAndClearsConfirmedNotFound() {
+        let prMerged = GitHubPullRequest(
+            number: 110,
+            title: "Merged PR",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/110")!,
+            status: .merged,
+            headRefName: "feat/a"
+        )
+        let prOpen = GitHubPullRequest(
+            number: 111,
+            title: "Open PR",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/111")!,
+            status: .open,
+            headRefName: "feat/b"
+        )
+        let prUpdated = GitHubPullRequest(
+            number: 112,
+            title: "Now Merged",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/112")!,
+            status: .merged,
+            headRefName: "feat/c"
+        )
+        let prStale = GitHubPullRequest(
+            number: 113,
+            title: "Stale PR",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/113")!,
+            status: .merged,
+            headRefName: "feat/stale"
+        )
+
+        let existing: [String: GitHubPullRequest] = [
+            "/tmp/a": prMerged,
+            "/tmp/b": prOpen,
+            "/tmp/c": prOpen,
+            "/tmp/stale": prStale
+        ]
+        // /tmp/a は API 失敗により未確定（キーなし）、/tmp/b は PR なし確定（.notFound）、/tmp/c は更新確定
+        let fetched: [String: PullRequestFetchResult] = [
+            "/tmp/b": .notFound,
+            "/tmp/c": .found(prUpdated)
+        ]
+        let validSessions = [
+            ACPSessionSummary(sessionId: "s-a", cwd: "/tmp/a", title: "A", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s-b", cwd: "/tmp/b", title: "B", updatedAt: nil)
+        ]
+
+        let merged = mergePullRequestsByCwd(
+            existing: existing,
+            fetchedByCwd: fetched,
+            validSessions: validSessions,
+            activeSessionCwd: "/tmp/c"
+        )
+
+        #expect(merged == [
+            "/tmp/a": prMerged,
+            "/tmp/c": prUpdated
+        ])
+    }
+
+    @MainActor
+    @Test func storeExcludesArchivedSessionsFromPullRequestQueryTargets() {
+        let defaults = UserDefaults(suiteName: "GitHubPullRequestTests.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        store.sessions = [
+            ACPSessionSummary(sessionId: "s-active", cwd: "/tmp/active", title: "Active", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s-archived", cwd: "/tmp/archived", title: "Archived", updatedAt: nil)
+        ]
+        store.archivedSessionIds = ["s-archived"]
+        store.loadedSessions["s-archived"] = SessionState(sessionId: "s-archived", cwd: "/tmp/archived")
+        store.activeSessionId = "s-archived"
+
+        #expect(store.unarchivedActiveSession == nil)
+        #expect(store.pullRequestQueryTargets.map(\.cwd) == ["/tmp/active"])
+    }
+}
+
+private extension PullRequestFetchResult {
+    var pullRequest: GitHubPullRequest? {
+        guard case .found(let pr) = self else { return nil }
+        return pr
     }
 }

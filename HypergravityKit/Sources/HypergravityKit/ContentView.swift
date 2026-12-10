@@ -24,22 +24,14 @@ struct ContentView: View {
     }
 
     private var pullRequestPollKey: String {
-        var cwds = Set(
-            store.sessions
-                .map { normalizeWorkspacePath($0.cwd) }
-                .filter { !$0.isEmpty }
-        )
-        if let active = store.activeSession {
-            let normalized = normalizeWorkspacePath(active.cwd)
-            if !normalized.isEmpty {
-                cwds.insert(normalized)
-            }
-        }
+        let cwds = Set(store.pullRequestQueryTargets.map(\.cwd))
         return "\(cwds.sorted().joined(separator: "\n"))|\(prRefreshTrigger)"
     }
 
     private var activeSessionPullRequestRefreshKey: String {
-        guard let session = store.activeSession, !store.isLoadingSession else { return "" }
+        guard let session = store.unarchivedActiveSession, !store.isLoadingSession else {
+            return ""
+        }
         let completedToolCallCount = session.timeline.count { item in
             if case .toolCall(let call, _) = item {
                 return call.status == .completed
@@ -171,7 +163,7 @@ struct ContentView: View {
             isComposerFocused = true
         }
         .task(id: pullRequestPollKey) {
-            guard shouldPollPullRequests, !store.sessions.isEmpty || store.activeSession != nil else { return }
+            guard shouldPollPullRequests, !store.pullRequestQueryTargets.isEmpty else { return }
             while !Task.isCancelled {
                 await store.refreshPullRequests()
                 guard !Task.isCancelled else { return }

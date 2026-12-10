@@ -340,34 +340,53 @@ final class HypergravityStore {
         return pullRequestsByCwd[normalized]
     }
 
-    func refreshPullRequests() async {
-        pullRequestRefreshGeneration &+= 1
-        let generation = pullRequestRefreshGeneration
+    var unarchivedActiveSession: SessionState? {
+        activeSession.flatMap { archivedSessionIds.contains($0.sessionId) ? nil : $0 }
+    }
 
-        var targets: [PullRequestQueryTarget] = sessions.compactMap { summary in
+    var pullRequestQueryTargets: [PullRequestQueryTarget] {
+        var targets: [PullRequestQueryTarget] = activeSessions.compactMap { summary in
             let normalized = normalizeWorkspacePath(summary.cwd)
             guard !normalized.isEmpty else { return nil }
             let branch = loadedSessions[summary.sessionId]?.gitBranch
             return PullRequestQueryTarget(cwd: normalized, fallbackBranch: branch)
         }
-        if let active = activeSession {
+        if let active = unarchivedActiveSession {
             let normalized = normalizeWorkspacePath(active.cwd)
             if !normalized.isEmpty {
                 targets.append(PullRequestQueryTarget(cwd: normalized, fallbackBranch: active.gitBranch))
             }
         }
+        return targets
+    }
 
+    func refreshPullRequests() async {
+        pullRequestRefreshGeneration &+= 1
+        let generation = pullRequestRefreshGeneration
+
+        let targets = pullRequestQueryTargets
         guard !targets.isEmpty else {
-            if !pullRequestsByCwd.isEmpty {
-                pullRequestsByCwd = [:]
+            let pruned = prunedPullRequestsByCwd(
+                pullRequestsByCwd,
+                validSessions: sessions,
+                activeSessionCwd: activeSession?.cwd
+            )
+            if pullRequestsByCwd != pruned {
+                pullRequestsByCwd = pruned
             }
             return
         }
 
         let fetched = await fetchGitHubPullRequests(for: targets)
         guard generation == pullRequestRefreshGeneration, !Task.isCancelled else { return }
-        if pullRequestsByCwd != fetched {
-            pullRequestsByCwd = fetched
+        let merged = mergePullRequestsByCwd(
+            existing: pullRequestsByCwd,
+            fetchedByCwd: fetched,
+            validSessions: sessions,
+            activeSessionCwd: activeSession?.cwd
+        )
+        if pullRequestsByCwd != merged {
+            pullRequestsByCwd = merged
         }
         triggerPullRequestAutoFixesIfNeeded()
     }
@@ -375,10 +394,19 @@ final class HypergravityStore {
     func refreshPullRequest(forCwd cwd: String, fallbackBranch: String? = nil) async {
         let normalized = normalizeWorkspacePath(cwd)
         guard !normalized.isEmpty else { return }
-        let fetched = await fetchGitHubPullRequest(at: normalized, fallbackBranch: fallbackBranch)
+        let result = await fetchGitHubPullRequest(at: normalized, fallbackBranch: fallbackBranch)
         guard !Task.isCancelled else { return }
-        if pullRequestsByCwd[normalized] != fetched {
-            pullRequestsByCwd[normalized] = fetched
+        switch result {
+        case .found(let pr):
+            if pullRequestsByCwd[normalized] != pr {
+                pullRequestsByCwd[normalized] = pr
+            }
+        case .notFound:
+            if pullRequestsByCwd[normalized] != nil {
+                pullRequestsByCwd.removeValue(forKey: normalized)
+            }
+        case .failed:
+            break
         }
         triggerPullRequestAutoFixesIfNeeded()
     }
