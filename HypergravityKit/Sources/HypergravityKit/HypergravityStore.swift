@@ -126,9 +126,9 @@ final class HypergravityStore {
     var composerText: String = ""
     var composerImages: [ACPImageContent] = []
     var transientErrorMessage: String?
+    var isCreatingSession: Bool = false
 
     private let userDefaults: UserDefaults
-    private var isCreatingSession: Bool = false
     private var client: ACPProcessClient?
     private var eventLoopTask: Task<Void, Never>?
     private var eventFlushTask: Task<Void, Never>?
@@ -186,10 +186,7 @@ final class HypergravityStore {
     }
 
     var isLoadingSession: Bool {
-        if let activeSessionId {
-            return loadingSessionIds.contains(activeSessionId)
-        }
-        return isCreatingSession
+        activeSessionId.map { loadingSessionIds.contains($0) } ?? false
     }
 
     init(userDefaults: UserDefaults = .standard) {
