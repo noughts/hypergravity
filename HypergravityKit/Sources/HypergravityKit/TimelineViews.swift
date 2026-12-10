@@ -1186,31 +1186,89 @@ struct PermissionRequestCardView: View {
 struct ElicitationCardView: View {
     let request: ACPElicitationRequest
     let onRespond: (ElicitationResponse) -> Void
+    private let pages: [ElicitationPage]
     @State private var inputs: [String: JSONValue]
+    @State private var currentPageIndex: Int
 
-    init(request: ACPElicitationRequest, onRespond: @escaping (ElicitationResponse) -> Void) {
+    init(
+        request: ACPElicitationRequest,
+        initialPageIndex: Int = 0,
+        onRespond: @escaping (ElicitationResponse) -> Void
+    ) {
         self.request = request
         self.onRespond = onRespond
+        let grouped = groupElicitationFields(request.fields)
+        self.pages = grouped
         _inputs = State(initialValue: initialElicitationInputs(for: request.fields))
+        let maxIndex = max(grouped.count - 1, 0)
+        _currentPageIndex = State(initialValue: min(max(initialPageIndex, 0), maxIndex))
     }
 
     private var content: [String: JSONValue]? {
         elicitationContent(fields: request.fields, inputs: inputs)
     }
 
+    private var safePageIndex: Int {
+        min(max(currentPageIndex, 0), max(pages.count - 1, 0))
+    }
+
+    private var hasMultiplePages: Bool {
+        pages.count > 1
+    }
+
+    private var isFirstPage: Bool {
+        safePageIndex == 0
+    }
+
+    private var isLastPage: Bool {
+        safePageIndex >= pages.count - 1
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Image(systemName: "questionmark.bubble.fill")
                     .foregroundStyle(.blue)
                 Text(request.message)
                     .font(.title2.weight(.semibold))
                     .textSelection(.enabled)
                 Spacer()
+                if hasMultiplePages {
+                    HStack(spacing: 6) {
+                        Button {
+                            currentPageIndex = max(safePageIndex - 1, 0)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isFirstPage)
+                        .help("Previous Question")
+                        .accessibilityLabel("Previous Question")
+
+                        Text("\(safePageIndex + 1) / \(pages.count)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 36)
+
+                        Button {
+                            currentPageIndex = min(safePageIndex + 1, pages.count - 1)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isLastPage)
+                        .help("Next Question")
+                        .accessibilityLabel("Next Question")
+                    }
+                }
             }
 
-            ForEach(request.fields) { field in
-                fieldView(field)
+            if pages.indices.contains(safePageIndex) {
+                ForEach(pages[safePageIndex].fields) { field in
+                    fieldView(field)
+                }
             }
 
             HStack(spacing: 8) {
@@ -1219,12 +1277,31 @@ struct ElicitationCardView: View {
                     onRespond(.decline)
                 }
                 .buttonStyle(.bordered)
-                Button("Submit") {
-                    if let content { onRespond(.accept(content)) }
+                if hasMultiplePages && !isLastPage {
+                    Button("Submit") {
+                        if let content { onRespond(.accept(content)) }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(content == nil)
+
+                    Button {
+                        currentPageIndex = min(safePageIndex + 1, pages.count - 1)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Next")
+                            Image(systemName: "chevron.right")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Submit") {
+                        if let content { onRespond(.accept(content)) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(content == nil)
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(content == nil)
             }
         }
         .padding(12)
@@ -2113,5 +2190,112 @@ private struct ToolCallImageThumbnailsPreview: View {
     .padding(20)
     .frame(width: 680)
     .preferredColorScheme(.dark)
+}
+
+#Preview("Elicitation - Multiple Questions") {
+    let request = ACPElicitationRequest(
+        requestID: .int(1),
+        sessionId: "preview",
+        message: "The agent has 3 questions.",
+        fields: [
+            ElicitationField(
+                name: "q1",
+                title: "AutoFix の対象にするコメントの範囲はどれにしますか？",
+                description: nil,
+                isRequired: false,
+                kind: .singleSelect([
+                    ElicitationOption(value: "all", title: "(Recommended) 未解決のインラインレビュー + 通常の PR コメント"),
+                    ElicitationOption(value: "inline", title: "未解決のインラインレビューのみ"),
+                ]),
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q1_other",
+                title: "Other",
+                description: "Optional free-form answer to: AutoFix の対象にするコメントの範囲はどれにしますか？",
+                isRequired: false,
+                kind: .text,
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q2",
+                title: "CI 失敗を検知したとき、いつ AutoFix を走らせますか？",
+                description: nil,
+                isRequired: false,
+                kind: .singleSelect([
+                    ElicitationOption(value: "after", title: "(Recommended) 全チェック完了後に実行"),
+                    ElicitationOption(value: "immediate", title: "失敗が出た瞬間にすぐ実行"),
+                ]),
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q2_other",
+                title: "Other",
+                description: "Optional free-form answer to: CI 失敗を検知したとき、いつ AutoFix を走らせますか？",
+                isRequired: false,
+                kind: .text,
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q3",
+                title: "AutoFix の ON/OFF 切替 UI はどうしますか？",
+                description: nil,
+                isRequired: false,
+                kind: .singleSelect([
+                    ElicitationOption(value: "toggle", title: "(Recommended) デフォルト ON で切替可能にする"),
+                    ElicitationOption(value: "always", title: "常に ON"),
+                ]),
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q3_other",
+                title: "Other",
+                description: "Optional free-form answer to: AutoFix の ON/OFF 切替 UI はどうしますか？",
+                isRequired: false,
+                kind: .text,
+                defaultValue: nil
+            ),
+        ]
+    )
+    VStack(spacing: 16) {
+        ElicitationCardView(request: request, initialPageIndex: 0) { _ in }
+        ElicitationCardView(request: request, initialPageIndex: 2) { _ in }
+    }
+    .padding(20)
+    .frame(width: 680)
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Elicitation - Single Question") {
+    let request = ACPElicitationRequest(
+        requestID: .int(2),
+        sessionId: "preview",
+        message: "The agent has a question.",
+        fields: [
+            ElicitationField(
+                name: "q1",
+                title: "Which approach should we take?",
+                description: nil,
+                isRequired: false,
+                kind: .singleSelect([
+                    ElicitationOption(value: "a", title: "(Recommended) Option A"),
+                    ElicitationOption(value: "b", title: "Option B"),
+                ]),
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q1_other",
+                title: "Other",
+                description: "Optional free-form answer to: Which approach should we take?",
+                isRequired: false,
+                kind: .text,
+                defaultValue: nil
+            ),
+        ]
+    )
+    ElicitationCardView(request: request) { _ in }
+        .padding(20)
+        .frame(width: 680)
+        .preferredColorScheme(.dark)
 }
 #endif
