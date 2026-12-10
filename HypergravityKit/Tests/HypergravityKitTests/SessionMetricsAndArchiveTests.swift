@@ -348,14 +348,12 @@ struct SessionMetricsAndArchiveTests {
         #expect(groupSessionsByProject([], resolvedRoots: [:], worktreesBaseDirectory: baseDir).isEmpty)
     }
 
-    @Test @MainActor func storeGroupSessionsByProjectDefaultsToTrueAndPersists() {
+    @Test @MainActor func storeGroupedActiveSessionsExcludesArchivedSessions() {
         let suiteName = "HypergravityTests.GroupByProject.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = HypergravityStore(userDefaults: defaults)
-        #expect(store.groupSessionsByProject == true)
-
         store.sessions = [
             ACPSessionSummary(sessionId: "s1", cwd: "/tmp/proj-a", title: "A1", updatedAt: nil),
             ACPSessionSummary(sessionId: "s2", cwd: "/tmp/proj-b", title: "B1", updatedAt: nil),
@@ -366,10 +364,6 @@ struct SessionMetricsAndArchiveTests {
         #expect(store.groupedActiveSessions.map(\.displayName) == ["proj-a", "proj-b"])
         #expect(store.groupedActiveSessions[0].sessions.map(\.sessionId) == ["s1"])
         #expect(store.groupedActiveSessions[1].sessions.map(\.sessionId) == ["s2"])
-
-        store.groupSessionsByProject = false
-        let restoredStore = HypergravityStore(userDefaults: defaults)
-        #expect(restoredStore.groupSessionsByProject == false)
     }
 
     @Test(.enabled(if: liveAgyTestsEnabled))

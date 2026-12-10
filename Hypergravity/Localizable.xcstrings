@@ -1562,23 +1562,6 @@
         }
       }
     },
-    "Group Conversations by Project" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Group Conversations by Project"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "プロジェクトごとにグループ化"
-          }
-        }
-      }
-    },
     "Hide Session Rail" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2933,23 +2916,6 @@
         }
       }
     },
-    "Show Flat Conversation List" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show Flat Conversation List"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フラット表示に切り替え"
-          }
-        }
-      }
-    },
     "Show Original" : {
       "comment" : "Button that shows the untranslated thinking text",
       "extractionState" : "stale",
@@ -4086,6 +4052,91 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ツール呼び出し"
+          }
+        }
+      }
+    },
+    "Agent responses" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent responses"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェント応答"
+          }
+        }
+      }
+    },
+    "Compactions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compactions"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンパクション"
+          }
+        }
+      }
+    },
+    "Estimated context breakdown from session transcript" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estimated context breakdown from session transcript"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッショントランスクリプトから推定したコンテキスト内訳"
+          }
+        }
+      }
+    },
+    "System & tools" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System & tools"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システム・ツール"
+          }
+        }
+      }
+    },
+    "User messages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "User messages"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ユーザーメッセージ"
           }
         }
       }

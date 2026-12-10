@@ -31,7 +31,6 @@ public struct HypergravityScene: Scene {
             }
 
             CommandGroup(after: .sidebar) {
-                Toggle("Group Conversations by Project", isOn: $store.groupSessionsByProject)
                 Toggle("Collapse Tool Calls", isOn: $store.groupToolCalls)
                     .keyboardShortcut("t", modifiers: [.command, .shift])
             }
