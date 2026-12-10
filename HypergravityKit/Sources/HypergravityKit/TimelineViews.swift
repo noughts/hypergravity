@@ -895,6 +895,10 @@ private struct ToolCallCardView: View {
         toolCallThumbnails(for: toolCall, cwd: cwd)
     }
 
+    private var durationText: String? {
+        toolCallDuration(toolCall).map(formatToolCallDuration)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -913,6 +917,12 @@ private struct ToolCallCardView: View {
                                 .padding(.vertical, 1)
                                 .background(statusColor.opacity(0.15), in: Capsule())
                                 .foregroundStyle(statusColor)
+                            if let durationText {
+                                Text(durationText)
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                                    .fixedSize()
+                            }
                         }
                         if let action = agyTaskAction(of: toolCall) {
                             AgyTaskActionLabel(action: action)
@@ -2216,29 +2226,44 @@ private struct ToolCallImageThumbnailsPreview: View {
 
 #Preview("Tool Call Group Duration") {
     let base = Date(timeIntervalSince1970: 1_700_000_000)
+    let readCall = ToolCallState(
+        toolCallId: "d1",
+        name: "read_file",
+        title: "File HypergravityKit/Sources/HypergravityKit/TimelineViews.swift",
+        kind: "read",
+        status: .completed,
+        outputText: nil,
+        startedAt: base,
+        completedAt: base.addingTimeInterval(0.3)
+    )
+    let commandCall = ToolCallState(
+        toolCallId: "d2",
+        name: "run_command",
+        title: "swift test --filter HypergravityKitTests",
+        kind: "execute",
+        status: .completed,
+        outputText: nil,
+        startedAt: base.addingTimeInterval(0.3),
+        completedAt: base.addingTimeInterval(2.7)
+    )
+    let runningCall = ToolCallState(
+        toolCallId: "d4",
+        name: "run_command",
+        title: "Still Running",
+        kind: "execute",
+        status: .inProgress,
+        outputText: nil,
+        startedAt: base,
+        completedAt: nil
+    )
     VStack(alignment: .leading, spacing: 12) {
-        ToolCallGroupView(toolCalls: [
-            ToolCallState(
-                toolCallId: "d1",
-                name: "read_file",
-                title: "Read File",
-                kind: "read",
-                status: .completed,
-                outputText: nil,
-                startedAt: base,
-                completedAt: base.addingTimeInterval(0.3)
-            ),
-            ToolCallState(
-                toolCallId: "d2",
-                name: "run_command",
-                title: "Run Command",
-                kind: "execute",
-                status: .completed,
-                outputText: nil,
-                startedAt: base.addingTimeInterval(0.3),
-                completedAt: base.addingTimeInterval(0.8)
-            )
-        ])
+        ToolCallGroupView(toolCalls: [readCall, commandCall])
+        VStack(alignment: .leading, spacing: 6) {
+            ToolCallCardView(toolCall: readCall, timestamp: nil)
+            ToolCallCardView(toolCall: commandCall, timestamp: nil)
+            ToolCallCardView(toolCall: runningCall, timestamp: nil)
+        }
+        .padding(.leading, 8)
         ToolCallGroupView(toolCalls: [
             ToolCallState(
                 toolCallId: "d3",
@@ -2249,18 +2274,6 @@ private struct ToolCallImageThumbnailsPreview: View {
                 outputText: nil,
                 startedAt: base,
                 completedAt: base.addingTimeInterval(85.2)
-            )
-        ])
-        ToolCallGroupView(toolCalls: [
-            ToolCallState(
-                toolCallId: "d4",
-                name: "run_command",
-                title: "Still Running",
-                kind: "execute",
-                status: .inProgress,
-                outputText: nil,
-                startedAt: base,
-                completedAt: nil
             )
         ])
     }
