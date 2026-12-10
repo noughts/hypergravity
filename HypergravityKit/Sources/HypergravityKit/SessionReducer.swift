@@ -742,9 +742,15 @@ nonisolated func resolveDefaultAgyExecutablePath() throws -> String {
     return path
 }
 
-/// agy の ACP サーバー起動引数。権限確認のスキップは ACP のモードに無く、起動フラグでしか指定できない
+/// agy の ACP サーバー起動引数。
+/// - `--process-per-session` でセッションごとにワーカープロセスを分離し、別リポジトリのワークスペースやルールが混入しないようにする
+/// - 権限確認のスキップは ACP のモードに無く、起動フラグでしか指定できない
 nonisolated func agyACPArguments(skipPermissions: Bool) -> [String] {
-    skipPermissions ? ["acp", "--dangerously-skip-permissions"] : ["acp"]
+    var args = ["acp", "--process-per-session"]
+    if skipPermissions {
+        args.append("--dangerously-skip-permissions")
+    }
+    return args
 }
 
 nonisolated func visibleConfigOptions(
