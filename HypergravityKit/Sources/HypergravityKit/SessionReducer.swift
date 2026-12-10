@@ -462,29 +462,45 @@ nonisolated func applySessionUpdate(
         timeline.append(.agentThought(id: "thought-\(timeline.count)", text: chunk, timestamp: receivedAt))
 
     case .toolCall(let incoming), .toolCallUpdate(let incoming):
-        if let index = timeline.firstIndex(where: { item in
+        let existingIndex = timeline.firstIndex { item in
             if case .toolCall(let existing, _) = item {
                 return existing.toolCallId == incoming.toolCallId
             }
             return false
-        }) {
-            if case .toolCall(let existing, let existingTimestamp) = timeline[index] {
-                let merged = ToolCallState(
-                    toolCallId: incoming.toolCallId,
-                    name: incoming.name.isEmpty ? existing.name : incoming.name,
-                    title: incoming.title.isEmpty ? existing.title : incoming.title,
-                    kind: incoming.kind ?? existing.kind,
-                    status: incoming.status,
-                    locations: incoming.locations.isEmpty ? existing.locations : incoming.locations,
-                    diffs: incoming.diffs.isEmpty ? existing.diffs : incoming.diffs,
-                    images: incoming.images.isEmpty ? existing.images : incoming.images,
-                    rawInput: incoming.rawInput ?? existing.rawInput,
-                    outputText: incoming.outputText ?? existing.outputText
-                )
-                timeline[index] = .toolCall(merged, timestamp: existingTimestamp ?? receivedAt)
-            }
+        }
+        let existing: ToolCallState?
+        let existingTimestamp: Date?
+        if let existingIndex, case .toolCall(let call, let timestamp) = timeline[existingIndex] {
+            existing = call
+            existingTimestamp = timestamp
         } else {
-            timeline.append(.toolCall(incoming, timestamp: receivedAt))
+            existing = nil
+            existingTimestamp = nil
+        }
+
+        let startedAt = existing?.startedAt ?? incoming.startedAt ?? receivedAt
+        let completedAt: Date? = incoming.status.isActive
+            ? nil
+            : (existing?.completedAt ?? incoming.completedAt ?? receivedAt)
+        let merged = ToolCallState(
+            toolCallId: incoming.toolCallId,
+            name: incoming.name.isEmpty ? (existing?.name ?? "") : incoming.name,
+            title: incoming.title.isEmpty ? (existing?.title ?? "") : incoming.title,
+            kind: incoming.kind ?? existing?.kind,
+            status: incoming.status,
+            locations: incoming.locations.isEmpty ? (existing?.locations ?? []) : incoming.locations,
+            diffs: incoming.diffs.isEmpty ? (existing?.diffs ?? []) : incoming.diffs,
+            images: incoming.images.isEmpty ? (existing?.images ?? []) : incoming.images,
+            rawInput: incoming.rawInput ?? existing?.rawInput,
+            outputText: incoming.outputText ?? existing?.outputText,
+            startedAt: startedAt,
+            completedAt: completedAt
+        )
+        let item = TimelineItem.toolCall(merged, timestamp: existingTimestamp ?? receivedAt)
+        if let existingIndex {
+            timeline[existingIndex] = item
+        } else {
+            timeline.append(item)
         }
 
     case .configOptionUpdate(let options):
@@ -1341,7 +1357,7 @@ nonisolated func summarizeToolCallGroup(
 
     let segments: [ToolCallSummarySegment] = ToolCallSummaryCategory.allCases.compactMap { category in
         guard let calls = grouped[category], !calls.isEmpty else { return nil }
-        let isActive = calls.contains { $0.status == .inProgress || $0.status == .pending }
+        let isActive = calls.contains { $0.status.isActive }
         let text = formatSummaryText(category: category, calls: calls, isActive: isActive, locale: locale)
         return ToolCallSummarySegment(
             id: "\(category)",
@@ -1354,6 +1370,42 @@ nonisolated func summarizeToolCallGroup(
     let active = segments.filter(\.isActive)
     let inactive = segments.filter { !$0.isActive }
     return active + inactive
+}
+
+nonisolated func toolCallGroupDuration(_ toolCalls: [ToolCallState]) -> TimeInterval? {
+    var earliestStart: Date?
+    var latestEnd: Date?
+    for call in toolCalls {
+        if call.status.isActive {
+            return nil
+        }
+        if let startedAt = call.startedAt, earliestStart.map({ startedAt < $0 }) ?? true {
+            earliestStart = startedAt
+        }
+        if let completedAt = call.completedAt, latestEnd.map({ completedAt > $0 }) ?? true {
+            latestEnd = completedAt
+        }
+    }
+    guard let earliestStart, let latestEnd else { return nil }
+    let duration = latestEnd.timeIntervalSince(earliestStart)
+    return duration > 0 ? duration : nil
+}
+
+nonisolated func formatToolCallDuration(_ seconds: TimeInterval) -> String {
+    let clamped = max(0, seconds)
+    let roundedTenths = Int((clamped * 10).rounded())
+    if roundedTenths < 600 {
+        return "\(roundedTenths / 10).\(roundedTenths % 10)s"
+    }
+    let totalSeconds = Int(clamped.rounded())
+    if totalSeconds < 3600 {
+        let minutes = totalSeconds / 60
+        let remainingSeconds = totalSeconds % 60
+        return remainingSeconds == 0 ? "\(minutes)m" : "\(minutes)m \(remainingSeconds)s"
+    }
+    let hours = totalSeconds / 3600
+    let remainingMinutes = (totalSeconds % 3600) / 60
+    return remainingMinutes == 0 ? "\(hours)h" : "\(hours)h \(remainingMinutes)m"
 }
 
 private nonisolated func localized(_ resource: LocalizedStringResource, locale: Locale) -> String {
