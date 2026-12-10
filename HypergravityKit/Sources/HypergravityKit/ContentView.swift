@@ -10,13 +10,11 @@ struct ContentView: View {
 
     @Bindable var store: HypergravityStore
     @FocusState private var isComposerFocused: Bool
-    @State private var isImageDropTargeted = false
     @State private var isShowingMCPServers = false
     /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は isShowingMCPServers と store の activeSession から導出する
     @State private var multiSelection: Set<SidebarSelection> = []
     @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
     @State private var isArchivedExpanded = false
-    @State private var keyDownMonitor: Any?
     @State private var prRefreshTrigger = 0
 
     private var shouldPollPullRequests: Bool {
@@ -143,12 +141,6 @@ struct ContentView: View {
             guard shouldPollPullRequests else { return }
             prRefreshTrigger += 1
             Task { await store.refreshQuotaUsage() }
-        }
-        .onAppear {
-            installPasteMonitor()
-        }
-        .onDisappear {
-            removePasteMonitor()
         }
     }
 
@@ -516,9 +508,11 @@ struct ContentView: View {
                         .padding(.vertical, 8)
                 }
                 Divider()
-                composerArea(
+                ComposerAreaView(
+                    store: store,
                     isRunning: session.isRunning,
-                    errorMessage: store.activeErrorMessage
+                    errorMessage: store.activeErrorMessage,
+                    isFocused: $isComposerFocused
                 )
             } else {
                 newSessionView
@@ -590,9 +584,11 @@ struct ContentView: View {
 
             Divider()
 
-            composerArea(
+            ComposerAreaView(
+                store: store,
                 isRunning: false,
-                errorMessage: store.activeErrorMessage
+                errorMessage: store.activeErrorMessage,
+                isFocused: $isComposerFocused
             )
         }
         .task(id: store.isConnected) {
@@ -704,10 +700,36 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func composerArea(
-        isRunning: Bool,
-        errorMessage: String?
-    ) -> some View {
+    private var isReady: Bool {
+        store.isConnected
+    }
+}
+
+/// 入力欄だけを独立した View に分離し、`composerText` の更新で
+/// `ContentView`（タイムライン・サイドバー・セッションレール）全体が再評価されるのを防ぐ。
+private struct ComposerAreaView: View {
+    @Bindable var store: HypergravityStore
+    let isRunning: Bool
+    let errorMessage: String?
+    var isFocused: FocusState<Bool>.Binding
+
+    @State private var isImageDropTargeted = false
+    @State private var keyDownMonitor: Any?
+
+    private var canSend: Bool {
+        canSendPrompt(
+            isReady: store.isConnected,
+            text: store.composerText,
+            images: store.supportsImagePrompt ? store.composerImages : []
+        )
+    }
+
+    var body: some View {
+        let filteredCommands = store.filteredSlashCommands
+        let placeholderKey: LocalizedStringKey = store.supportsImagePrompt
+            ? "Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)"
+            : "Ask anything... (⏎ to send, ⇧⏎ for newline)"
+
         VStack(alignment: .leading, spacing: 8) {
             if let errorMessage {
                 Text(errorMessage)
@@ -716,10 +738,10 @@ struct ContentView: View {
                     .lineLimit(2)
             }
 
-            if !store.filteredSlashCommands.isEmpty {
+            if !filteredCommands.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(store.filteredSlashCommands) { cmd in
+                        ForEach(filteredCommands) { cmd in
                             Button {
                                 store.applySlashCommand(cmd)
                             } label: {
@@ -745,7 +767,10 @@ struct ContentView: View {
             }
 
             if !store.composerImages.isEmpty {
-                composerImagesStrip
+                ComposerImagesStripView(
+                    images: store.composerImages,
+                    onRemove: { store.removeComposerImage(id: $0) }
+                )
             }
 
             HStack(alignment: .bottom, spacing: 8) {
@@ -764,23 +789,19 @@ struct ContentView: View {
                     .help("Attach Images (or paste / drag & drop)")
                 }
 
-                let placeholderKey: LocalizedStringKey = store.supportsImagePrompt
-                    ? "Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)"
-                    : "Ask anything... (⏎ to send, ⇧⏎ for newline)"
-
                 ZStack(alignment: .topLeading) {
-                    if store.composerText.isEmpty {
-                        Text(placeholderKey)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .allowsHitTesting(false)
-                    }
+                    Text(placeholderKey)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .allowsHitTesting(false)
+                        .opacity(store.composerText.isEmpty ? 1 : 0)
+
                     TextField("", text: $store.composerText, axis: .vertical)
                         .labelsHidden()
                         .textFieldStyle(.plain)
                         .lineLimit(1...8)
-                        .focused($isComposerFocused)
+                        .focused(isFocused)
                         .accessibilityLabel(Text(placeholderKey))
                         .onSubmit {
                             if !isRunning && canSend {
@@ -837,43 +858,11 @@ struct ContentView: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $isImageDropTargeted) { providers in
             store.handleDroppedImageProviders(providers)
         }
-    }
-
-    private var composerImagesStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(store.composerImages) { image in
-                    ZStack(alignment: .topTrailing) {
-                        if let nsImage = NSImage(data: image.data) {
-                            Image(nsImage: nsImage)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 64, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
-                                )
-                        }
-
-                        Button {
-                            store.removeComposerImage(id: image.id)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.title2)
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, .black.opacity(0.75))
-                        }
-                        .buttonStyle(.plain)
-                        .offset(x: 4, y: -4)
-                        .accessibilityLabel("Remove Image")
-                        .help("Remove Image")
-                    }
-                    .padding(.top, 4)
-                    .padding(.trailing, 4)
-                    .help(image.filename ?? String(localized: "Attached Image"))
-                }
-            }
+        .onAppear {
+            installPasteMonitor()
+        }
+        .onDisappear {
+            removePasteMonitor()
         }
     }
 
@@ -883,7 +872,7 @@ struct ContentView: View {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             guard flags == .command,
                   event.charactersIgnoringModifiers?.lowercased() == "v",
-                  isComposerFocused,
+                  isFocused.wrappedValue,
                   store.supportsImagePrompt else {
                 return event
             }
@@ -900,17 +889,63 @@ struct ContentView: View {
             keyDownMonitor = nil
         }
     }
+}
 
-    private var isReady: Bool {
-        store.isConnected
+private struct ComposerImagesStripView: View {
+    let images: [ACPImageContent]
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(images) { image in
+                    ComposerImageThumbnailView(image: image) {
+                        onRemove(image.id)
+                    }
+                }
+            }
+        }
     }
+}
 
-    private var canSend: Bool {
-        canSendPrompt(
-            isReady: isReady,
-            text: store.composerText,
-            images: store.supportsImagePrompt ? store.composerImages : []
-        )
+private struct ComposerImageThumbnailView: View {
+    let image: ACPImageContent
+    let onRemove: () -> Void
+    @State private var nsImage: NSImage?
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            if let nsImage {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                    )
+            }
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title2)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.75))
+            }
+            .buttonStyle(.plain)
+            .offset(x: 4, y: -4)
+            .accessibilityLabel("Remove Image")
+            .help("Remove Image")
+        }
+        .padding(.top, 4)
+        .padding(.trailing, 4)
+        .help(image.filename ?? String(localized: "Attached Image"))
+        .onAppear {
+            if nsImage == nil {
+                nsImage = NSImage(data: image.data)
+            }
+        }
     }
 }
 
