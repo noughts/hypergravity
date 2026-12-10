@@ -15,10 +15,8 @@ struct ConversationStorageView: View {
     @State private var isExecutingAction = false
     @State private var pendingPreview: ConversationActionPreview?
     @State private var isShowingRestoreByIDSheet = false
-    @State private var restoreByIDInput = ""
     @State private var statusMessage: String?
     @State private var errorMessage: String?
-    @State private var reloadToken = 0
 
     private let autoLoad: Bool
 
@@ -84,26 +82,26 @@ struct ConversationStorageView: View {
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
             }
         }
-        .task(id: "\(sortOrder.rawValue)-\(reloadToken)") {
+        .task(id: sortOrder) {
             guard autoLoad else { return }
             await reload()
         }
-        .sheet(item: previewSheetBinding) { item in
+        .sheet(item: $pendingPreview) { preview in
             ConversationActionPreviewSheet(
-                preview: item.preview,
+                preview: preview,
                 isExecuting: isExecutingAction,
                 onCancel: {
                     guard !isExecutingAction else { return }
                     pendingPreview = nil
                 },
                 onConfirm: {
-                    Task { await executeConfirmedPreview(item.preview) }
+                    Task { await executeConfirmedPreview(preview) }
                 }
             )
+            .interactiveDismissDisabled(isExecutingAction)
         }
         .sheet(isPresented: $isShowingRestoreByIDSheet) {
             RestoreBackupByIDSheet(
-                conversationID: $restoreByIDInput,
                 isSubmitting: isPreparingAction,
                 onCancel: {
                     isShowingRestoreByIDSheet = false
@@ -114,17 +112,6 @@ struct ConversationStorageView: View {
                 }
             )
         }
-    }
-
-    private var previewSheetBinding: Binding<IdentifiablePreview?> {
-        Binding(
-            get: { pendingPreview.map(IdentifiablePreview.init) },
-            set: { newValue in
-                if newValue == nil, !isExecutingAction {
-                    pendingPreview = nil
-                }
-            }
-        )
     }
 
     // MARK: - Header
@@ -164,7 +151,7 @@ struct ConversationStorageView: View {
             .help("Preview idle conversations eligible for compaction")
 
             Button {
-                reloadToken += 1
+                Task { await reload() }
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
@@ -175,7 +162,6 @@ struct ConversationStorageView: View {
 
             Menu {
                 Button {
-                    restoreByIDInput = ""
                     isShowingRestoreByIDSheet = true
                 } label: {
                     Label("Restore Backup by ID", systemImage: "arrow.uturn.backward")
@@ -289,41 +275,19 @@ struct ConversationStorageView: View {
                         .foregroundStyle(.secondary)
 
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                        GridRow {
-                            Text("Older than")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                TextField("e.g. 30d, 2w, 24h", text: $cleanFilter.olderThan)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(maxWidth: 180)
-                                ForEach(["7d", "30d", "90d"], id: \.self) { preset in
-                                    Button(preset) {
-                                        cleanFilter.olderThan = preset
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-                            }
-                        }
+                        criteriaRow(
+                            title: "Older than",
+                            placeholder: "e.g. 30d, 2w, 24h",
+                            text: $cleanFilter.olderThan,
+                            presets: ["7d", "30d", "90d"]
+                        )
 
-                        GridRow {
-                            Text("Min size")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                TextField("e.g. 50MB, 1GB", text: $cleanFilter.minSize)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(maxWidth: 180)
-                                ForEach(["10MB", "50MB", "100MB"], id: \.self) { preset in
-                                    Button(preset) {
-                                        cleanFilter.minSize = preset
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-                            }
-                        }
+                        criteriaRow(
+                            title: "Min size",
+                            placeholder: "e.g. 50MB, 1GB",
+                            text: $cleanFilter.minSize,
+                            presets: ["10MB", "50MB", "100MB"]
+                        )
 
                         GridRow {
                             Text("Keep recent")
@@ -436,31 +400,59 @@ struct ConversationStorageView: View {
             )
             .frame(maxWidth: .infinity)
             .padding(.vertical, 48)
-        } else if filteredConversations.isEmpty {
-            ContentUnavailableView.search(text: searchText)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 48)
         } else {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(filteredConversations.enumerated()), id: \.element.id) { index, item in
-                    conversationRow(item)
-                    if index < filteredConversations.count - 1 {
-                        Divider()
-                            .padding(.leading, 14)
+            let conversations = filteredConversations
+            let currentBackupIds = backupIds
+            if conversations.isEmpty {
+                ContentUnavailableView.search(text: searchText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(conversations) { item in
+                        conversationRow(item, hasBackup: currentBackupIds.contains(item.id.lowercased()))
+                        if item.id != conversations.last?.id {
+                            Divider()
+                                .padding(.leading, 14)
+                        }
                     }
                 }
+                .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+                )
             }
-            .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
-            )
         }
     }
 
-    private func conversationRow(_ item: SavedConversationItem) -> some View {
-        let hasBackup = backupIds.contains(item.id.lowercased())
-        return HStack(alignment: .center, spacing: 12) {
+    private func criteriaRow(
+        title: LocalizedStringKey,
+        placeholder: LocalizedStringKey,
+        text: Binding<String>,
+        presets: [String]
+    ) -> some View {
+        GridRow {
+            Text(title)
+                .font(.body)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                TextField(placeholder, text: text)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 180)
+                ForEach(presets, id: \.self) { preset in
+                    Button(preset) {
+                        text.wrappedValue = preset
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func conversationRow(_ item: SavedConversationItem, hasBackup: Bool) -> some View {
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     if item.isUntitled {
@@ -616,18 +608,14 @@ struct ConversationStorageView: View {
 
     // MARK: - Actions
 
-    private func reload() async {
+    private func reload(agyPath: String? = nil) async {
         isLoading = true
         defer { isLoading = false }
 
-        guard let agyPath = try? resolveDefaultAgyExecutablePath() else {
-            errorMessage = ConversationStorageError.executableNotFound.localizedDescription
-            return
-        }
-
         do {
-            async let fetchedSnapshot = fetchConversationStorage(executablePath: agyPath, sort: sortOrder)
-            async let fetchedBackupInfo = fetchPrecompactBackupInfo(executablePath: agyPath)
+            let executablePath = try agyPath ?? resolveDefaultAgyExecutablePath()
+            async let fetchedSnapshot = fetchConversationStorage(executablePath: executablePath, sort: sortOrder)
+            async let fetchedBackupInfo = fetchPrecompactBackupInfo(executablePath: executablePath)
             snapshot = try await fetchedSnapshot
             backupInfo = await fetchedBackupInfo
             errorMessage = nil
@@ -641,14 +629,9 @@ struct ConversationStorageView: View {
         errorMessage = nil
         defer { isPreparingAction = false }
 
-        guard let agyPath = try? resolveDefaultAgyExecutablePath() else {
-            errorMessage = ConversationStorageError.executableNotFound.localizedDescription
-            return
-        }
-
         do {
-            let preview = try await previewConversationStorageAction(action, executablePath: agyPath)
-            pendingPreview = preview
+            let agyPath = try resolveDefaultAgyExecutablePath()
+            pendingPreview = try await previewConversationStorageAction(action, executablePath: agyPath)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -658,16 +641,11 @@ struct ConversationStorageView: View {
         isExecutingAction = true
         defer { isExecutingAction = false }
 
-        guard let agyPath = try? resolveDefaultAgyExecutablePath() else {
-            errorMessage = ConversationStorageError.executableNotFound.localizedDescription
-            pendingPreview = nil
-            return
-        }
-
         do {
-            let result = try await executeConversationStorageAction(preview.action, executablePath: agyPath)
+            let agyPath = try resolveDefaultAgyExecutablePath()
+            let output = try await executeConversationStorageAction(preview.action, executablePath: agyPath)
             pendingPreview = nil
-            statusMessage = result.output.isEmpty ? String(localized: "Completed successfully.") : result.output
+            statusMessage = output.isEmpty ? String(localized: "Completed successfully.") : output
             errorMessage = nil
 
             let deletedIds: Set<String>
@@ -677,8 +655,9 @@ struct ConversationStorageView: View {
                 deletedIds = []
             }
 
-            await reload()
-            await onStorageDidChange(deletedIds)
+            async let reloadTask: Void = reload(agyPath: agyPath)
+            async let syncTask: Void = onStorageDidChange(deletedIds)
+            _ = await (reloadTask, syncTask)
         } catch {
             pendingPreview = nil
             errorMessage = error.localizedDescription
@@ -687,11 +666,6 @@ struct ConversationStorageView: View {
 }
 
 // MARK: - Preview Confirmation Sheet
-
-private struct IdentifiablePreview: Identifiable {
-    let id = UUID()
-    let preview: ConversationActionPreview
-}
 
 struct ConversationActionPreviewSheet: View {
     let preview: ConversationActionPreview
@@ -844,16 +818,10 @@ struct ConversationActionPreviewSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: onCancel)
                     .disabled(isExecuting)
-                if preview.action.isDestructive {
-                    Button(confirmButtonTitle, role: .destructive, action: onConfirm)
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .disabled(!preview.hasMatches || isExecuting)
-                } else {
-                    Button(confirmButtonTitle, action: onConfirm)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!preview.hasMatches || isExecuting)
-                }
+                Button(confirmButtonTitle, role: preview.action.isDestructive ? .destructive : nil, action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .tint(preview.action.isDestructive ? .red : nil)
+                    .disabled(!preview.hasMatches || isExecuting)
             }
         }
         .padding(20)
@@ -862,7 +830,7 @@ struct ConversationActionPreviewSheet: View {
 }
 
 private struct RestoreBackupByIDSheet: View {
-    @Binding var conversationID: String
+    @State private var conversationID = ""
     let isSubmitting: Bool
     let onCancel: () -> Void
     let onPreview: (String) -> Void

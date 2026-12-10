@@ -86,7 +86,8 @@ nonisolated struct ConversationActionPreviewItem: Identifiable, Equatable, Senda
 }
 
 /// `--dry-run` の実行結果プレビュー。
-nonisolated struct ConversationActionPreview: Equatable, Sendable {
+nonisolated struct ConversationActionPreview: Identifiable, Equatable, Sendable {
+    let id = UUID()
     let action: ConversationStorageAction
     let summaryLine: String
     let matchedCount: Int
@@ -95,24 +96,16 @@ nonisolated struct ConversationActionPreview: Equatable, Sendable {
     let notes: [String]
     let rawOutput: String
     let hasMatches: Bool
-}
 
-/// 変更系コマンドの実行結果。
-nonisolated struct ConversationActionResult: Equatable, Sendable {
-    let output: String
-}
-
-nonisolated enum ConversationStorageError: LocalizedError, Equatable, Sendable {
-    case executableNotFound
-    case commandFailed(status: Int32, message: String)
-
-    var errorDescription: String? {
-        switch self {
-        case .executableNotFound:
-            return String(localized: "Antigravity CLI (agy) was not found.")
-        case .commandFailed(_, let message):
-            return message.isEmpty ? String(localized: "agy command failed.") : message
-        }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.action == rhs.action
+            && lhs.summaryLine == rhs.summaryLine
+            && lhs.matchedCount == rhs.matchedCount
+            && lhs.matchedSizeText == rhs.matchedSizeText
+            && lhs.items == rhs.items
+            && lhs.notes == rhs.notes
+            && lhs.rawOutput == rhs.rawOutput
+            && lhs.hasMatches == rhs.hasMatches
     }
 }
 
@@ -246,11 +239,10 @@ nonisolated func parseConversationActionPreview(
         }
 
         if let layout = tableColumns {
-            if rawLine.hasPrefix("  ") || rawLine.hasPrefix("\t") {
-                if let item = parsePreviewTableRow(trimmed, layout: layout) {
-                    items.append(item)
-                    continue
-                }
+            if (rawLine.hasPrefix("  ") || rawLine.hasPrefix("\t")),
+               let item = parsePreviewTableRow(trimmed, layout: layout) {
+                items.append(item)
+                continue
             }
             tableColumns = nil
         }
@@ -283,12 +275,13 @@ nonisolated func parseConversationActionPreview(
     )
 }
 
+private nonisolated let conversationUUIDRegex = try? NSRegularExpression(
+    pattern: #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"#
+)
+
 /// テキストに含まれる UUID 形式の会話 ID をすべて抽出する。
 nonisolated func extractConversationIDs(from text: String) -> Set<String> {
-    let pattern = #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"#
-    guard let regex = try? NSRegularExpression(pattern: pattern) else {
-        return []
-    }
+    guard let regex = conversationUUIDRegex else { return [] }
     let range = NSRange(text.startIndex..<text.endIndex, in: text)
     var ids: Set<String> = []
     for match in regex.matches(in: text, range: range) {
@@ -306,11 +299,10 @@ nonisolated func filteredSavedConversations(
 ) -> [SavedConversationItem] {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return items }
-    let lowered = trimmed.lowercased()
     return items.filter { item in
-        item.title.lowercased().contains(lowered)
-            || item.id.lowercased().contains(lowered)
-            || item.status.lowercased().contains(lowered)
+        item.title.localizedCaseInsensitiveContains(trimmed)
+            || item.id.localizedCaseInsensitiveContains(trimmed)
+            || item.status.localizedCaseInsensitiveContains(trimmed)
     }
 }
 
@@ -359,21 +351,30 @@ nonisolated func splitTabwriterColumns(_ line: String, maxColumns: Int) -> [Stri
 
 // MARK: - Side-Effecting CLI Wrappers
 
+/// 副作用: `agy conversations` サブコマンドを実行し、非ゼロ終了時は `ACPClientError.processTerminated` を投げる。
+private nonisolated func runAgyConversations(
+    _ arguments: [String],
+    executablePath: String
+) async throws -> ProcessOutput {
+    let output = try await runProcess(executablePath: executablePath, arguments: arguments)
+    guard output.status == 0 else {
+        throw ACPClientError.processTerminated(
+            code: output.status,
+            stderr: preferredProcessErrorMessage(output)
+        )
+    }
+    return output
+}
+
 /// 副作用: `agy conversations list --limit 0 --sort <sort>` を実行して保存済み会話一覧を取得する。
 nonisolated func fetchConversationStorage(
     executablePath: String,
     sort: ConversationSortOrder
 ) async throws -> ConversationStorageSnapshot {
-    let output = try await runProcess(
-        executablePath: executablePath,
-        arguments: agyConversationsListArguments(sort: sort, limit: 0)
+    let output = try await runAgyConversations(
+        agyConversationsListArguments(sort: sort, limit: 0),
+        executablePath: executablePath
     )
-    guard output.status == 0 else {
-        throw ConversationStorageError.commandFailed(
-            status: output.status,
-            message: preferredProcessErrorMessage(output)
-        )
-    }
     return parseConversationStorageList(from: output.stdout)
 }
 
@@ -382,39 +383,26 @@ nonisolated func previewConversationStorageAction(
     _ action: ConversationStorageAction,
     executablePath: String
 ) async throws -> ConversationActionPreview {
-    let output = try await runProcess(
-        executablePath: executablePath,
-        arguments: agyConversationsActionArguments(for: action, dryRun: true)
+    let output = try await runAgyConversations(
+        agyConversationsActionArguments(for: action, dryRun: true),
+        executablePath: executablePath
     )
-    guard output.status == 0 else {
-        throw ConversationStorageError.commandFailed(
-            status: output.status,
-            message: preferredProcessErrorMessage(output)
-        )
-    }
     return parseConversationActionPreview(from: output.stdout, action: action)
 }
 
-/// 副作用: 変更系コマンドに `--yes` を付けて実行する。
+/// 副作用: 変更系コマンドに `--yes` を付けて実行し、コマンド出力を返す。
 nonisolated func executeConversationStorageAction(
     _ action: ConversationStorageAction,
     executablePath: String
-) async throws -> ConversationActionResult {
-    let output = try await runProcess(
-        executablePath: executablePath,
-        arguments: agyConversationsActionArguments(for: action, dryRun: false)
+) async throws -> String {
+    let output = try await runAgyConversations(
+        agyConversationsActionArguments(for: action, dryRun: false),
+        executablePath: executablePath
     )
-    guard output.status == 0 else {
-        throw ConversationStorageError.commandFailed(
-            status: output.status,
-            message: preferredProcessErrorMessage(output)
-        )
-    }
-    let combined = [output.stdout, output.stderr]
+    return [output.stdout, output.stderr]
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
         .joined(separator: "\n")
-    return ConversationActionResult(output: combined)
 }
 
 /// 副作用: `agy conversations compact --delete-backups --dry-run` を実行して現在のバックアップ状況を確認する。
@@ -443,16 +431,13 @@ private nonisolated func parseSavedConversationsHeader(_ line: String) -> (count
 }
 
 private nonisolated func isListTableHeader(_ line: String) -> Bool {
+    guard line.hasPrefix("ID") else { return false }
     let columns = splitTabwriterColumns(line, maxColumns: 5)
-    return columns.count == 5
-        && columns[0] == "ID"
-        && columns[1] == "SIZE"
-        && columns[2] == "MODIFIED"
-        && columns[3] == "STATUS"
-        && columns[4] == "TITLE"
+    return columns == ["ID", "SIZE", "MODIFIED", "STATUS", "TITLE"]
 }
 
 private nonisolated func parsePreviewTableHeader(_ line: String) -> PreviewTableLayout? {
+    guard line.hasPrefix("ID") else { return nil }
     let fiveCols = splitTabwriterColumns(line, maxColumns: 5)
     if fiveCols == ["ID", "SIZE", "MODIFIED", "ROLE", "TITLE"] {
         return .idSizeModifiedRoleTitle
@@ -468,28 +453,17 @@ private nonisolated func parsePreviewTableRow(
     _ line: String,
     layout: PreviewTableLayout
 ) -> ConversationActionPreviewItem? {
-    switch layout {
-    case .idSizeModifiedTitle:
-        let cols = splitTabwriterColumns(line, maxColumns: 4)
-        guard cols.count >= 3 else { return nil }
-        return ConversationActionPreviewItem(
-            id: cols[0],
-            sizeText: cols[1],
-            modifiedText: cols[2],
-            role: nil,
-            title: cols.count >= 4 ? cols[3] : ""
-        )
-    case .idSizeModifiedRoleTitle:
-        let cols = splitTabwriterColumns(line, maxColumns: 5)
-        guard cols.count >= 4 else { return nil }
-        return ConversationActionPreviewItem(
-            id: cols[0],
-            sizeText: cols[1],
-            modifiedText: cols[2],
-            role: cols[3],
-            title: cols.count >= 5 ? cols[4] : ""
-        )
-    }
+    let hasRole = layout == .idSizeModifiedRoleTitle
+    let cols = splitTabwriterColumns(line, maxColumns: hasRole ? 5 : 4)
+    let minColumns = hasRole ? 4 : 3
+    guard cols.count >= minColumns else { return nil }
+    return ConversationActionPreviewItem(
+        id: cols[0],
+        sizeText: cols[1],
+        modifiedText: cols[2],
+        role: hasRole ? cols[3] : nil,
+        title: cols.count > minColumns ? cols[minColumns] : ""
+    )
 }
 
 private nonisolated func parseMatchedSummaryLine(_ line: String) -> (count: Int, sizeText: String?)? {

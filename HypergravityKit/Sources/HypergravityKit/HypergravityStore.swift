@@ -869,11 +869,18 @@ final class HypergravityStore {
 
     /// `agy conversations clean / compact` 実行後に、削除された会話をローカル状態から取り除きサイドバー一覧を再同期する。
     func syncAfterConversationStorageChange(deletedIds: Set<String>) async {
-        for sessionId in deletedIds {
+        if !deletedIds.isEmpty {
             if supportsCloseSession, let client {
-                try? await client.closeSession(sessionId: sessionId)
+                let idsToClose = deletedIds.filter { loadedSessions[$0] != nil || activeSessionId == $0 }
+                await withTaskGroup(of: Void.self) { group in
+                    for sessionId in idsToClose {
+                        group.addTask {
+                            try? await client.closeSession(sessionId: sessionId)
+                        }
+                    }
+                }
             }
-            removeLocalSessionState(for: sessionId)
+            removeLocalSessionStates(for: deletedIds)
         }
         if client != nil {
             await refreshSessions()
@@ -881,19 +888,25 @@ final class HypergravityStore {
     }
 
     private func removeLocalSessionState(for sessionId: String) {
-        deletedSessionIds.insert(sessionId)
-        archivedSessionIds.remove(sessionId)
-        pendingSessionListIds.removeAll { $0 == sessionId }
-        activePromptTasks.removeValue(forKey: sessionId)?.cancel()
-        activePromptTokens.removeValue(forKey: sessionId)
-        autoFixTasks.removeValue(forKey: sessionId)?.cancel()
-        queuedPromptsBySession.removeValue(forKey: sessionId)
-        loadedSessions.removeValue(forKey: sessionId)
-        loadingSessionIds.remove(sessionId)
-        minConfigEventSequence.removeValue(forKey: sessionId)
-        removeSessionConfigValues(for: sessionId)
-        sessions.removeAll { $0.sessionId == sessionId }
-        if activeSessionId == sessionId {
+        removeLocalSessionStates(for: [sessionId])
+    }
+
+    private func removeLocalSessionStates(for sessionIds: Set<String>) {
+        for sessionId in sessionIds {
+            deletedSessionIds.insert(sessionId)
+            archivedSessionIds.remove(sessionId)
+            activePromptTasks.removeValue(forKey: sessionId)?.cancel()
+            activePromptTokens.removeValue(forKey: sessionId)
+            autoFixTasks.removeValue(forKey: sessionId)?.cancel()
+            queuedPromptsBySession.removeValue(forKey: sessionId)
+            loadedSessions.removeValue(forKey: sessionId)
+            loadingSessionIds.remove(sessionId)
+            minConfigEventSequence.removeValue(forKey: sessionId)
+            removeSessionConfigValues(for: sessionId)
+        }
+        pendingSessionListIds.removeAll { sessionIds.contains($0) }
+        sessions.removeAll { sessionIds.contains($0.sessionId) }
+        if let activeSessionId, sessionIds.contains(activeSessionId) {
             startNewSessionDraft()
         }
     }
