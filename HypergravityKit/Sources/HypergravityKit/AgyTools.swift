@@ -127,6 +127,27 @@ nonisolated struct AgySubagentInvocation: Identifiable, Equatable, Sendable {
     let model: String?
     let workspace: String?
     let status: ToolCallStatus
+    let outputText: String?
+
+    init(
+        id: String,
+        role: String,
+        typeName: String,
+        prompt: String,
+        model: String?,
+        workspace: String?,
+        status: ToolCallStatus,
+        outputText: String? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.typeName = typeName
+        self.prompt = prompt
+        self.model = model
+        self.workspace = workspace
+        self.status = status
+        self.outputText = outputText
+    }
 
     var displayName: String {
         let trimmedRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,7 +200,8 @@ nonisolated func agySubagentInvocation(of toolCall: ToolCallState) -> AgySubagen
         prompt: input["Prompt"]?.stringValue ?? "",
         model: input["Model"]?.stringValue,
         workspace: input["Workspace"]?.stringValue,
-        status: toolCall.status
+        status: toolCall.status,
+        outputText: toolCall.outputText
     )
 }
 

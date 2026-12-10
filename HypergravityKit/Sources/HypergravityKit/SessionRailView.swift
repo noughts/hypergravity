@@ -91,7 +91,10 @@ struct SessionRailView: View {
                 if !activeSubagents.isEmpty {
                     Divider()
 
-                    SessionSubagentsSection(subagents: activeSubagents)
+                    SessionSubagentsSection(
+                        sessionId: session.sessionId,
+                        subagents: activeSubagents
+                    )
                 }
 
                 Divider()
@@ -1043,6 +1046,7 @@ private func copyToPasteboard(_ text: String) {
 // MARK: - Subagents Section
 
 private struct SessionSubagentsSection: View {
+    let sessionId: String
     let subagents: [AgySubagentInvocation]
 
     var body: some View {
@@ -1060,35 +1064,384 @@ private struct SessionSubagentsSection: View {
                     .foregroundStyle(.secondary)
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(subagents) { subagent in
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "person.2")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16, alignment: .center)
-                            .padding(.top, 2)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(subagent.displayName)
-                                .font(.title3)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            if !subagent.detailLabel.isEmpty {
-                                Text(subagent.detailLabel)
-                                    .font(.body.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                        }
-                    }
-                    .help(subagent.prompt)
+                    SessionSubagentRow(
+                        sessionId: sessionId,
+                        subagent: subagent,
+                        allSubagents: subagents
+                    )
                 }
             }
         }
     }
+}
+
+private struct SessionSubagentRow: View {
+    let sessionId: String
+    let subagent: AgySubagentInvocation
+    let allSubagents: [AgySubagentInvocation]
+
+    @State private var isShowingPopover = false
+    @State private var isHovering = false
+
+    var body: some View {
+        Button {
+            isShowingPopover.toggle()
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "person.2")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, alignment: .center)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(subagent.displayName)
+                        .font(.title3)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if !subagent.detailLabel.isEmpty {
+                        Text(subagent.detailLabel)
+                            .font(.body.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 5)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovering || isShowingPopover ? Color.primary.opacity(0.06) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .help(subagent.prompt)
+        .popover(isPresented: $isShowingPopover, arrowEdge: .leading) {
+            SubagentActivityPopoverView(
+                sessionId: sessionId,
+                subagent: subagent,
+                allSubagents: allSubagents
+            )
+        }
+    }
+}
+
+struct SubagentActivityPopoverView: View {
+    let sessionId: String
+    let subagent: AgySubagentInvocation
+    let allSubagents: [AgySubagentInvocation]
+    var previewSnapshot: SubagentTranscriptSnapshot? = nil
+
+    @State private var snapshot: SubagentTranscriptSnapshot?
+    @State private var hasLoadedOnce = false
+    @Environment(\.locale) private var locale
+
+    private var displayedSnapshot: SubagentTranscriptSnapshot? {
+        previewSnapshot ?? snapshot
+    }
+
+    private var modelBadgeText: String? {
+        if let model = displayedSnapshot?.model, !model.isEmpty {
+            return model
+        }
+        return subagent.detailLabel.isEmpty ? nil : subagent.detailLabel
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(12)
+
+            Divider()
+
+            contentBody
+        }
+        .frame(width: 420, height: 420)
+        .task(id: subagent.id) {
+            guard previewSnapshot == nil else { return }
+            var resolvedURL: URL?
+            var lastStamp: SubagentTranscriptFileStamp?
+            while !Task.isCancelled {
+                let currentURL = resolvedURL
+                let currentStamp = lastStamp
+                let pollResult = await Task.detached(priority: .utility) { () -> (URL?, (snapshot: SubagentTranscriptSnapshot, stamp: SubagentTranscriptFileStamp)?) in
+                    let url = currentURL ?? resolveSubagentTranscriptURLFromDisk(
+                        for: subagent,
+                        among: allSubagents,
+                        parentSessionId: sessionId
+                    )
+                    guard let url else {
+                        return (nil, nil)
+                    }
+                    let updated = loadSubagentTranscriptSnapshotIfChanged(
+                        at: url,
+                        previousStamp: currentStamp
+                    )
+                    return (url, updated)
+                }.value
+
+                resolvedURL = pollResult.0
+                if let updated = pollResult.1 {
+                    snapshot = updated.snapshot
+                    lastStamp = updated.stamp
+                }
+                hasLoadedOnce = true
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(subagent.displayName)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 8)
+
+                if let count = displayedSnapshot?.totalStepCount, count > 0 {
+                    Text("\(count) steps")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let modelBadgeText {
+                Text(modelBadgeText)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                lastUpdatedRow(now: context.date)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func lastUpdatedRow(now: Date) -> some View {
+        HStack(spacing: 6) {
+            if let lastUpdatedAt = displayedSnapshot?.lastUpdatedAt {
+                let isStale = now.timeIntervalSince(lastUpdatedAt) >= 60
+                Circle()
+                    .fill(isStale ? Color.orange : Color.green)
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+
+                Text("Last updated \(formattedClockTime(lastUpdatedAt, locale: locale)) (\(subagentLastUpdatedRelativeText(since: lastUpdatedAt, now: now, locale: locale)))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(isStale ? .orange : .secondary)
+                    .lineLimit(1)
+            } else {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("Waiting for activity…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var contentBody: some View {
+        if let steps = displayedSnapshot?.steps, !steps.isEmpty {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(steps) { step in
+                            SubagentStepRow(step: step)
+                                .id(step.id)
+                        }
+                    }
+                    .padding(12)
+                }
+                .onAppear {
+                    if let lastID = steps.last?.id {
+                        proxy.scrollTo(lastID, anchor: .bottom)
+                    }
+                }
+                .onChange(of: steps.last?.id) { _, lastID in
+                    if let lastID {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            proxy.scrollTo(lastID, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+        } else {
+            VStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(placeholderMessage)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(16)
+        }
+    }
+
+    private var placeholderMessage: LocalizedStringKey {
+        if displayedSnapshot != nil {
+            return "Subagent started. Waiting for first step…"
+        }
+        return hasLoadedOnce ? "Waiting for subagent log…" : "Loading subagent log…"
+    }
+}
+
+private func formattedClockTime(_ date: Date, locale: Locale) -> String {
+    date.formatted(
+        Date.FormatStyle(locale: locale)
+            .hour(.twoDigits(amPM: .omitted))
+            .minute(.twoDigits)
+            .second(.twoDigits)
+    )
+}
+
+private struct SubagentStepRow: View {
+    let step: SubagentTranscriptStep
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let title = step.thinkingTitle {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                } else if !step.toolCalls.isEmpty {
+                    Text("Tool calls")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Response")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 6)
+
+                if let createdAt = step.createdAt {
+                    Text(formattedClockTime(createdAt, locale: locale))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if let body = step.thinkingBody {
+                Text(body)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !step.toolCalls.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(step.toolCalls) { call in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "wrench.and.screwdriver")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            Text(call.name)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.primary)
+                            if let detail = call.detail {
+                                Text(detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let message = step.message {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+    }
+}
+
+#Preview("Subagent Activity Popover") {
+    let now = Date()
+    let sampleInvocation = AgySubagentInvocation(
+        id: "sub-1",
+        role: "Codebase Researcher",
+        typeName: "research",
+        prompt: "Inspect SessionRailView and TimelineViews for subagent integration points.",
+        model: "inherit",
+        workspace: "inherit",
+        status: .completed
+    )
+    let sampleSnapshot = SubagentTranscriptSnapshot(
+        steps: [
+            SubagentTranscriptStep(
+                stepIndex: 1,
+                createdAt: now.addingTimeInterval(-34),
+                thinkingTitle: "Inspecting SessionRailView",
+                thinkingBody: "Looking at how SessionSubagentsSection renders active turn subagents and where to attach a popover.",
+                toolCalls: [
+                    SubagentToolCallSummary(id: "1-0", name: "read_file", detail: "SessionRailView.swift"),
+                    SubagentToolCallSummary(id: "1-1", name: "run_command", detail: "Search popover usage")
+                ],
+                message: nil
+            ),
+            SubagentTranscriptStep(
+                stepIndex: 4,
+                createdAt: now.addingTimeInterval(-8),
+                thinkingTitle: "Checking transcript format",
+                thinkingBody: "Verifying PLANNER_RESPONSE and GENERIC entries in transcript.jsonl.",
+                toolCalls: [
+                    SubagentToolCallSummary(id: "4-0", name: "read_file", detail: "SessionCost.swift")
+                ],
+                message: nil
+            )
+        ],
+        totalStepCount: 6,
+        lastUpdatedAt: now.addingTimeInterval(-8),
+        model: "gemini-4-neon-medium"
+    )
+    SubagentActivityPopoverView(
+        sessionId: "parent-session",
+        subagent: sampleInvocation,
+        allSubagents: [sampleInvocation],
+        previewSnapshot: sampleSnapshot
+    )
 }
 
 // MARK: - Previews
