@@ -222,7 +222,7 @@ struct ContentView: View {
                     .font(.title3)
                     .lineLimit(1)
                 if !session.cwd.isEmpty {
-                    Text(session.folderName)
+                    Text(store.workspaceDisplayName(for: session.cwd))
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
