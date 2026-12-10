@@ -587,10 +587,13 @@ nonisolated func resolveShellEnvironment(
     let marker = "__HYPERGRAVITY_ENV__"
     let command = "printf '%s' '\(marker)'; /usr/bin/env -0; printf '%s' '\(marker)'"
 
-    for flag in ["-ilc", "-lc"] {
+    // Foundation.Process は子プロセスを新しいプロセスグループで起動するため、
+    // interactive shell (-i) でジョブコントロールが有効だと SIGTTOU で停止してタイムアウトする。
+    // `+m` でジョブコントロールを無効にしてから -ilc を試し、非対応シェルは -lc にフォールバックする。
+    for arguments in [["+m", "-ilc", command], ["-lc", command]] {
         if let env = await runShellEnvironmentQuery(
             shellPath: shellPath,
-            arguments: [flag, command],
+            arguments: arguments,
             marker: marker,
             timeout: timeout
         ) {

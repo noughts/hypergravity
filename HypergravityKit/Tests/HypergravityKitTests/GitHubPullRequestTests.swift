@@ -312,7 +312,8 @@ struct GitHubPullRequestTests {
     }
 
     @MainActor
-    @Test func refreshSessionsPreservesPullRequestsForListedSessions() async {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    func refreshSessionsPreservesPullRequestsForListedSessions() async {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard resolveAgyExecutablePath(
