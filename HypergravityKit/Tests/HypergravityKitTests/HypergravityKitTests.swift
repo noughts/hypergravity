@@ -3250,15 +3250,20 @@ struct SessionRailTests {
             to: state,
             receivedAt: t0.addingTimeInterval(1.5)
         )
+        #expect(state.responseMetrics.averageTimeToFirstToken == 1.5)
+        #expect(state.responseMetrics.averageTokensPerSecond == nil)
+
+        // 2つ目のチャンクが到着すると進行中でも推測 TPS を算出する ("Answer" = 6 bytes -> 2 tokens / 1.0s = 2.0 tok/s)
         state = applySessionUpdate(
             .agentMessageChunk("Answer"),
             to: state,
             receivedAt: t0.addingTimeInterval(2.5)
         )
         #expect(state.responseMetrics.averageTimeToFirstToken == 1.5)
-        #expect(state.responseMetrics.averageTokensPerSecond == nil)
+        #expect(state.responseMetrics.averageTokensPerSecond == 2.0)
+        #expect(state.responseMetrics.isTokensPerSecondEstimated == true)
 
-        // ターン完了: generationDuration = 5.5 - 1.5 = 4.0s, outputTokens = 400 -> 100 tok/s
+        // ターン完了: 実測 usage が来たら確定値に切り替わる (generationDuration = 5.5 - 1.5 = 4.0s, outputTokens = 400 -> 100 tok/s)
         state = finishPromptMetrics(
             in: state,
             completedAt: t0.addingTimeInterval(5.5),
@@ -3267,6 +3272,7 @@ struct SessionRailTests {
         #expect(state.responseMetrics.responseCount == 1)
         #expect(state.responseMetrics.averageTimeToFirstToken == 1.5)
         #expect(state.responseMetrics.averageTokensPerSecond == 100.0)
+        #expect(state.responseMetrics.isTokensPerSecondEstimated == false)
 
         // 2ターン目: toolCall が最初のトークンになるケース
         let t1 = t0.addingTimeInterval(10.0)
@@ -3317,6 +3323,43 @@ struct SessionRailTests {
         #expect(formatTokensPerSecond(0) == "0.0 tok/s")
         #expect(formatTokensPerSecond(84.56) == "84.6 tok/s")
         #expect(formatTokensPerSecond(165.4) == "165.4 tok/s")
+        #expect(formatTokensPerSecond(42.34, isEstimated: true) == "~42.3 tok/s")
+    }
+
+    @Test func responseMetricsEstimatesTokensPerSecondFromThoughtChunksAndFallbacks() {
+        var state = SessionState(sessionId: "s-thought", cwd: "/repo")
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 1ターン目: 思考チャンクのみストリーミング中でも推測 TPS が表示される
+        state = beginPromptMetrics(in: state, sentAt: t0)
+        let chunk40Bytes = String(repeating: "a", count: 40) // 10 tokens
+        let chunk80Bytes = String(repeating: "b", count: 80) // 20 tokens
+        state = applySessionUpdate(.agentThoughtChunk(chunk40Bytes), to: state, receivedAt: t0.addingTimeInterval(2.0))
+        #expect(state.responseMetrics.averageTimeToFirstToken == 2.0)
+        #expect(state.responseMetrics.averageTokensPerSecond == nil)
+
+        // 2つ目の思考チャンクが 2 秒後に到着 -> 20 tokens / 2.0s = 10.0 tok/s
+        state = applySessionUpdate(.agentThoughtChunk(chunk80Bytes), to: state, receivedAt: t0.addingTimeInterval(4.0))
+        #expect(state.responseMetrics.averageTokensPerSecond == 10.0)
+        #expect(state.responseMetrics.latestTokensPerSecond == 10.0)
+        #expect(state.responseMetrics.isTokensPerSecondEstimated == true)
+
+        // usage なしで完了しても思考チャンク全体の推測トークン数でフォールバック (120 bytes -> 30 tokens / 3.0s = 10.0 tok/s)
+        state = finishPromptMetrics(in: state, completedAt: t0.addingTimeInterval(5.0), usage: nil)
+        #expect(state.responseMetrics.responseCount == 1)
+        #expect(state.responseMetrics.averageTokensPerSecond == 10.0)
+        #expect(state.responseMetrics.isTokensPerSecondEstimated == true)
+
+        // 2ターン目: outputTokens == 0 でも thoughtTokens > 0 なら実測値として採用
+        let t1 = t0.addingTimeInterval(10.0)
+        state = beginPromptMetrics(in: state, sentAt: t1)
+        state = applySessionUpdate(.agentThoughtChunk(chunk40Bytes), to: state, receivedAt: t1.addingTimeInterval(1.0))
+        state = finishPromptMetrics(
+            in: state,
+            completedAt: t1.addingTimeInterval(3.0),
+            usage: ACPPromptUsage(inputTokens: 500, outputTokens: 0, thoughtTokens: 60, totalTokens: 560)
+        )
+        #expect(state.responseMetrics.latestTokensPerSecond == 30.0)
     }
 
     @Test func windowNavigationTitleReflectsActiveSessionAndState() {

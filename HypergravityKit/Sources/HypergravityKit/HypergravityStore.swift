@@ -775,6 +775,7 @@ final class HypergravityStore {
                         text: trimmed,
                         images: imagesToSend
                     )
+                    flushPendingEvents()
                     if let current = self.loadedSessions[sessionId] {
                         self.loadedSessions[sessionId] = finishPromptMetrics(
                             in: current,
@@ -783,13 +784,13 @@ final class HypergravityStore {
                         )
                     }
                 } catch {
+                    flushPendingEvents()
                     if let current = self.loadedSessions[sessionId] {
                         self.loadedSessions[sessionId] = cancelPromptMetrics(in: current)
                     }
                     self.appendError(error.localizedDescription, for: sessionId)
                 }
 
-                flushPendingEvents()
                 if let current = self.loadedSessions[sessionId] {
                     self.loadedSessions[sessionId] = current.updating(
                         pendingPermissions: [],
