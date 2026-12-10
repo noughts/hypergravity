@@ -1248,19 +1248,16 @@ private struct WorktreeBaseBranchRow: View {
     // borderlessButton の Menu ラベルは環境のフォントを継承しないため、明示的に引き継ぐ。
     @Environment(\.font) private var font
 
+    private var effectiveBaseRef: String? {
+        selectedBaseRef ?? branches.defaultBranch?.refName
+    }
+
     private var currentLabel: String {
         if let selectedBaseRef {
             return branches.option(for: selectedBaseRef)?.displayName
                 ?? displayNameForGitRef(selectedBaseRef)
         }
         return branches.defaultBranch?.displayName ?? String(localized: "Default")
-    }
-
-    private var defaultOptionLabel: String {
-        if let defaultBranch = branches.defaultBranch {
-            return String(localized: "Default (\(defaultBranch.displayName))")
-        }
-        return String(localized: "Default")
     }
 
     var body: some View {
@@ -1280,23 +1277,13 @@ private struct WorktreeBaseBranchRow: View {
                     .truncationMode(.middle)
             } else {
                 Menu {
-                    Button {
-                        selectedBaseRef = nil
-                    } label: {
-                        if selectedBaseRef == nil {
-                            Label(defaultOptionLabel, systemImage: "checkmark")
-                        } else {
-                            Text(defaultOptionLabel)
-                        }
-                    }
-
                     if !branches.remoteBranches.isEmpty {
                         Section("Remote") {
                             ForEach(branches.remoteBranches) { branch in
                                 Button {
                                     selectedBaseRef = branch.refName
                                 } label: {
-                                    if selectedBaseRef == branch.refName {
+                                    if effectiveBaseRef == branch.refName {
                                         Label(branch.displayName, systemImage: "checkmark")
                                     } else {
                                         Text(branch.displayName)
@@ -1312,7 +1299,7 @@ private struct WorktreeBaseBranchRow: View {
                                 Button {
                                     selectedBaseRef = branch.refName
                                 } label: {
-                                    if selectedBaseRef == branch.refName {
+                                    if effectiveBaseRef == branch.refName {
                                         Label(branch.displayName, systemImage: "checkmark")
                                     } else {
                                         Text(branch.displayName)
