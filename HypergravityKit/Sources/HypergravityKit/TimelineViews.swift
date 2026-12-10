@@ -905,6 +905,10 @@ private struct ToolCallCardView: View {
                         }
                         if let action = agyTaskAction(of: toolCall) {
                             AgyTaskActionLabel(action: action)
+                        } else if let subagent = agySubagentInvocation(of: toolCall) {
+                            AgySubagentInvocationLabel(invocation: subagent)
+                        } else if let action = agySubagentManagementAction(of: toolCall) {
+                            AgySubagentManagementLabel(action: action)
                         } else {
                             Text(toolCall.displayTitle)
                                 .font(.title3.monospaced())
@@ -930,7 +934,17 @@ private struct ToolCallCardView: View {
 
             if isExpanded {
                 Divider()
-                if let inputText = toolCall.inputText {
+                if let subagent = agySubagentInvocation(of: toolCall), !subagent.prompt.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Prompt")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(subagent.prompt)
+                            .font(.body)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else if let inputText = toolCall.inputText {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Input")
                             .font(.callout.weight(.semibold))
@@ -990,6 +1004,82 @@ private struct ToolCallCardView: View {
         case .completed: return .green
         case .failed: return .red
         case .other: return .secondary
+        }
+    }
+}
+
+private struct AgySubagentInvocationLabel: View {
+    let invocation: AgySubagentInvocation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Label {
+                    Text(invocation.displayName)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } icon: {
+                    Image(systemName: "person.2")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.title3)
+                .foregroundStyle(.primary)
+
+                if !invocation.detailLabel.isEmpty {
+                    Text(invocation.detailLabel)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                }
+            }
+            if !invocation.prompt.isEmpty {
+                Text(invocation.prompt)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+    }
+}
+
+private struct AgySubagentManagementLabel: View {
+    let action: AgySubagentManagementAction
+
+    var body: some View {
+        Label {
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } icon: {
+            Image(systemName: symbolName)
+                .foregroundStyle(tint)
+        }
+        .font(.title3)
+    }
+
+    private var title: String {
+        switch action {
+        case .list: String(localized: "List subagents")
+        case .kill(let count): String(localized: "Stop \(count) subagents")
+        case .killAll: String(localized: "Stop all subagents")
+        }
+    }
+
+    private var symbolName: String {
+        switch action {
+        case .list: "list.bullet"
+        case .kill, .killAll: "stop.circle"
+        }
+    }
+
+    private var tint: Color {
+        switch action {
+        case .list: .secondary
+        case .kill, .killAll: .red
         }
     }
 }

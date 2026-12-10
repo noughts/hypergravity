@@ -148,4 +148,130 @@ struct AgyToolsTests {
             ChecklistStep(title: "B", status: .inProgress)
         ])
     }
+
+    @Test func invokeSubagentParsesAgyPayloadAndDetailLabel() throws {
+        let call = try #require(toolCall(fromUpdate: """
+        {"sessionUpdate":"tool_call","toolCallId":"call_sub_1","name":"invoke_subagent","status":"completed","kind":"other","title":"Run invoke_subagent","rawInput":{"TypeName":"research","Role":"Package Researcher","Prompt":"Check Package.swift","Model":"inherit","Workspace":"branch"}}
+        """))
+        let invocation = try #require(agySubagentInvocation(of: call))
+        #expect(invocation.id == "call_sub_1")
+        #expect(invocation.displayName == "Package Researcher")
+        #expect(invocation.detailLabel == "research · branch")
+        #expect(invocation.prompt == "Check Package.swift")
+        #expect(invocation.status == .completed)
+
+        let typeOnly = ToolCallState(
+            toolCallId: "call_sub_2",
+            name: "invoke_subagent",
+            title: "Run invoke_subagent",
+            kind: "other",
+            status: .completed,
+            rawInput: .object([
+                "TypeName": .string("self"),
+                "Model": .string("flash"),
+                "Workspace": .string("inherit")
+            ]),
+            outputText: nil
+        )
+        let fallback = try #require(agySubagentInvocation(of: typeOnly))
+        #expect(fallback.displayName == "self")
+        #expect(fallback.detailLabel == "self · flash")
+
+        let other = ToolCallState(
+            toolCallId: "call_other",
+            name: "read_file",
+            title: "Read",
+            kind: "read",
+            status: .completed,
+            rawInput: .object(["TypeName": .string("research"), "Role": .string("Ignored")]),
+            outputText: nil
+        )
+        #expect(agySubagentInvocation(of: other) == nil)
+    }
+
+    @Test func manageSubagentsParsesActions() {
+        func action(_ input: [String: JSONValue]) -> AgySubagentManagementAction? {
+            guard case .toolCall(let state, _) = toolCallItem("m", name: "manage_subagents", rawInput: .object(input)) else {
+                return nil
+            }
+            return agySubagentManagementAction(of: state)
+        }
+        #expect(action(["Action": .string("list")]) == .list)
+        #expect(action(["Action": .string("kill"), "ConversationIds": .array([.string("c1"), .string("c2")])]) == .kill(count: 2))
+        #expect(action(["Action": .string("kill_all")]) == .killAll)
+        #expect(action(["Action": .string("unknown")]) == nil)
+    }
+
+    @Test func activeTurnSubagentsTracksCurrentTurnWhileRunning() {
+        func invokeItem(_ id: String, role: String, status: ToolCallStatus = .completed) -> TimelineItem {
+            .toolCall(ToolCallState(
+                toolCallId: id,
+                name: "invoke_subagent",
+                title: "Run invoke_subagent",
+                kind: "other",
+                status: status,
+                rawInput: .object([
+                    "TypeName": .string("research"),
+                    "Role": .string(role),
+                    "Prompt": .string("Task for \(role)")
+                ]),
+                outputText: nil
+            ))
+        }
+
+        let priorSubagent = invokeItem("old", role: "Old Researcher")
+        let user = TimelineItem.userMessage(id: "u1", text: "Go")
+        let first = invokeItem("s1", role: "Codebase Researcher")
+        let failed = invokeItem("s-fail", role: "Failed Worker", status: .failed)
+        let killAll = toolCallItem("k-all", name: "manage_subagents", rawInput: .object(["Action": .string("kill_all")]))
+        let second = invokeItem("s2", role: "Test Runner")
+
+        // ターン完了後は空になる
+        #expect(activeTurnSubagents(in: [user, first], isRunning: false).isEmpty)
+
+        // 前のターンの起動や失敗した起動は含めない
+        let duringTurn = activeTurnSubagents(in: [priorSubagent, user, first, failed], isRunning: true)
+        #expect(duringTurn.map(\.id) == ["s1"])
+
+        // kill_all 完了より前の起動はクリアされ、その後の起動だけ残る
+        let afterKillAll = activeTurnSubagents(in: [user, first, killAll, second], isRunning: true)
+        #expect(afterKillAll.map(\.id) == ["s2"])
+    }
+
+    @Test func subagentToolsUseSubagentSummaryCategory() {
+        let invoke = ToolCallState(
+            toolCallId: "s1",
+            name: "invoke_subagent",
+            title: "Run invoke_subagent",
+            kind: "other",
+            status: .completed,
+            rawInput: .object(["TypeName": .string("research"), "Role": .string("Codebase Researcher")]),
+            outputText: nil
+        )
+        let manage = ToolCallState(
+            toolCallId: "s2",
+            name: "manage_subagents",
+            title: "Run manage_subagents",
+            kind: "other",
+            status: .completed,
+            rawInput: .object(["Action": .string("list")]),
+            outputText: nil
+        )
+        let define = ToolCallState(
+            toolCallId: "s3",
+            name: "define_subagent",
+            title: "Run define_subagent",
+            kind: "other",
+            status: .completed,
+            rawInput: .object(["Name": .string("custom")]),
+            outputText: nil
+        )
+
+        #expect(toolCallSummaryCategory(for: invoke) == .subagent)
+        #expect(toolCallSummaryCategory(for: manage) == .subagent)
+        #expect(toolCallSummaryCategory(for: define) == .subagent)
+
+        let segments = summarizeToolCallGroup([invoke])
+        #expect(segments.map(\.category) == [.subagent])
+    }
 }

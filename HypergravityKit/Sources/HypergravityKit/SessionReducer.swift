@@ -1286,6 +1286,7 @@ nonisolated enum ToolCallSummaryCategory: CaseIterable, Equatable, Sendable {
     case edit
     case explore
     case fetch
+    case subagent
     case backgroundTask
     case other
     case execute
@@ -1299,7 +1300,12 @@ nonisolated struct ToolCallSummarySegment: Identifiable, Equatable, Sendable {
 }
 
 nonisolated func toolCallSummaryCategory(for call: ToolCallState) -> ToolCallSummaryCategory {
-    // agy の manage_task は kind が other なので、名前でバックグラウンドタスク操作として数える。
+    // agy のサブエージェント系・manage_task は kind が other なので、名前で専用カテゴリとして数える。
+    if agySubagentInvocation(of: call) != nil
+        || agySubagentManagementAction(of: call) != nil
+        || call.name == "define_subagent" {
+        return .subagent
+    }
     if agyTaskAction(of: call) != nil { return .backgroundTask }
     switch call.kind {
     case "edit", "delete", "move":
@@ -1382,6 +1388,22 @@ private nonisolated func formatSummaryText(
         return isActive
             ? localized("Fetching \(count) sources", locale: locale)
             : localized("Fetched \(count) sources", locale: locale)
+
+    case .subagent:
+        let invocations = calls.compactMap { agySubagentInvocation(of: $0) }
+        if invocations.count == 1, calls.count == 1 {
+            let role = invocations[0].displayName
+            return isActive
+                ? localized("Launching \(role)", locale: locale)
+                : localized("Launched \(role)", locale: locale)
+        }
+        if !invocations.isEmpty, invocations.count == calls.count {
+            let invokedCount = invocations.count
+            return isActive
+                ? localized("Launching \(invokedCount) subagents", locale: locale)
+                : localized("Launched \(invokedCount) subagents", locale: locale)
+        }
+        return localized("Managed \(count) subagent actions", locale: locale)
 
     case .backgroundTask:
         return localized("Managed \(count) background tasks", locale: locale)
