@@ -5,7 +5,10 @@ import Translation
 import UniformTypeIdentifiers
 @testable import HypergravityKit
 
-@Suite(.serialized)
+/// 本物の `agy` プロセス・LLM API を使うライブ E2E テストは `HYPERGRAVITY_LIVE_TESTS=1 swift test` で実行する。
+let liveAgyTestsEnabled = ProcessInfo.processInfo.environment["HYPERGRAVITY_LIVE_TESTS"] == "1"
+
+@Suite
 struct HypergravityKitTests {
     @Test func parseResponseWithIntID() throws {
         let json = """
@@ -1146,8 +1149,8 @@ struct HypergravityKitTests {
         try await client.respondToElicitation(requestID: request.requestID, response: .accept(content))
 
         var waited = 0
-        while !FileManager.default.fileExists(atPath: responseLog.path), waited < 50 {
-            try await Task.sleep(for: .milliseconds(100))
+        while !FileManager.default.fileExists(atPath: responseLog.path), waited < 500 {
+            try await Task.sleep(for: .milliseconds(10))
             waited += 1
         }
         await client.stop()
@@ -1230,7 +1233,8 @@ struct HypergravityKitTests {
         #expect(isIgnorableDeleteConversationError(processError) == false)
     }
 
-    @Test func deleteConversationSucceedsWhenConversationAlreadyDeleted() async throws {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    func deleteConversationSucceedsWhenConversationAlreadyDeleted() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard let agyPath = resolveAgyExecutablePath(
@@ -1246,7 +1250,10 @@ struct HypergravityKitTests {
     }
 
     @Test @MainActor func setSessionErrorForUnloadedSessionPreservesReadyConnection() async {
-        let store = HypergravityStore()
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = HypergravityStore(userDefaults: defaults)
         let readyState = ConnectionState.ready(
             serverName: "Antigravity ACP Server",
             serverVersion: "1.5.26",
@@ -1277,7 +1284,10 @@ struct HypergravityKitTests {
     }
 
     @Test @MainActor func setSessionErrorForInactiveLoadedSessionDoesNotLeakToActiveSession() {
-        let store = HypergravityStore()
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = HypergravityStore(userDefaults: defaults)
         store.loadedSessions["session-a"] = SessionState(sessionId: "session-a", cwd: "/tmp")
         store.loadedSessions["session-b"] = SessionState(sessionId: "session-b", cwd: "/tmp")
         store.activeSessionId = "session-a"
@@ -1782,7 +1792,7 @@ struct HypergravityKitTests {
         #expect(isAuthenticationRequiredError(ACPClientError.processNotRunning) == false)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.enabled(if: liveAgyTestsEnabled), .timeLimit(.minutes(1)))
     func acpProcessClientEndToEndRoundTrip() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -1870,7 +1880,8 @@ struct HypergravityKitTests {
         try await client.deleteConversation(sessionId: created.sessionId)
     }
 
-    @Test @MainActor func loadSessionRestoresConfigOptionsAfterReconnect() async throws {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    @MainActor func loadSessionRestoresConfigOptionsAfterReconnect() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard resolveAgyExecutablePath(
@@ -2039,7 +2050,8 @@ struct HypergravityKitTests {
         )
     }
 
-    @Test @MainActor func newlyCreatedSessionAppearsInSessionListImmediatelyAndSurvivesRefresh() async throws {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    @MainActor func newlyCreatedSessionAppearsInSessionListImmediatelyAndSurvivesRefresh() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard resolveAgyExecutablePath(
@@ -2102,7 +2114,8 @@ struct HypergravityKitTests {
         #expect(!store.sessions.contains { $0.sessionId == sessionId })
     }
 
-    @Test @MainActor func deletedSessionStaysOutOfSessionListAfterRefresh() async throws {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    @MainActor func deletedSessionStaysOutOfSessionListAfterRefresh() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard resolveAgyExecutablePath(
@@ -2151,7 +2164,8 @@ struct HypergravityKitTests {
         #expect(store.loadedSessions[sessionId] == nil)
     }
 
-    @Test @MainActor func newSessionAppliesDraftConfigOptionsIncludingInheritedAndModelDependentValues() async throws {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    @MainActor func newSessionAppliesDraftConfigOptionsIncludingInheritedAndModelDependentValues() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard resolveAgyExecutablePath(
@@ -2349,7 +2363,8 @@ struct HypergravityKitTests {
         #expect(HypergravityStore(userDefaults: defaults).thoughtTranslationStrategy == .highFidelity)
     }
 
-    @Test @MainActor func newSessionAppliesConfiguredDefaultModelAndThoughtLevel() async throws {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    @MainActor func newSessionAppliesConfiguredDefaultModelAndThoughtLevel() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard resolveAgyExecutablePath(
@@ -2536,7 +2551,8 @@ struct HypergravityKitTests {
         #expect(configValues(of: withoutCatalog) == ["model": "gemini-4-neon", "thought_level": "xhigh", "mode": "accept-edits"])
     }
 
-    @Test @MainActor func loadModelConfigOptionsProvidesModelSpecificThoughtLevelsAndReconcilesDefaults() async throws {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    @MainActor func loadModelConfigOptionsProvidesModelSpecificThoughtLevelsAndReconcilesDefaults() async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard resolveAgyExecutablePath(
@@ -3526,7 +3542,8 @@ struct SessionRailTests {
         #expect(defaults.stringArray(forKey: "Hypergravity.archivedSessionIds") == nil)
     }
 
-    @Test @MainActor func connectStaysOnNewSessionDraftWhenNoPreviousSession() async {
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    @MainActor func connectStaysOnNewSessionDraftWhenNoPreviousSession() async {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         guard resolveAgyExecutablePath(
