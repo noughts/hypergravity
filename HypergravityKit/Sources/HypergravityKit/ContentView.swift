@@ -2,16 +2,21 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+nonisolated enum SidebarUtilityPage: Hashable, Sendable {
+    case mcpServers
+    case plugins
+}
+
 struct ContentView: View {
     nonisolated private enum SidebarSelection: Hashable {
-        case mcpServers
+        case utility(SidebarUtilityPage)
         case session(String)
     }
 
     @Bindable var store: HypergravityStore
     @FocusState private var isComposerFocused: Bool
-    @State private var isShowingMCPServers = false
-    /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は isShowingMCPServers と store の activeSession から導出する
+    @State private var selectedUtilityPage: SidebarUtilityPage?
+    /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は selectedUtilityPage と store の activeSession から導出する
     @State private var multiSelection: Set<SidebarSelection> = []
     @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
     @State private var isArchivedExpanded = false
@@ -42,7 +47,7 @@ struct ContentView: View {
     }
 
     private var canShowSessionRail: Bool {
-        store.activeSession != nil && !isShowingMCPServers
+        store.activeSession != nil && selectedUtilityPage == nil
     }
 
     private var isShowingSessionRail: Bool {
@@ -61,7 +66,7 @@ struct ContentView: View {
     }
 
     private var activeSessionSummary: ACPSessionSummary? {
-        guard !isShowingMCPServers, let session = store.activeSession else { return nil }
+        guard selectedUtilityPage == nil, let session = store.activeSession else { return nil }
         return store.sessions.first { $0.sessionId == session.sessionId }
             ?? ACPSessionSummary(
                 sessionId: session.sessionId,
@@ -78,7 +83,7 @@ struct ContentView: View {
 
     private var windowTitle: String {
         windowNavigationTitle(
-            isShowingMCPServers: isShowingMCPServers,
+            selectedUtilityPage: selectedUtilityPage,
             isConnected: store.isConnected,
             activeSessionTitle: store.activeSession?.title
         )
@@ -194,8 +199,8 @@ struct ContentView: View {
                 if multiSelection.count > 1 {
                     return multiSelection
                 }
-                if isShowingMCPServers {
-                    return [.mcpServers]
+                if let selectedUtilityPage {
+                    return [.utility(selectedUtilityPage)]
                 }
                 if let sessionId = store.activeSession?.sessionId {
                     return [.session(sessionId)]
@@ -210,10 +215,10 @@ struct ContentView: View {
                 }
                 multiSelection = []
                 switch single {
-                case .mcpServers:
-                    isShowingMCPServers = true
+                case .utility(let page):
+                    selectedUtilityPage = page
                 case .session(let selectedId):
-                    isShowingMCPServers = false
+                    selectedUtilityPage = nil
                     guard let summary = store.sessions.first(where: { $0.sessionId == selectedId }) else {
                         return
                     }
@@ -313,7 +318,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    isShowingMCPServers = false
+                    selectedUtilityPage = nil
                     multiSelection = []
                     store.startNewSessionDraft()
                     isComposerFocused = true
@@ -333,7 +338,12 @@ struct ContentView: View {
                 Label("MCP Servers", systemImage: "powerplug")
                     .font(.title3)
                     .padding(.vertical, 2)
-                    .tag(SidebarSelection.mcpServers)
+                    .tag(SidebarSelection.utility(.mcpServers))
+
+                Label("Plugins", systemImage: "puzzlepiece.extension")
+                    .font(.title3)
+                    .padding(.vertical, 2)
+                    .tag(SidebarSelection.utility(.plugins))
 
                 ForEach(store.groupedActiveSessions) { group in
                     Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
@@ -542,8 +552,13 @@ struct ContentView: View {
 
     private var detail: some View {
         VStack(spacing: 0) {
-            if isShowingMCPServers {
-                MCPServersView()
+            if let selectedUtilityPage {
+                switch selectedUtilityPage {
+                case .mcpServers:
+                    MCPServersView()
+                case .plugins:
+                    PluginsView()
+                }
             } else if case .failed(let message) = store.connectionState {
                 connectionErrorView(message: message)
             } else if case .connecting = store.connectionState {
@@ -1304,12 +1319,17 @@ private struct WorktreeBaseBranchRow: View {
 
 /// ウィンドウのタイトルバーに表示するタイトルを決定する。
 nonisolated func windowNavigationTitle(
-    isShowingMCPServers: Bool,
+    selectedUtilityPage: SidebarUtilityPage?,
     isConnected: Bool,
     activeSessionTitle: String?
 ) -> String {
-    if isShowingMCPServers {
+    switch selectedUtilityPage {
+    case .mcpServers:
         return String(localized: "MCP Servers")
+    case .plugins:
+        return String(localized: "Plugins")
+    case nil:
+        break
     }
     guard isConnected else {
         return "Hypergravity"

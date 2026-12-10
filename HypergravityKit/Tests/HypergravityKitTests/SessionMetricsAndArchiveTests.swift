@@ -169,45 +169,52 @@ struct SessionMetricsAndArchiveTests {
     @Test func windowNavigationTitleReflectsActiveSessionAndState() {
         #expect(
             windowNavigationTitle(
-                isShowingMCPServers: false,
+                selectedUtilityPage: nil,
                 isConnected: true,
                 activeSessionTitle: "PR状態のサイドバー表示追加"
             ) == "PR状態のサイドバー表示追加"
         )
         #expect(
             windowNavigationTitle(
-                isShowingMCPServers: false,
+                selectedUtilityPage: nil,
                 isConnected: true,
                 activeSessionTitle: "  Trimmed Title  \n"
             ) == "Trimmed Title"
         )
         #expect(
             windowNavigationTitle(
-                isShowingMCPServers: false,
+                selectedUtilityPage: nil,
                 isConnected: true,
                 activeSessionTitle: "   "
             ) == "Hypergravity"
         )
         #expect(
             windowNavigationTitle(
-                isShowingMCPServers: false,
+                selectedUtilityPage: nil,
                 isConnected: true,
                 activeSessionTitle: nil
             ) == String(localized: "New Session")
         )
         #expect(
             windowNavigationTitle(
-                isShowingMCPServers: false,
+                selectedUtilityPage: nil,
                 isConnected: false,
                 activeSessionTitle: "Ignored While Disconnected"
             ) == "Hypergravity"
         )
         #expect(
             windowNavigationTitle(
-                isShowingMCPServers: true,
+                selectedUtilityPage: .mcpServers,
                 isConnected: true,
                 activeSessionTitle: "Active Session"
             ) == String(localized: "MCP Servers")
+        )
+        #expect(
+            windowNavigationTitle(
+                selectedUtilityPage: .plugins,
+                isConnected: true,
+                activeSessionTitle: "Active Session"
+            ) == String(localized: "Plugins")
         )
     }
 
