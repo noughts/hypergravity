@@ -203,6 +203,7 @@ final class HypergravityStore {
     }
 
     var filteredSlashCommands: [ACPSlashCommand] {
+        guard composerText.hasPrefix("/") else { return [] }
         let commands = activeSession?.availableCommands ?? cachedSlashCommands
         return filterSlashCommands(commands, for: composerText)
     }
