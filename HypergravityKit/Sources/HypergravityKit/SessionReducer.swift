@@ -934,6 +934,111 @@ nonisolated func workspaceDisplayName(
     return folder.isEmpty ? normalized : folder
 }
 
+nonisolated struct SessionProjectGroup: Identifiable, Equatable, Sendable {
+    let id: String
+    let displayName: String
+    let workspacePath: String?
+    let sessions: [ACPSessionSummary]
+}
+
+private nonisolated func resolvedWorkspaceRoot(
+    for rawCwd: String,
+    normalizedCwd: String,
+    resolvedRoots: [String: String]
+) -> String {
+    if let rawRoot = resolvedRoots[rawCwd] ?? resolvedRoots[normalizedCwd] {
+        let normalizedRoot = normalizeWorkspacePath(rawRoot)
+        if !normalizedRoot.isEmpty {
+            return normalizedRoot
+        }
+    }
+    return normalizedCwd
+}
+
+/// セッション一覧をプロジェクト（フォルダ）ごとにグルーピングする。
+/// グループとグループ内セッションの順序は、元のセッション一覧の出現順（最新順）を保つ。
+nonisolated func groupSessionsByProject(
+    _ sessions: [ACPSessionSummary],
+    resolvedRoots: [String: String] = [:],
+    worktreesBaseDirectory: String = defaultWorktreesBaseDirectory()
+) -> [SessionProjectGroup] {
+    guard !sessions.isEmpty else { return [] }
+
+    var rootsBySlug: [String: Set<String>] = [:]
+    for session in sessions {
+        let normalizedCwd = normalizeWorkspacePath(session.cwd)
+        guard !normalizedCwd.isEmpty else { continue }
+        let resolved = resolvedWorkspaceRoot(
+            for: session.cwd,
+            normalizedCwd: normalizedCwd,
+            resolvedRoots: resolvedRoots
+        )
+        if !isManagedWorktreePath(resolved, baseDirectory: worktreesBaseDirectory) {
+            let folderName = URL(fileURLWithPath: resolved).lastPathComponent
+            if !folderName.isEmpty {
+                rootsBySlug[sanitizeWorktreeSlug(folderName), default: []].insert(resolved)
+            }
+        }
+    }
+
+    var groupIndexById: [String: Int] = [:]
+    var groups: [(id: String, displayName: String, workspacePath: String?, sessions: [ACPSessionSummary])] = []
+
+    for session in sessions {
+        let normalizedCwd = normalizeWorkspacePath(session.cwd)
+        let id: String
+        let displayName: String
+        let workspacePath: String?
+
+        if normalizedCwd.isEmpty {
+            id = ""
+            displayName = ""
+            workspacePath = nil
+        } else {
+            let resolved = resolvedWorkspaceRoot(
+                for: session.cwd,
+                normalizedCwd: normalizedCwd,
+                resolvedRoots: resolvedRoots
+            )
+            if let managedSlug = managedWorktreeRepositorySlug(for: resolved, baseDirectory: worktreesBaseDirectory) {
+                if let matchingRoots = rootsBySlug[managedSlug],
+                   matchingRoots.count == 1,
+                   let uniqueRoot = matchingRoots.first {
+                    id = uniqueRoot
+                    let folder = URL(fileURLWithPath: uniqueRoot).lastPathComponent
+                    displayName = folder.isEmpty ? uniqueRoot : folder
+                    workspacePath = uniqueRoot
+                } else {
+                    id = "worktree:\(managedSlug)"
+                    displayName = managedSlug
+                    workspacePath = nil
+                }
+            } else {
+                id = resolved
+                let folder = URL(fileURLWithPath: resolved).lastPathComponent
+                displayName = folder.isEmpty ? resolved : folder
+                workspacePath = resolved
+            }
+        }
+
+        if let index = groupIndexById[id] {
+            groups[index].sessions.append(session)
+        } else {
+            groupIndexById[id] = groups.count
+            groups.append((id: id, displayName: displayName, workspacePath: workspacePath, sessions: [session]))
+        }
+    }
+
+    return groups.map {
+        SessionProjectGroup(
+            id: $0.id,
+            displayName: $0.displayName,
+            workspacePath: $0.workspacePath,
+            sessions: $0.sessions
+        )
+    }
+}
+
 nonisolated func configOption(
     matchingCategory target: String,
     in options: [ACPConfigOption]

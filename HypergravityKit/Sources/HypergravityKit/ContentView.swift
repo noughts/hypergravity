@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var multiSelection: Set<SidebarSelection> = []
     @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
     @State private var isArchivedExpanded = false
+    @State private var collapsedProjectGroupIds: Set<String> = []
     @State private var prRefreshTrigger = 0
 
     private var shouldPollPullRequests: Bool {
@@ -261,8 +262,21 @@ struct ContentView: View {
         }
     }
 
+    private func projectGroupExpansionBinding(for groupId: String) -> Binding<Bool> {
+        Binding(
+            get: { !collapsedProjectGroupIds.contains(groupId) },
+            set: { isExpanded in
+                if isExpanded {
+                    collapsedProjectGroupIds.remove(groupId)
+                } else {
+                    collapsedProjectGroupIds.insert(groupId)
+                }
+            }
+        )
+    }
+
     @ViewBuilder
-    private func sessionRow(_ session: ACPSessionSummary) -> some View {
+    private func sessionRow(_ session: ACPSessionSummary, showWorkspaceName: Bool = true) -> some View {
         let loadedState = store.loadedSessions[session.sessionId]
         let pullRequest = store.pullRequest(forCwd: session.cwd)
         HStack(spacing: 8) {
@@ -270,7 +284,7 @@ struct ContentView: View {
                 Text(session.displayTitle)
                     .font(.title3)
                     .lineLimit(1)
-                if !session.cwd.isEmpty {
+                if showWorkspaceName && !session.cwd.isEmpty {
                     Text(store.workspaceDisplayName(for: session.cwd))
                         .font(.body)
                         .foregroundStyle(.secondary)
@@ -329,9 +343,30 @@ struct ContentView: View {
                     .padding(.vertical, 2)
                     .tag(SidebarSelection.mcpServers)
 
-                Section("Conversations") {
-                    ForEach(store.activeSessions) { session in
-                        sessionRow(session)
+                if store.groupSessionsByProject {
+                    ForEach(store.groupedActiveSessions) { group in
+                        Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
+                            ForEach(group.sessions) { session in
+                                sessionRow(session, showWorkspaceName: false)
+                            }
+                        } header: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "folder")
+                                if group.displayName.isEmpty {
+                                    Text("Other")
+                                } else {
+                                    Text(group.displayName)
+                                }
+                            }
+                            .lineLimit(1)
+                            .help(group.workspacePath.map(abbreviateHomePath) ?? "")
+                        }
+                    }
+                } else {
+                    Section("Conversations") {
+                        ForEach(store.activeSessions) { session in
+                            sessionRow(session)
+                        }
                     }
                 }
 
@@ -444,6 +479,16 @@ struct ContentView: View {
             .padding(.vertical, 8)
         }
         .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Toggle(isOn: $store.groupSessionsByProject) {
+                    Label("Group Conversations by Project", systemImage: "folder")
+                }
+                .help(
+                    store.groupSessionsByProject
+                        ? LocalizedStringKey("Show Flat Conversation List")
+                        : LocalizedStringKey("Group Conversations by Project")
+                )
+            }
             ToolbarItem(placement: .automatic) {
                 Button {
                     Task {
@@ -1434,6 +1479,47 @@ private struct SidebarPullRequestRow: View {
         isWorktree: true
     )
     store.activeSessionId = "s-open"
+
+    return ContentView(store: store)
+        .frame(width: 980, height: 640)
+}
+
+#Preview("Grouped Sessions") {
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    let now = ISO8601DateFormatter().string(from: Date())
+    let hypergravityCwd = "/Users/noughts/Developer/hypergravity"
+    let wanderlandCwd = "/Users/noughts/Developer/wanderland"
+
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.27",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    store.groupSessionsByProject = true
+    store.sessions = [
+        ACPSessionSummary(sessionId: "s-hg-1", cwd: hypergravityCwd, title: "AutoFix Capability in agy", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-wl-1", cwd: wanderlandCwd, title: "マイページのフォロー新着削除", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-hg-2", cwd: hypergravityCwd, title: "Group sessions by project", updatedAt: now),
+        ACPSessionSummary(sessionId: "s-wl-2", cwd: wanderlandCwd, title: "Improve map marker placement", updatedAt: now)
+    ]
+    store.pullRequestsByCwd = [
+        wanderlandCwd: GitHubPullRequest(
+            number: 6201,
+            title: "マイページのフォロー新着削除",
+            url: URL(string: "https://github.com/smartnews/wanderland/pull/6201")!,
+            status: .draft,
+            headRefName: "fix/mypage-follow"
+        )
+    ]
+    store.loadedSessions["s-hg-1"] = SessionState(
+        sessionId: "s-hg-1",
+        cwd: hypergravityCwd,
+        title: "AutoFix Capability in agy",
+        updatedAt: now,
+        isRunning: true
+    )
+    store.activeSessionId = "s-hg-1"
 
     return ContentView(store: store)
         .frame(width: 980, height: 640)
