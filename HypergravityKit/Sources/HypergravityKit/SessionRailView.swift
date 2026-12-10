@@ -419,8 +419,119 @@ private struct SessionPullRequestSection: View {
                     onRefresh()
                 }
             }
+
+            if let checks = pullRequest.checks, checks.total > 0 {
+                Button {
+                    NSWorkspace.shared.open(pullRequest.url.appendingPathComponent("checks"))
+                } label: {
+                    PullRequestChecksView(checks: checks)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(pullRequestChecksHelpText(checks))
+            }
         }
     }
+}
+
+private struct PullRequestChecksView: View {
+    let checks: PullRequestChecksSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                if checks.isPending {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 14, height: 14)
+                } else if checks.failed > 0 {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.red)
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.green)
+                }
+
+                Text("Checks")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+
+                Spacer(minLength: 8)
+
+                if checks.failed > 0 {
+                    Text("\(checks.failed) failed")
+                        .font(.subheadline.monospacedDigit().weight(.medium))
+                        .foregroundStyle(.red)
+                }
+
+                Text("\(checks.completed)/\(checks.total)")
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            PullRequestChecksProgressBar(checks: checks)
+        }
+        .padding(.top, 2)
+    }
+}
+
+private struct PullRequestChecksProgressBar: View {
+    let checks: PullRequestChecksSummary
+
+    var body: some View {
+        let total = max(checks.total, 1)
+        let passedFraction = Double(checks.passed) / Double(total)
+        let failedFraction = Double(checks.failed) / Double(total)
+        let skippedFraction = Double(checks.skipped) / Double(total)
+
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.12))
+
+                HStack(spacing: 0) {
+                    if checks.passed > 0 {
+                        Rectangle()
+                            .fill(Color.green)
+                            .frame(width: proxy.size.width * passedFraction)
+                    }
+                    if checks.failed > 0 {
+                        Rectangle()
+                            .fill(Color.red)
+                            .frame(width: proxy.size.width * failedFraction)
+                    }
+                    if checks.skipped > 0 {
+                        Rectangle()
+                            .fill(Color.secondary.opacity(0.45))
+                            .frame(width: proxy.size.width * skippedFraction)
+                    }
+                }
+                .clipShape(Capsule())
+                .animation(.easeInOut(duration: 0.25), value: checks)
+            }
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
+    }
+}
+
+private func pullRequestChecksHelpText(_ checks: PullRequestChecksSummary) -> String {
+    var parts: [String] = []
+    if checks.passed > 0 {
+        parts.append(String(localized: "\(checks.passed) passed"))
+    }
+    if checks.failed > 0 {
+        parts.append(String(localized: "\(checks.failed) failed"))
+    }
+    if checks.pending > 0 {
+        parts.append(String(localized: "\(checks.pending) running"))
+    }
+    if checks.skipped > 0 {
+        parts.append(String(localized: "\(checks.skipped) skipped"))
+    }
+    return parts.joined(separator: ", ")
 }
 
 struct PullRequestStatusBadge: View {
@@ -904,7 +1015,8 @@ private func copyToPasteboard(_ text: String) {
             title: "Show live GitHub pull request status in session rail",
             url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
             status: .inMergeQueue(position: 2),
-            headRefName: "hypergravity/brisk-summit-ab5f"
+            headRefName: "hypergravity/brisk-summit-ab5f",
+            checks: PullRequestChecksSummary(passed: 28, failed: 0, pending: 8, skipped: 1)
         ),
         previewChanges: SessionChangesSummary(files: [
             FileChangeSummary(
@@ -944,7 +1056,8 @@ private func copyToPasteboard(_ text: String) {
                 title: "Add live PR status section",
                 url: URL(string: "https://github.com/noughts/hypergravity/pull/60")!,
                 status: .open,
-                headRefName: "hypergravity/open"
+                headRefName: "hypergravity/open",
+                checks: PullRequestChecksSummary(passed: 24, failed: 2, pending: 10, skipped: 1)
             ),
             onRefresh: {}
         )
@@ -955,7 +1068,8 @@ private func copyToPasteboard(_ text: String) {
                 title: "Queue PR for merge",
                 url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
                 status: .inMergeQueue(position: 1),
-                headRefName: "hypergravity/queue"
+                headRefName: "hypergravity/queue",
+                checks: PullRequestChecksSummary(passed: 36, failed: 0, pending: 0, skipped: 1)
             ),
             onRefresh: {}
         )
