@@ -690,6 +690,62 @@ struct HypergravityKitTests {
         #expect(isManagedWorktreePath(path, baseDirectory: "/Users/me/.hypergravity/worktrees") == true)
         #expect(isManagedWorktreePath("/Users/me/.hypergravity/worktrees-other/foo", baseDirectory: "/Users/me/.hypergravity/worktrees") == false)
         #expect(isManagedWorktreePath("/Users/me/Hyper Gravity", baseDirectory: "/Users/me/.hypergravity/worktrees") == false)
+        #expect(managedWorktreeRepositorySlug(for: path, baseDirectory: "/Users/me/.hypergravity/worktrees") == "Hyper-Gravity")
+        #expect(managedWorktreeRepositorySlug(for: "/Users/me/.hypergravity/worktrees/Hyper-Gravity/gold-grove-1234/sub", baseDirectory: "/Users/me/.hypergravity/worktrees") == "Hyper-Gravity")
+        #expect(managedWorktreeRepositorySlug(for: "/Users/me/.hypergravity/worktrees/Hyper-Gravity", baseDirectory: "/Users/me/.hypergravity/worktrees") == nil)
+        #expect(managedWorktreeRepositorySlug(for: "/Users/me/Hyper Gravity", baseDirectory: "/Users/me/.hypergravity/worktrees") == nil)
+    }
+
+    @Test func workspaceDisplayNamePrefersResolvedRepositoryRootAndFallsBackToManagedSlugOrFolder() {
+        let baseDir = "/Users/me/.hypergravity/worktrees"
+        let managedWorktree = "/Users/me/.hypergravity/worktrees/Hyper-Gravity/gold-grove-1234"
+        let externalWorktree = "/Users/me/worktrees/feature-branch"
+
+        // Resolved root takes precedence (preserves original folder name with spaces)
+        #expect(
+            workspaceDisplayName(
+                for: managedWorktree,
+                resolvedRoots: [managedWorktree: "/Users/me/Hyper Gravity"],
+                worktreesBaseDirectory: baseDir
+            ) == "Hyper Gravity"
+        )
+
+        // External linked worktree resolves to main repository folder name
+        #expect(
+            workspaceDisplayName(
+                for: externalWorktree,
+                resolvedRoots: [externalWorktree: "/Users/me/dev/wanderland"],
+                worktreesBaseDirectory: baseDir
+            ) == "wanderland"
+        )
+
+        // Managed worktree before resolution (or after worktree removal where resolvedRoot == cwd) uses repo slug
+        #expect(
+            workspaceDisplayName(
+                for: managedWorktree,
+                resolvedRoots: [:],
+                worktreesBaseDirectory: baseDir
+            ) == "Hyper-Gravity"
+        )
+        #expect(
+            workspaceDisplayName(
+                for: managedWorktree,
+                resolvedRoots: [managedWorktree: managedWorktree],
+                worktreesBaseDirectory: baseDir
+            ) == "Hyper-Gravity"
+        )
+
+        // Regular project directory uses its folder name
+        #expect(
+            workspaceDisplayName(
+                for: "/Users/me/dev/wanderland/",
+                resolvedRoots: ["/Users/me/dev/wanderland": "/Users/me/dev/wanderland"],
+                worktreesBaseDirectory: baseDir
+            ) == "wanderland"
+        )
+        #expect(
+            workspaceDisplayName(for: "   ", resolvedRoots: [:], worktreesBaseDirectory: baseDir) == ""
+        )
     }
 
     @Test func parseGitWorkspaceInspectionDistinguishesMainCheckoutAndLinkedWorktree() {
