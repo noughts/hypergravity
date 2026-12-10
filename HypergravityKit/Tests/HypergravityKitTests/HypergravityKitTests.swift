@@ -1140,6 +1140,29 @@ struct HypergravityKitTests {
         ])
     }
 
+    @Test func groupElicitationFieldsPairsOtherFieldsWithBaseQuestion() {
+        let fields = [
+            ElicitationField(name: "q1", title: "Q1", description: nil, isRequired: false, kind: .singleSelect([ElicitationOption(value: "a", title: "A")]), defaultValue: nil),
+            ElicitationField(name: "q1_other", title: "Other", description: nil, isRequired: false, kind: .text, defaultValue: nil),
+            ElicitationField(name: "q2", title: "Q2", description: nil, isRequired: false, kind: .singleSelect([ElicitationOption(value: "b", title: "B")]), defaultValue: nil),
+            ElicitationField(name: "q2_other", title: "Other", description: nil, isRequired: false, kind: .text, defaultValue: nil),
+            ElicitationField(name: "q10", title: "Q10", description: nil, isRequired: false, kind: .text, defaultValue: nil),
+            ElicitationField(name: "q10_other", title: "Other", description: nil, isRequired: false, kind: .text, defaultValue: nil),
+            ElicitationField(name: "orphan_other", title: "Other", description: nil, isRequired: false, kind: .text, defaultValue: nil),
+            ElicitationField(name: "note", title: "Note", description: nil, isRequired: false, kind: .text, defaultValue: nil),
+        ]
+
+        let pages = groupElicitationFields(fields)
+        #expect(pages.map { $0.fields.map(\.name) } == [
+            ["q1", "q1_other"],
+            ["q2", "q2_other"],
+            ["q10", "q10_other"],
+            ["orphan_other"],
+            ["note"],
+        ])
+        #expect(groupElicitationFields([]).isEmpty)
+    }
+
     @Test func encodeElicitationResultMatchesACPResponseShape() {
         #expect(encodeElicitationResult(.accept(["a": .string("b")])) == .object([
             "action": .string("accept"),

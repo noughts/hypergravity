@@ -31,6 +31,35 @@ nonisolated struct ElicitationField: Identifiable, Equatable, Sendable {
     var label: String { title ?? name }
 }
 
+nonisolated struct ElicitationPage: Identifiable, Equatable, Sendable {
+    let fields: [ElicitationField]
+
+    var id: String { fields.first?.name ?? "" }
+}
+
+/// 質問ごとにフィールドをページへまとめる。
+/// agy の `ask_question` が生成する `qN` と `qN_other` のペアは 1 つの質問として同一ページに収める。
+nonisolated func groupElicitationFields(_ fields: [ElicitationField]) -> [ElicitationPage] {
+    let otherSuffix = "_other"
+    let names = Set(fields.map(\.name))
+    var grouped: [[ElicitationField]] = []
+    var indexByBaseName: [String: Int] = [:]
+
+    for field in fields {
+        if field.name.hasSuffix(otherSuffix) {
+            let baseName = String(field.name.dropLast(otherSuffix.count))
+            if names.contains(baseName), let pageIndex = indexByBaseName[baseName] {
+                grouped[pageIndex].append(field)
+                continue
+            }
+        }
+        indexByBaseName[field.name] = grouped.count
+        grouped.append([field])
+    }
+
+    return grouped.map { ElicitationPage(fields: $0) }
+}
+
 nonisolated struct ACPElicitationRequest: Identifiable, Equatable, Sendable {
     let requestID: JSONRPCID
     let sessionId: String
