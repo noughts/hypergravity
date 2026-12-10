@@ -151,6 +151,8 @@ final class HypergravityStore {
     private var sessionsRefreshGeneration: UInt64 = 0
     private var pullRequestRefreshGeneration: UInt64 = 0
     private var quotaRefreshGeneration: UInt64 = 0
+    private var pullRequestAutoFixRecordsByURL: [URL: PullRequestAutoFixRecord] = [:]
+    private var autoFixTasks: [String: Task<Void, Never>] = [:]
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
@@ -346,6 +348,7 @@ final class HypergravityStore {
         if pullRequestsByCwd != fetched {
             pullRequestsByCwd = fetched
         }
+        triggerPullRequestAutoFixesIfNeeded()
     }
 
     func refreshPullRequest(forCwd cwd: String, fallbackBranch: String? = nil) async {
@@ -356,6 +359,7 @@ final class HypergravityStore {
         if pullRequestsByCwd[normalized] != fetched {
             pullRequestsByCwd[normalized] = fetched
         }
+        triggerPullRequestAutoFixesIfNeeded()
     }
 
     func refreshQuotaUsage() async {
@@ -440,6 +444,11 @@ final class HypergravityStore {
         sessionsRefreshGeneration &+= 1
         pullRequestRefreshGeneration &+= 1
         quotaRefreshGeneration &+= 1
+        for task in autoFixTasks.values {
+            task.cancel()
+        }
+        autoFixTasks.removeAll()
+        pullRequestAutoFixRecordsByURL.removeAll()
         pullRequestsByCwd.removeAll()
         quotaUsage = nil
         agentDefaultConfigOptions.removeAll()
@@ -613,15 +622,21 @@ final class HypergravityStore {
 
     func selectSession(_ summary: ACPSessionSummary) async {
         transientErrorMessage = nil
-        guard let client else { return }
+        guard client != nil else { return }
         activeSessionId = summary.sessionId
+        _ = await ensureSessionLoaded(summary)
+    }
+
+    /// アクティブセッションを切り替えずに、必要であれば `session/load` を実行してセッションを読み込む。
+    private func ensureSessionLoaded(_ summary: ACPSessionSummary) async -> String? {
+        guard let client else { return nil }
 
         guard shouldLoadSession(
             sessionId: summary.sessionId,
             loadedSessions: loadedSessions,
             loadingSessionIds: loadingSessionIds
         ) else {
-            return
+            return loadedSessions[summary.sessionId] != nil ? summary.sessionId : nil
         }
 
         loadingSessionIds.insert(summary.sessionId)
@@ -691,8 +706,79 @@ final class HypergravityStore {
                     loadedSessions[summary.sessionId] = updated
                 }
             }
+            return loaded.sessionId
         } catch {
             setSessionError(error.localizedDescription, for: summary.sessionId)
+            return nil
+        }
+    }
+
+    private func triggerPullRequestAutoFixesIfNeeded() {
+        guard client != nil else { return }
+
+        let triggers = resolvePullRequestAutoFixTargets(
+            pullRequestsByCwd: pullRequestsByCwd,
+            sessions: sessions,
+            archivedSessionIds: archivedSessionIds,
+            activeSessionId: activeSessionId,
+            loadedSessions: loadedSessions,
+            loadingSessionIds: loadingSessionIds,
+            inFlightAutoFixSessionIds: Set(autoFixTasks.keys),
+            recordsByPullRequestURL: pullRequestAutoFixRecordsByURL
+        )
+        guard !triggers.isEmpty else { return }
+
+        for trigger in triggers {
+            let task = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.autoFixTasks.removeValue(forKey: trigger.sessionId)
+                }
+
+                let resolvedSessionId: String
+                if self.loadedSessions[trigger.sessionId] != nil {
+                    resolvedSessionId = trigger.sessionId
+                } else if let summary = self.sessions.first(where: { $0.sessionId == trigger.sessionId }) {
+                    guard let loadedId = await self.ensureSessionLoaded(summary) else {
+                        return
+                    }
+                    resolvedSessionId = loadedId
+                } else {
+                    return
+                }
+
+                guard !Task.isCancelled,
+                      self.client != nil,
+                      !self.archivedSessionIds.contains(resolvedSessionId),
+                      !self.deletedSessionIds.contains(resolvedSessionId),
+                      let session = self.loadedSessions[resolvedSessionId],
+                      !session.isRunning,
+                      session.errorMessage == nil else {
+                    return
+                }
+
+                let pullRequest = self.pullRequestsByCwd[trigger.cwd] ?? trigger.pullRequest
+                let currentRecord = self.pullRequestAutoFixRecordsByURL[pullRequest.url] ?? PullRequestAutoFixRecord()
+                guard let confirmedTrigger = evaluatePullRequestAutoFix(
+                    sessionId: resolvedSessionId,
+                    cwd: trigger.cwd,
+                    pullRequest: pullRequest,
+                    record: currentRecord
+                ) else {
+                    return
+                }
+
+                self.pullRequestAutoFixRecordsByURL[pullRequest.url] = recordingPullRequestAutoFix(
+                    currentRecord,
+                    trigger: confirmedTrigger
+                )
+                self.dispatchPrompt(
+                    sessionId: resolvedSessionId,
+                    text: buildPullRequestAutoFixPrompt(for: confirmedTrigger),
+                    images: []
+                )
+            }
+            autoFixTasks[trigger.sessionId] = task
         }
     }
 
@@ -703,6 +789,7 @@ final class HypergravityStore {
         }
         activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
         activePromptTokens.removeValue(forKey: summary.sessionId)
+        autoFixTasks.removeValue(forKey: summary.sessionId)?.cancel()
         queuedPromptsBySession.removeValue(forKey: summary.sessionId)
         loadedSessions.removeValue(forKey: summary.sessionId)
         loadingSessionIds.remove(summary.sessionId)
@@ -727,6 +814,7 @@ final class HypergravityStore {
             pendingSessionListIds.removeAll { $0 == summary.sessionId }
             activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
             activePromptTokens.removeValue(forKey: summary.sessionId)
+            autoFixTasks.removeValue(forKey: summary.sessionId)?.cancel()
             queuedPromptsBySession.removeValue(forKey: summary.sessionId)
             loadedSessions.removeValue(forKey: summary.sessionId)
             loadingSessionIds.remove(summary.sessionId)
@@ -903,6 +991,11 @@ final class HypergravityStore {
             }
 
             await self.refreshSessions()
+            if let finishedSession = self.loadedSessions[sessionId], !finishedSession.cwd.isEmpty {
+                let cwd = finishedSession.cwd
+                let branch = finishedSession.gitBranch
+                Task { await self.refreshPullRequest(forCwd: cwd, fallbackBranch: branch) }
+            }
             Task { await self.refreshQuotaUsage() }
         }
         activePromptTasks[sessionId] = promptTask

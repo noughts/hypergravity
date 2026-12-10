@@ -36,7 +36,10 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
     let url: URL
     let status: PullRequestStatus
     let headRefName: String
+    let headRefOid: String?
     let checks: PullRequestChecksSummary?
+    let unresolvedReviewCommentIds: [String]
+    let unaddressedIssueCommentIds: [String]
 
     init(
         number: Int,
@@ -44,14 +47,20 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         url: URL,
         status: PullRequestStatus,
         headRefName: String,
-        checks: PullRequestChecksSummary? = nil
+        headRefOid: String? = nil,
+        checks: PullRequestChecksSummary? = nil,
+        unresolvedReviewCommentIds: [String] = [],
+        unaddressedIssueCommentIds: [String] = []
     ) {
         self.number = number
         self.title = title
         self.url = url
         self.status = status
         self.headRefName = headRefName
+        self.headRefOid = headRefOid
         self.checks = checks
+        self.unresolvedReviewCommentIds = unresolvedReviewCommentIds
+        self.unaddressedIssueCommentIds = unaddressedIssueCommentIds
     }
 }
 
@@ -131,7 +140,12 @@ private nonisolated struct GraphQLPullRequestResponse: Decodable {
     let data: DataNode?
 
     struct DataNode: Decodable {
+        let viewer: ActorNode?
         let repository: RepositoryNode?
+    }
+
+    struct ActorNode: Decodable {
+        let login: String
     }
 
     struct RepositoryNode: Decodable {
@@ -149,8 +163,29 @@ private nonisolated struct GraphQLPullRequestResponse: Decodable {
         let state: String
         let isDraft: Bool
         let headRefName: String
+        let headRefOid: String?
         let mergeQueueEntry: MergeQueueEntryNode?
         let commits: CommitConnection?
+        let reviewThreads: ReviewThreadConnection?
+        let comments: CommentConnection?
+    }
+
+    struct ReviewThreadConnection: Decodable {
+        let nodes: [ReviewThreadNode]?
+    }
+
+    struct ReviewThreadNode: Decodable {
+        let isResolved: Bool
+        let comments: CommentConnection?
+    }
+
+    struct CommentConnection: Decodable {
+        let nodes: [CommentNode]?
+    }
+
+    struct CommentNode: Decodable {
+        let id: String
+        let author: ActorNode?
     }
 
     struct MergeQueueEntryNode: Decodable {
@@ -189,6 +224,7 @@ private nonisolated struct BatchGraphQLPullRequestResponse: Decodable {
     let data: DataNode?
 
     struct DataNode: Decodable {
+        let viewer: GraphQLPullRequestResponse.ActorNode?
         let repository: [String: GraphQLPullRequestResponse.PullRequestConnection?]?
     }
 }
@@ -242,12 +278,62 @@ private nonisolated func parseChecksSummary(
     return summary.total > 0 ? summary : nil
 }
 
-private nonisolated func selectRepresentativePullRequest(
-    from nodes: [GraphQLPullRequestResponse.PullRequestNode]
-) -> GitHubPullRequest? {
-    guard !nodes.isEmpty else { return nil }
+private nonisolated func isSameGitHubActor(_ lhs: String?, _ rhs: String) -> Bool {
+    guard let lhs, !lhs.isEmpty else { return false }
+    return lhs.caseInsensitiveCompare(rhs) == .orderedSame
+}
 
-    let parsed: [GitHubPullRequest] = nodes.compactMap { node in
+/// 未解決のレビュースレッドのうち、最新コメントが自分（viewer）以外であるものの最新コメント ID を抽出する。
+private nonisolated func parseUnresolvedReviewCommentIds(
+    from reviewThreads: GraphQLPullRequestResponse.ReviewThreadConnection?,
+    viewerLogin: String?
+) -> [String] {
+    guard let viewerLogin, !viewerLogin.isEmpty,
+          let threads = reviewThreads?.nodes else {
+        return []
+    }
+
+    var ids: [String] = []
+    var seen = Set<String>()
+    for thread in threads where !thread.isResolved {
+        guard let lastComment = thread.comments?.nodes?.last,
+              !lastComment.id.isEmpty,
+              !isSameGitHubActor(lastComment.author?.login, viewerLogin),
+              seen.insert(lastComment.id).inserted else {
+            continue
+        }
+        ids.append(lastComment.id)
+    }
+    return ids
+}
+
+/// 通常の PR コメントのうち、自分（viewer）の最新コメントより後に投稿された他者コメントの ID を抽出する。
+private nonisolated func parseUnaddressedIssueCommentIds(
+    from comments: GraphQLPullRequestResponse.CommentConnection?,
+    viewerLogin: String?
+) -> [String] {
+    guard let viewerLogin, !viewerLogin.isEmpty,
+          let nodes = comments?.nodes, !nodes.isEmpty else {
+        return []
+    }
+
+    var trailingOtherIds: [String] = []
+    var seen = Set<String>()
+    for comment in nodes.reversed() {
+        if isSameGitHubActor(comment.author?.login, viewerLogin) {
+            break
+        }
+        guard !comment.id.isEmpty, seen.insert(comment.id).inserted else { continue }
+        trailingOtherIds.append(comment.id)
+    }
+    return trailingOtherIds.reversed()
+}
+
+private nonisolated func selectRepresentativePullRequest(
+    from nodes: [GraphQLPullRequestResponse.PullRequestNode],
+    viewerLogin: String? = nil
+) -> GitHubPullRequest? {
+    let candidates: [(node: GraphQLPullRequestResponse.PullRequestNode, url: URL, status: PullRequestStatus)] = nodes.compactMap { node in
         guard let url = URL(string: node.url) else { return nil }
         let status = resolvePullRequestStatus(
             state: node.state,
@@ -255,23 +341,32 @@ private nonisolated func selectRepresentativePullRequest(
             hasMergeQueueEntry: node.mergeQueueEntry != nil,
             mergeQueuePosition: node.mergeQueueEntry?.position
         )
-        return GitHubPullRequest(
-            number: node.number,
-            title: node.title,
-            url: url,
-            status: status,
-            headRefName: node.headRefName,
-            checks: parseChecksSummary(from: node.commits)
-        )
+        return (node, url, status)
     }
 
-    if let openPR = parsed.first(where: { isOpenPullRequestStatus($0.status) }) {
-        return openPR
+    guard let selected = candidates.first(where: { isOpenPullRequestStatus($0.status) })
+        ?? candidates.first(where: { $0.status == .merged })
+        ?? candidates.first else {
+        return nil
     }
-    if let mergedPR = parsed.first(where: { $0.status == .merged }) {
-        return mergedPR
-    }
-    return parsed.first
+
+    return GitHubPullRequest(
+        number: selected.node.number,
+        title: selected.node.title,
+        url: selected.url,
+        status: selected.status,
+        headRefName: selected.node.headRefName,
+        headRefOid: selected.node.headRefOid,
+        checks: parseChecksSummary(from: selected.node.commits),
+        unresolvedReviewCommentIds: parseUnresolvedReviewCommentIds(
+            from: selected.node.reviewThreads,
+            viewerLogin: viewerLogin
+        ),
+        unaddressedIssueCommentIds: parseUnaddressedIssueCommentIds(
+            from: selected.node.comments,
+            viewerLogin: viewerLogin
+        )
+    )
 }
 
 /// GraphQL の `pullRequests` 応答からブランチを代表する PR を 1 件選ぶ。
@@ -281,7 +376,7 @@ nonisolated func parsePullRequestGraphQLResponse(_ data: Data) -> GitHubPullRequ
           let nodes = decoded.data?.repository?.pullRequests?.nodes else {
         return nil
     }
-    return selectRepresentativePullRequest(from: nodes)
+    return selectRepresentativePullRequest(from: nodes, viewerLogin: decoded.data?.viewer?.login)
 }
 
 nonisolated struct BatchPullRequestGraphQLQuery: Equatable, Sendable {
@@ -304,6 +399,7 @@ url
 state
 isDraft
 headRefName
+headRefOid
 mergeQueueEntry {
   state
   position
@@ -323,6 +419,27 @@ commits(last: 1) {
           }
         }
       }
+    }
+  }
+}
+reviewThreads(first: 20) {
+  nodes {
+    isResolved
+    comments(last: 1) {
+      nodes {
+        id
+        author {
+          login
+        }
+      }
+    }
+  }
+}
+comments(last: 10) {
+  nodes {
+    id
+    author {
+      login
     }
   }
 }
@@ -358,6 +475,9 @@ nonisolated func buildBatchPullRequestGraphQLQuery(branches: [String]) -> BatchP
 
     let query = """
     query(\(variableDecls.joined(separator: ", "))) {
+      viewer {
+        login
+      }
       repository(owner: $owner, name: $repo) {
     \(fields.joined(separator: "\n"))
       }
@@ -382,10 +502,11 @@ nonisolated func parseBatchPullRequestGraphQLResponse(
     }
 
     var results: [String: GitHubPullRequest] = [:]
+    let viewerLogin = decoded.data?.viewer?.login
     for (alias, connection) in repository {
         guard let branch = branchByAlias[alias],
               let nodes = connection?.nodes,
-              let pr = selectRepresentativePullRequest(from: nodes) else {
+              let pr = selectRepresentativePullRequest(from: nodes, viewerLogin: viewerLogin) else {
             continue
         }
         results[branch] = pr
@@ -453,6 +574,9 @@ nonisolated func prunedPullRequestsByCwd(
 
 private nonisolated let pullRequestGraphQLQuery = """
 query($owner: String!, $repo: String!, $branch: String!) {
+  viewer {
+    login
+  }
   repository(owner: $owner, name: $repo) {
     pullRequests(headRefName: $branch, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
