@@ -1,3 +1,4 @@
+import AppKit
 import ImageIO
 import QuickLook
 import SwiftUI
@@ -115,18 +116,18 @@ private struct AgentMessageView: View {
                 ForEach(Array(splitMarkdownBlocks(text).enumerated()), id: \.offset) { _, block in
                     switch block {
                     case .heading(let level, let headingText):
-                        inlineMarkdownText(headingText)
-                            .font(headingFont(for: level))
-                            .textSelection(.enabled)
+                        inlineMarkdownText(
+                            headingText,
+                            textStyle: headingTextStyle(for: level),
+                            fontWeight: headingFontWeight(for: level)
+                        )
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, level <= 2 ? 4 : 2)
                     case .thematicBreak:
                         Divider()
                             .padding(.vertical, 4)
                     case .prose(let prose):
-                        inlineMarkdownText(prose)
-                            .lineSpacing(3)
-                            .textSelection(.enabled)
+                        inlineMarkdownText(prose, lineSpacing: 3)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     case .code(let language, let code):
                         VStack(alignment: .leading, spacing: 0) {
@@ -194,77 +195,308 @@ private struct AgentMessageView: View {
         }
     }
 
-    private func headingFont(for level: Int) -> Font {
+    private func headingTextStyle(for level: Int) -> NSFont.TextStyle {
         switch level {
-        case 1: return .title.bold()
-        case 2: return .title2.bold()
-        case 3: return .title3.weight(.semibold)
-        default: return .body.bold()
+        case 1: return .title1
+        case 2: return .title2
+        case 3: return .title3
+        default: return .body
+        }
+    }
+
+    private func headingFontWeight(for level: Int) -> NSFont.Weight {
+        switch level {
+        case 3: return .semibold
+        default: return .bold
         }
     }
 }
 
-private func inlineMarkdownText(_ source: String) -> some View {
-    InlineMarkdownText(inlineMarkdown(source))
+private func inlineMarkdownText(
+    _ source: String,
+    textStyle: NSFont.TextStyle = .body,
+    fontWeight: NSFont.Weight = .regular,
+    lineSpacing: CGFloat = 0,
+    foregroundColor: NSColor = .labelColor,
+    alignment: NSTextAlignment = .natural
+) -> some View {
+    InlineMarkdownText(
+        inlineMarkdown(source),
+        textStyle: textStyle,
+        fontWeight: fontWeight,
+        lineSpacing: lineSpacing,
+        foregroundColor: foregroundColor,
+        alignment: alignment
+    )
 }
 
-private struct InlineCodeAttribute: TextAttribute {}
-
 /// インラインコードを含む `AttributedString` を描画するビュー。
-/// `inlinePresentationIntent` に `.code` を含む範囲へ角丸の背景色を描画する。
+/// SwiftUI の `.textSelection(.enabled)` はカスタム `TextRenderer` をバイパスするため、
+/// インラインコードを含む場合のみ `NSTextView` + カスタム `NSLayoutManager` で GitHub 風の角丸背景を描画しつつ
+/// テキスト選択・コピーとリンククリックを両立させる。
 private struct InlineMarkdownText: View {
     let attributed: AttributedString
-    @Environment(\.colorScheme) private var colorScheme
+    let textStyle: NSFont.TextStyle
+    let fontWeight: NSFont.Weight
+    let lineSpacing: CGFloat
+    let foregroundColor: NSColor
+    let alignment: NSTextAlignment
 
-    init(_ attributed: AttributedString) {
+    init(
+        _ attributed: AttributedString,
+        textStyle: NSFont.TextStyle = .body,
+        fontWeight: NSFont.Weight = .regular,
+        lineSpacing: CGFloat = 0,
+        foregroundColor: NSColor = .labelColor,
+        alignment: NSTextAlignment = .natural
+    ) {
         self.attributed = attributed
+        self.textStyle = textStyle
+        self.fontWeight = fontWeight
+        self.lineSpacing = lineSpacing
+        self.foregroundColor = foregroundColor
+        self.alignment = alignment
     }
 
     var body: some View {
         if containsInlineCode(attributed) {
-            renderedText
-                .textRenderer(
-                    InlineCodeTextRenderer(
-                        backgroundColor: colorScheme == .dark
-                            ? Color.primary.opacity(0.12)
-                            : Color.primary.opacity(0.07)
-                    )
+            InlineCodeTextView(
+                attributed: attributed,
+                textStyle: textStyle,
+                fontWeight: fontWeight,
+                lineSpacing: lineSpacing,
+                foregroundColor: foregroundColor,
+                alignment: alignment
+            )
+            // lineFragmentPadding 分の水平オフセットを相殺し、通常テキストと左端を揃える
+            .padding(.horizontal, -InlineCodeStyle.horizontalInset)
+            .alignmentGuide(.firstTextBaseline) { _ in
+                let font = inlineMarkdownNSFont(
+                    textStyle: textStyle,
+                    weight: fontWeight,
+                    isCode: false,
+                    isBold: false,
+                    isItalic: false
                 )
+                return InlineCodeStyle.verticalInset + ceil(font.ascender)
+            }
         } else {
             Text(attributed)
+                .font(swiftUIFont)
+                .foregroundStyle(Color(nsColor: foregroundColor))
+                .lineSpacing(lineSpacing)
+                .multilineTextAlignment(swiftUITextAlignment)
+                .textSelection(.enabled)
         }
     }
 
-    private var renderedText: Text {
-        attributed.runs.reduce(Text(verbatim: "")) { partial, run in
-            let segment = Text(AttributedString(attributed[run.range]))
-            if run.inlinePresentationIntent?.contains(.code) == true {
-                return Text("\(partial)\(segment.customAttribute(InlineCodeAttribute()))")
-            }
-            return Text("\(partial)\(segment)")
+    private var swiftUIFont: Font {
+        let base: Font = switch textStyle {
+        case .title1: .title
+        case .title2: .title2
+        case .title3: .title3
+        case .callout: .callout
+        case .subheadline: .subheadline
+        case .caption1: .caption
+        default: .body
+        }
+        if fontWeight == .bold {
+            return base.bold()
+        } else if fontWeight == .semibold {
+            return base.weight(.semibold)
+        }
+        return base
+    }
+
+    private var swiftUITextAlignment: TextAlignment {
+        switch alignment {
+        case .center: .center
+        case .right: .trailing
+        default: .leading
         }
     }
 }
 
-private struct InlineCodeTextRenderer: TextRenderer {
-    let backgroundColor: Color
+private enum InlineCodeStyle {
+    static let horizontalPadding: CGFloat = 4
+    static let verticalPadding: CGFloat = 1
+    static let outerSpacing: CGFloat = 1.5
+    static let cornerRadius: CGFloat = 5
+    /// 行頭のインラインコード背景がクリップされないようにする水平インセット。
+    static let horizontalInset: CGFloat = horizontalPadding
+    static let verticalInset: CGFloat = verticalPadding + 1
 
-    var displayPadding: EdgeInsets {
-        EdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2)
+    static let backgroundColor = NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            NSColor(srgbRed: 110 / 255, green: 118 / 255, blue: 129 / 255, alpha: 0.4)
+        } else {
+            NSColor(srgbRed: 175 / 255, green: 184 / 255, blue: 193 / 255, alpha: 0.25)
+        }
+    }
+}
+
+private struct InlineCodeTextView: NSViewRepresentable {
+    let attributed: AttributedString
+    let textStyle: NSFont.TextStyle
+    let fontWeight: NSFont.Weight
+    let lineSpacing: CGFloat
+    let foregroundColor: NSColor
+    let alignment: NSTextAlignment
+
+    @Environment(\.openURL) private var openURL
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(openURL: openURL)
     }
 
-    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        for line in layout {
-            let rects = inlineCodeBackgroundRects(
-                from: line.map { run in
-                    (rect: run.typographicBounds.rect, isCode: run[InlineCodeAttribute.self] != nil)
-                }
-            )
-            for rect in rects {
-                let path = RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: rect)
-                ctx.fill(path, with: .color(backgroundColor))
+    func makeNSView(context: Context) -> NSTextView {
+        let textStorage = NSTextStorage()
+        let layoutManager = InlineCodeLayoutManager()
+        let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.lineFragmentPadding = InlineCodeStyle.horizontalInset
+        textContainer.widthTracksTextView = true
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+
+        let textView = NSTextView(frame: .zero, textContainer: textContainer)
+        textView.delegate = context.coordinator
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.isVerticallyResizable = false
+        textView.isHorizontallyResizable = false
+        textView.allowsUndo = false
+        textView.usesFindPanel = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.textContainerInset = NSSize(width: 0, height: InlineCodeStyle.verticalInset)
+        textView.linkTextAttributes = [
+            .foregroundColor: NSColor.linkColor,
+            .cursor: NSCursor.pointingHand,
+        ]
+        applyContent(to: textView)
+        return textView
+    }
+
+    func updateNSView(_ textView: NSTextView, context: Context) {
+        context.coordinator.openURL = openURL
+        applyContent(to: textView)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView textView: NSTextView, context: Context) -> CGSize? {
+        guard let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer else {
+            return nil
+        }
+        let targetWidth = proposal.width.map { max($0, 1) } ?? .greatestFiniteMagnitude
+        textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        let width = proposal.width ?? ceil(used.width + textContainer.lineFragmentPadding * 2)
+        let height = ceil(used.height + textView.textContainerInset.height * 2)
+        return CGSize(width: max(width, 1), height: max(height, 1))
+    }
+
+    private func applyContent(to textView: NSTextView) {
+        let rendered = makeInlineCodeNSAttributedString(
+            from: attributed,
+            textStyle: textStyle,
+            fontWeight: fontWeight,
+            lineSpacing: lineSpacing,
+            foregroundColor: foregroundColor,
+            alignment: alignment,
+            horizontalPadding: InlineCodeStyle.horizontalPadding,
+            outerSpacing: InlineCodeStyle.outerSpacing
+        )
+        if textView.textStorage?.isEqual(to: rendered) != true {
+            textView.textStorage?.setAttributedString(rendered)
+            textView.invalidateIntrinsicContentSize()
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var openURL: OpenURLAction
+
+        init(openURL: OpenURLAction) {
+            self.openURL = openURL
+        }
+
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            if let url = link as? URL {
+                openURL(url)
+                return true
             }
-            ctx.draw(line)
+            if let urlString = link as? String, let url = URL(string: urlString) {
+                openURL(url)
+                return true
+            }
+            return false
+        }
+    }
+}
+
+private final class InlineCodeLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        drawInlineCodeBackgrounds(forGlyphRange: glyphsToShow, at: origin)
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    private func drawInlineCodeBackgrounds(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard let textStorage, let textContainer = textContainers.first else { return }
+        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        guard charRange.length > 0 else { return }
+
+        InlineCodeStyle.backgroundColor.setFill()
+
+        textStorage.enumerateAttribute(.inlineCode, in: charRange, options: []) { value, range, _ in
+            guard value as? Bool == true, range.length > 0 else { return }
+            let codeGlyphRange = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let lastCharIndex = range.location + range.length - 1
+            let trailingKern = (textStorage.attribute(.kern, at: lastCharIndex, effectiveRange: nil) as? CGFloat) ?? 0
+            let fullRangeEndGlyph = NSMaxRange(codeGlyphRange)
+
+            let nsString = textStorage.string as NSString
+            enumerateLineFragments(forGlyphRange: codeGlyphRange) { _, usedRect, _, lineGlyphRange, _ in
+                let intersectedGlyphs = NSIntersectionRange(codeGlyphRange, lineGlyphRange)
+                guard intersectedGlyphs.length > 0 else { return }
+                var lineCharRange = self.characterRange(forGlyphRange: intersectedGlyphs, actualGlyphRange: nil)
+                let isLastFragment = NSMaxRange(intersectedGlyphs) >= fullRangeEndGlyph
+
+                // 折り返し行の末尾空白で背景が余分に伸びないようトリムする
+                if !isLastFragment {
+                    while lineCharRange.length > 0 {
+                        let lastChar = nsString.character(at: NSMaxRange(lineCharRange) - 1)
+                        if lastChar == 0x20 || lastChar == 0x09 {
+                            lineCharRange.length -= 1
+                        } else {
+                            break
+                        }
+                    }
+                }
+                guard lineCharRange.length > 0 else { return }
+
+                let trimmedGlyphs = self.glyphRange(forCharacterRange: lineCharRange, actualCharacterRange: nil)
+                let glyphBounds = self.boundingRect(forGlyphRange: trimmedGlyphs, in: textContainer)
+                // boundingRect には lineSpacing が含まれうるため、縦方向は usedRect に合わせる
+                let rawRect = CGRect(
+                    x: glyphBounds.minX,
+                    y: usedRect.minY,
+                    width: glyphBounds.width,
+                    height: usedRect.height
+                )
+                let adjusted = inlineCodeBackgroundRect(
+                    for: rawRect.offsetBy(dx: origin.x, dy: origin.y),
+                    horizontalPadding: InlineCodeStyle.horizontalPadding,
+                    verticalPadding: InlineCodeStyle.verticalPadding,
+                    trailingKern: isLastFragment ? trailingKern : 0,
+                    outerSpacing: InlineCodeStyle.outerSpacing
+                )
+                let path = NSBezierPath(
+                    roundedRect: adjusted,
+                    xRadius: InlineCodeStyle.cornerRadius,
+                    yRadius: InlineCodeStyle.cornerRadius
+                )
+                path.fill()
+            }
         }
     }
 }
@@ -287,9 +519,7 @@ private struct MarkdownListView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .fixedSize()
-                    inlineMarkdownText(item.text)
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
+                    inlineMarkdownText(item.text, lineSpacing: 3)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -416,10 +646,12 @@ private struct MarkdownTableView: View {
         isHeader: Bool,
         background: Color
     ) -> some View {
-        inlineMarkdownText(text)
-            .font(isHeader ? .callout.weight(.semibold) : .callout)
-            .multilineTextAlignment(textAlignment(for: alignment))
-            .textSelection(.enabled)
+        inlineMarkdownText(
+            text,
+            textStyle: .callout,
+            fontWeight: isHeader ? .semibold : .regular,
+            alignment: nsTextAlignment(for: alignment)
+        )
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: frameAlignment(for: alignment))
@@ -434,11 +666,11 @@ private struct MarkdownTableView: View {
         }
     }
 
-    private func textAlignment(for alignment: MarkdownTableAlignment) -> TextAlignment {
+    private func nsTextAlignment(for alignment: MarkdownTableAlignment) -> NSTextAlignment {
         switch alignment {
-        case .leading: return .leading
+        case .leading: return .left
         case .center: return .center
-        case .trailing: return .trailing
+        case .trailing: return .right
         }
     }
 }
@@ -482,10 +714,11 @@ private struct ThoughtBlockView: View {
                 TimelineTimestampText(timestamp: timestamp)
             }
 
-            InlineMarkdownText(translatedThought(text, translations: showsOriginal ? [:] : translations))
-                .lineSpacing(3)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
+            InlineMarkdownText(
+                translatedThought(text, translations: showsOriginal ? [:] : translations),
+                lineSpacing: 3,
+                foregroundColor: .secondaryLabelColor
+            )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 2)
             if hasTranslation {
@@ -1529,32 +1762,156 @@ private nonisolated func strongDelimiterPairs(in characters: [Character]) -> [(o
     return pairs
 }
 
+extension NSAttributedString.Key {
+    nonisolated static let inlineCode = NSAttributedString.Key("HypergravityInlineCode")
+}
+
 /// `AttributedString` にインラインコード（`.code`）のランが含まれるかを返す。
 nonisolated func containsInlineCode(_ attributed: AttributedString) -> Bool {
     attributed.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true }
 }
 
-/// 1 行分のラン配列から、連続するインラインコードの矩形を結合し背景描画用の矩形配列を返す。
-nonisolated func inlineCodeBackgroundRects(
-    from runs: [(rect: CGRect, isCode: Bool)],
-    horizontalPadding: CGFloat = 2,
-    verticalPadding: CGFloat = 1
-) -> [CGRect] {
-    var result: [CGRect] = []
-    var current: CGRect?
+/// インラインコードの背景描画用に、パディングと末尾カーニングを考慮した矩形を返す。
+nonisolated func inlineCodeBackgroundRect(
+    for rawRect: CGRect,
+    horizontalPadding: CGFloat = 4,
+    verticalPadding: CGFloat = 1,
+    trailingKern: CGFloat = 0,
+    outerSpacing: CGFloat = 1.5
+) -> CGRect {
+    let minX = rawRect.minX - horizontalPadding
+    // trailingKern がある場合、rawRect.maxX はすでに文字の右端 + trailingKern になっている
+    let maxX = trailingKern > 0
+        ? rawRect.maxX - outerSpacing
+        : rawRect.maxX + horizontalPadding
+    return CGRect(
+        x: minX,
+        y: rawRect.minY - verticalPadding,
+        width: max(0, maxX - minX),
+        height: rawRect.height + verticalPadding * 2
+    )
+}
 
-    for run in runs {
-        if run.isCode {
-            current = current.map { $0.union(run.rect) } ?? run.rect
-        } else if let rect = current {
-            result.append(rect.insetBy(dx: -horizontalPadding, dy: -verticalPadding))
-            current = nil
+/// `AttributedString` を GitHub 風インラインコード描画用の `NSAttributedString` に変換する。
+nonisolated func makeInlineCodeNSAttributedString(
+    from attributed: AttributedString,
+    textStyle: NSFont.TextStyle = .body,
+    fontWeight: NSFont.Weight = .regular,
+    lineSpacing: CGFloat = 0,
+    foregroundColor: NSColor = .labelColor,
+    alignment: NSTextAlignment = .natural,
+    horizontalPadding: CGFloat = 4,
+    outerSpacing: CGFloat = 1.5
+) -> NSAttributedString {
+    let paragraphStyle = NSMutableParagraphStyle()
+    paragraphStyle.lineSpacing = lineSpacing
+    paragraphStyle.alignment = alignment
+
+    let result = NSMutableAttributedString()
+    var codeRanges: [NSRange] = []
+
+    for run in attributed.runs {
+        let substring = String(attributed[run.range].characters)
+        guard !substring.isEmpty else { continue }
+
+        let intent = run.inlinePresentationIntent ?? []
+        let isCode = intent.contains(.code)
+        let isBold = intent.contains(.stronglyEmphasized)
+        let isItalic = intent.contains(.emphasized)
+        let isStrikethrough = intent.contains(.strikethrough)
+
+        let font = inlineMarkdownNSFont(
+            textStyle: textStyle,
+            weight: fontWeight,
+            isCode: isCode,
+            isBold: isBold,
+            isItalic: isItalic
+        )
+
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .paragraphStyle: paragraphStyle,
+            .foregroundColor: run.link != nil ? NSColor.linkColor : foregroundColor,
+        ]
+        if isCode {
+            attrs[.inlineCode] = true
+        }
+        if isStrikethrough {
+            attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        }
+        if let link = run.link {
+            attrs[.link] = link
+        }
+
+        let start = result.length
+        result.append(NSAttributedString(string: substring, attributes: attrs))
+        if isCode {
+            let newRange = NSRange(location: start, length: result.length - start)
+            if let last = codeRanges.last, NSMaxRange(last) == start {
+                codeRanges[codeRanges.count - 1] = NSRange(
+                    location: last.location,
+                    length: last.length + newRange.length
+                )
+            } else {
+                codeRanges.append(newRange)
+            }
         }
     }
-    if let rect = current {
-        result.append(rect.insetBy(dx: -horizontalPadding, dy: -verticalPadding))
+
+    // コード片の前後が周囲の文字と重ならないよう、コピー時に空白を増やさずカーニングで余白を作る
+    let kernAmount = horizontalPadding + outerSpacing
+    let fullString = result.string as NSString
+    for range in codeRanges {
+        if range.location > 0 {
+            let prevRange = fullString.rangeOfComposedCharacterSequence(at: range.location - 1)
+            let prevChar = fullString.substring(with: prevRange)
+            if prevChar != "\n" {
+                let existing = (result.attribute(.kern, at: prevRange.location, effectiveRange: nil) as? CGFloat) ?? 0
+                result.addAttribute(.kern, value: existing + kernAmount, range: prevRange)
+            }
+        }
+        let end = NSMaxRange(range)
+        if end < fullString.length {
+            let nextRange = fullString.rangeOfComposedCharacterSequence(at: end)
+            let nextChar = fullString.substring(with: nextRange)
+            if nextChar != "\n" {
+                let lastRange = fullString.rangeOfComposedCharacterSequence(at: end - 1)
+                let existing = (result.attribute(.kern, at: lastRange.location, effectiveRange: nil) as? CGFloat) ?? 0
+                result.addAttribute(.kern, value: existing + kernAmount, range: lastRange)
+            }
+        }
     }
+
     return result
+}
+
+private nonisolated func inlineMarkdownNSFont(
+    textStyle: NSFont.TextStyle,
+    weight: NSFont.Weight,
+    isCode: Bool,
+    isBold: Bool,
+    isItalic: Bool
+) -> NSFont {
+    let effectiveStyle: NSFont.TextStyle = (isCode && textStyle == .body) ? .callout : textStyle
+    let baseFont = NSFont.preferredFont(forTextStyle: effectiveStyle)
+    var descriptor = baseFont.fontDescriptor
+    if isCode, let monospaced = descriptor.withDesign(.monospaced) {
+        descriptor = monospaced
+    }
+    var traits = descriptor.symbolicTraits
+    if isBold {
+        traits.insert(.bold)
+    }
+    if isItalic {
+        traits.insert(.italic)
+    }
+    descriptor = descriptor.withSymbolicTraits(traits)
+    if !isBold && weight != .regular {
+        descriptor = descriptor.addingAttributes([
+            .traits: [NSFontDescriptor.TraitKey.weight: weight]
+        ])
+    }
+    return NSFont(descriptor: descriptor, size: 0) ?? NSFont.preferredFont(forTextStyle: effectiveStyle)
 }
 
 nonisolated enum TimelineLinkAction: Equatable, Sendable {
