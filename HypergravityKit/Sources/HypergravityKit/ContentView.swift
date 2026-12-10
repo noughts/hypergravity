@@ -507,7 +507,6 @@ struct ContentView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                 }
-                Divider()
                 ComposerAreaView(
                     store: store,
                     isRunning: session.isRunning,
@@ -581,8 +580,6 @@ struct ContentView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            Divider()
 
             ComposerAreaView(
                 store: store,
@@ -726,9 +723,8 @@ private struct ComposerAreaView: View {
 
     var body: some View {
         let filteredCommands = store.filteredSlashCommands
-        let placeholderKey: LocalizedStringKey = store.supportsImagePrompt
-            ? "Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)"
-            : "Ask anything... (⏎ to send, ⇧⏎ for newline)"
+        let fieldShape = RoundedRectangle(cornerRadius: 19, style: .continuous)
+        let isDropHighlighted = isImageDropTargeted && store.supportsImagePrompt
 
         VStack(alignment: .leading, spacing: 8) {
             if let errorMessage {
@@ -736,6 +732,7 @@ private struct ComposerAreaView: View {
                     .font(.callout)
                     .foregroundStyle(.red)
                     .lineLimit(2)
+                    .padding(.horizontal, 4)
             }
 
             if !filteredCommands.isEmpty {
@@ -755,10 +752,10 @@ private struct ComposerAreaView: View {
                                             .lineLimit(1)
                                     }
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
                                 .frame(maxWidth: 220, alignment: .leading)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
@@ -766,95 +763,112 @@ private struct ComposerAreaView: View {
                 }
             }
 
-            if !store.composerImages.isEmpty {
-                ComposerImagesStripView(
-                    images: store.composerImages,
-                    onRemove: { store.removeComposerImage(id: $0) }
-                )
-            }
-
-            HStack(alignment: .bottom, spacing: 8) {
-                if store.supportsImagePrompt {
-                    Button {
-                        store.chooseImages()
-                    } label: {
-                        Image(systemName: "photo.badge.plus")
-                            .font(.title)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .disabled(isRunning)
-                    .accessibilityLabel("Attach Images")
-                    .help("Attach Images (or paste / drag & drop)")
-                }
-
-                ZStack(alignment: .topLeading) {
-                    Text(placeholderKey)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .allowsHitTesting(false)
-                        .opacity(store.composerText.isEmpty ? 1 : 0)
-
-                    TextField("", text: $store.composerText, axis: .vertical)
-                        .labelsHidden()
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...8)
-                        .focused(isFocused)
-                        .accessibilityLabel(Text(placeholderKey))
-                        .onSubmit {
-                            if !isRunning && canSend {
-                                store.sendCurrentPrompt()
-                            }
+            GlassEffectContainer(spacing: 10) {
+                HStack(alignment: .bottom, spacing: 10) {
+                    if store.supportsImagePrompt {
+                        Button {
+                            store.chooseImages()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
                         }
-                }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            isImageDropTargeted && store.supportsImagePrompt
-                                ? Color.accentColor
-                                : Color.primary.opacity(0.12),
-                            lineWidth: isImageDropTargeted && store.supportsImagePrompt ? 2 : 1
-                        )
-                )
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .opacity(isRunning ? 0.45 : 1)
+                        .disabled(isRunning)
+                        .accessibilityLabel("Attach Images")
+                        .help("Attach Images (or paste / drag & drop)")
+                    }
 
-                if isRunning {
-                    Button {
-                        store.cancelActiveTurn()
-                    } label: {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.red)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !store.composerImages.isEmpty {
+                            ComposerImagesStripView(
+                                images: store.composerImages,
+                                onRemove: { store.removeComposerImage(id: $0) }
+                            )
+                        }
+
+                        ZStack(alignment: .topLeading) {
+                            Text("Ask anything...")
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .allowsHitTesting(false)
+                                .opacity(store.composerText.isEmpty ? 1 : 0)
+
+                            TextField("", text: $store.composerText, axis: .vertical)
+                                .labelsHidden()
+                                .textFieldStyle(.plain)
+                                .lineLimit(1...8)
+                                .focused(isFocused)
+                                .accessibilityLabel(Text("Ask anything..."))
+                                .onSubmit {
+                                    if !isRunning && canSend {
+                                        store.sendCurrentPrompt()
+                                    }
+                                }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Stop Generation")
-                    .help("Stop Generation")
-                } else {
-                    Button {
-                        store.sendCurrentPrompt()
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.largeTitle)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(
+                        isDropHighlighted
+                            ? Color.accentColor.opacity(0.08)
+                            : Color.primary.opacity(0.03),
+                        in: fieldShape
+                    )
+                    .overlay(
+                        fieldShape.strokeBorder(
+                            isDropHighlighted
+                                ? Color.accentColor
+                                : Color.primary.opacity(0.14),
+                            lineWidth: isDropHighlighted ? 1.5 : 1
+                        )
+                    )
+
+                    if isRunning {
+                        Button {
+                            store.cancelActiveTurn()
+                        } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(.red).interactive(), in: .circle)
+                        .accessibilityLabel("Stop Generation")
+                        .help("Stop Generation")
+                    } else {
+                        Button {
+                            store.sendCurrentPrompt()
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(canSend ? Color.white : Color.secondary.opacity(0.5))
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(
+                            canSend ? .regular.tint(.accentColor).interactive() : .regular,
+                            in: .circle
+                        )
+                        .disabled(!canSend)
+                        .accessibilityLabel("Send Prompt")
+                        .help("Send Prompt")
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.4))
-                    .disabled(!canSend)
-                    .accessibilityLabel("Send Prompt")
-                    .help("Send Prompt")
                 }
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(
-            isImageDropTargeted && store.supportsImagePrompt
-                ? Color.accentColor.opacity(0.06)
-                : Color.clear
-        )
+        .padding(.top, 8)
+        .padding(.bottom, 14)
         .onDrop(of: [.fileURL, .image], isTargeted: $isImageDropTargeted) { providers in
             store.handleDroppedImageProviders(providers)
         }

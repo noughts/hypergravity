@@ -372,6 +372,23 @@
         }
       }
     },
+    "Ask anything..." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask anything..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "何でも質問..."
+          }
+        }
+      }
+    },
     "Ask anything or paste images... (⏎ to send, ⇧⏎ for newline)" : {
       "extractionState" : "stale",
       "localizations" : {
