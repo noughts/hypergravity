@@ -1,0 +1,326 @@
+import AppKit
+import Foundation
+import Testing
+@testable import HypergravityKit
+
+@Suite
+struct MarkdownTests {
+    @Test func splitMarkdownBlocksSeparatesHeadingsAndCodeFences() {
+        let md = """
+        ### Result
+        Here is output:
+        ```swift
+        let x = 1
+        ```
+        Done.
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .heading(level: 3, text: "Result"),
+            .prose("Here is output:"),
+            .code(language: "swift", content: "let x = 1"),
+            .prose("Done.")
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesIndentedCodeFenceInsideList() {
+        let md = """
+        - **Guided Generation**
+          - 自由文をパースする必要がなく、Swift の構造体でそのまま候補配列を受け取れます。
+          ```swift
+          import FoundationModels
+
+          @Generable
+          struct SuggestedPrompts {
+              var suggestions: [String]
+          }
+          ```
+          - 次の項目
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .list([
+                MarkdownListItem(marker: .bullet, depth: 0, text: "**Guided Generation**"),
+                MarkdownListItem(marker: .bullet, depth: 1, text: "自由文をパースする必要がなく、Swift の構造体でそのまま候補配列を受け取れます。")
+            ]),
+            .code(language: "swift", content: """
+            import FoundationModels
+
+            @Generable
+            struct SuggestedPrompts {
+                var suggestions: [String]
+            }
+            """),
+            .list([
+                MarkdownListItem(marker: .bullet, depth: 0, text: "次の項目")
+            ])
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesExtendedCodeFences() {
+        let md = """
+        ````markdown
+        ```swift
+        let x = 1
+        ```
+        ````
+
+          ~~~bash
+          echo "hi"
+          ~~~
+
+        ```inline```
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .code(language: "markdown", content: "```swift\nlet x = 1\n```"),
+            .code(language: "bash", content: "echo \"hi\""),
+            .prose("```inline```")
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesGFMTablesWithAlignmentsAndInlinePipes() {
+        let md = """
+        取りうる選択肢
+        | 案 | 内容 | メリット | デメリット |
+        |:---|:---:|---:|---|
+        | A. `agy conversations clean` で削除 | `a | b` | a \\| b | 完全削除 |
+        | B. 非表示リスト | ローカル保存 | 復元可能 |
+        補足テキスト
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .prose("取りうる選択肢"),
+            .table(MarkdownTable(
+                headers: ["案", "内容", "メリット", "デメリット"],
+                alignments: [.leading, .center, .trailing, .leading],
+                rows: [
+                    ["A. `agy conversations clean` で削除", "`a | b`", "a | b", "完全削除"],
+                    ["B. 非表示リスト", "ローカル保存", "復元可能", ""]
+                ]
+            )),
+            .prose("補足テキスト")
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesTablesWithoutOuterPipesAndIgnoresNonTables() {
+        let md = """
+        Col 1 | Col 2
+        --- | ---:
+        Left | Right
+
+        Title
+        ---
+        ```markdown
+        | a | b |
+        |---|---|
+        | 1 | 2 |
+        ```
+        | mismatched | columns |
+        |---|
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .table(MarkdownTable(
+                headers: ["Col 1", "Col 2"],
+                alignments: [.leading, .trailing],
+                rows: [["Left", "Right"]]
+            )),
+            .prose("Title"),
+            .thematicBreak,
+            .code(language: "markdown", content: "| a | b |\n|---|---|\n| 1 | 2 |"),
+            .prose("| mismatched | columns |\n|---|")
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesStandaloneImageLines() {
+        let md = """
+        撮影しました。
+
+        ![Sim 1 Screenshot](file:///var/folders/T/Capture%20Sim%201-screenshot.png)
+        ![](/tmp/shot.png)
+        ![remote](https://example.com/a.png)
+        本文中の ![inline](file:///a.png) は画像にしない
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .prose("撮影しました。"),
+            .image(alt: "Sim 1 Screenshot", url: URL(string: "file:///var/folders/T/Capture%20Sim%201-screenshot.png")!),
+            .image(alt: "", url: URL(filePath: "/tmp/shot.png")),
+            .prose("![remote](https://example.com/a.png)\n本文中の ![inline](file:///a.png) は画像にしない")
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesBulletAndOrderedListsWithNestingAndContinuations() {
+        let md = """
+        主な課題:
+        - 冷蔵庫は熱を排出します。
+        - ワンルームでは溶かしても
+        部屋が暖まります。
+          * 入れ子の **項目**
+
+        - 空行を挟んだ項目
+        1. 番号付き
+        10) 原文の番号を保つ
+
+        続きの段落
+        *強調* と **太字** はリストにしない
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .prose("主な課題:"),
+            .list([
+                MarkdownListItem(marker: .bullet, depth: 0, text: "冷蔵庫は熱を排出します。"),
+                MarkdownListItem(marker: .bullet, depth: 0, text: "ワンルームでは溶かしても\n部屋が暖まります。"),
+                MarkdownListItem(marker: .bullet, depth: 1, text: "入れ子の **項目**"),
+                MarkdownListItem(marker: .bullet, depth: 0, text: "空行を挟んだ項目")
+            ]),
+            .list([
+                MarkdownListItem(marker: .ordered("1."), depth: 0, text: "番号付き"),
+                MarkdownListItem(marker: .ordered("10)"), depth: 0, text: "原文の番号を保つ")
+            ]),
+            .prose("続きの段落\n*強調* と **太字** はリストにしない")
+        ])
+    }
+
+    @Test func splitMarkdownBlocksEndsListAtOtherBlocks() {
+        let md = """
+        - 項目
+        ---
+        - 次のリスト
+        ## 見出し
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .list([MarkdownListItem(marker: .bullet, depth: 0, text: "項目")]),
+            .thematicBreak,
+            .list([MarkdownListItem(marker: .bullet, depth: 0, text: "次のリスト")]),
+            .heading(level: 2, text: "見出し")
+        ])
+    }
+
+    @Test func applyingUnparsedStrongEmphasisBoldsDelimitersNextToCJKPunctuation() throws {
+        let source = "力はなく、**「顔\nの近くだけ」レベル（同等）**にとどまります。`a**b**c` と **通常の太字** と ** 空白 ** はそのまま"
+        let parsed = try AttributedString(
+            markdown: source,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )
+        let result = applyingUnparsedStrongEmphasis(parsed)
+
+        #expect(String(result.characters)
+            == "力はなく、「顔\nの近くだけ」レベル（同等）にとどまります。a**b**c と 通常の太字 と ** 空白 ** はそのまま")
+        let boldText = result.runs
+            .filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+            .map { String(result[$0.range].characters) }
+        #expect(boldText == ["「顔\nの近くだけ」レベル（同等）", "通常の太字"])
+    }
+
+    @Test func applyingUnparsedStrongEmphasisDoesNotPairAcrossBlankLines() throws {
+        let source = "（前）**の段落\n\n次の段落（後）**です"
+        let parsed = try AttributedString(
+            markdown: source,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )
+        #expect(String(applyingUnparsedStrongEmphasis(parsed).characters) == source)
+    }
+
+    @Test func containsInlineCodeDetectsCodeRunsOnly() {
+        #expect(containsInlineCode(inlineMarkdown("plain text **bold** [link](https://example.com)")) == false)
+        #expect(containsInlineCode(inlineMarkdown("use `TimelineScrollView` here")) == true)
+        #expect(containsInlineCode(inlineMarkdown("bold **`@Generable`** code")) == true)
+    }
+
+    @Test func inlineCodeBackgroundRectAccountsForPaddingAndTrailingKern() {
+        let raw = CGRect(x: 20, y: 10, width: 50, height: 14)
+
+        let withoutKern = inlineCodeBackgroundRect(
+            for: raw,
+            horizontalPadding: 4,
+            verticalPadding: 1,
+            trailingKern: 0,
+            outerSpacing: 1.5
+        )
+        #expect(withoutKern == CGRect(x: 16, y: 9, width: 58, height: 16))
+
+        // trailingKern があるときは raw.maxX がすでに余白を含んでいるため outerSpacing 分だけ引く
+        let withKern = inlineCodeBackgroundRect(
+            for: raw,
+            horizontalPadding: 4,
+            verticalPadding: 1,
+            trailingKern: 5.5,
+            outerSpacing: 1.5
+        )
+        #expect(withKern == CGRect(x: 16, y: 9, width: 52.5, height: 16))
+    }
+
+    @Test func makeInlineCodeNSAttributedStringMarksCodeAndPreservesPlainText() {
+        let source = "Use `foo`, **`baz`**, and [bar](https://example.com) now"
+        let ns = makeInlineCodeNSAttributedString(
+            from: inlineMarkdown(source),
+            horizontalPadding: 4,
+            outerSpacing: 1.5
+        )
+
+        // コピーされる文字列に余計な空白が挿入されないこと
+        #expect(ns.string == "Use foo, baz, and bar now")
+
+        let nsString = ns.string as NSString
+        let fooRange = nsString.range(of: "foo")
+        let bazRange = nsString.range(of: "baz")
+        let barRange = nsString.range(of: "bar")
+
+        #expect(ns.attribute(.inlineCode, at: fooRange.location, effectiveRange: nil) as? Bool == true)
+        #expect(ns.attribute(.inlineCode, at: bazRange.location, effectiveRange: nil) as? Bool == true)
+        #expect(ns.attribute(.inlineCode, at: 0, effectiveRange: nil) == nil)
+        #expect(ns.attribute(.link, at: barRange.location, effectiveRange: nil) as? URL == URL(string: "https://example.com"))
+
+        // コードの直前文字と末尾文字にカーニングが付くこと
+        #expect(ns.attribute(.kern, at: fooRange.location - 1, effectiveRange: nil) as? CGFloat == 5.5)
+        #expect(ns.attribute(.kern, at: NSMaxRange(fooRange) - 1, effectiveRange: nil) as? CGFloat == 5.5)
+
+        // 先頭・末尾にコードがある場合は範囲外アクセスせず適切に片側だけカーニングが付くこと
+        let edge = makeInlineCodeNSAttributedString(from: inlineMarkdown("`solo`"), horizontalPadding: 4, outerSpacing: 1.5)
+        #expect(edge.string == "solo")
+        #expect(edge.attribute(.inlineCode, at: 0, effectiveRange: nil) as? Bool == true)
+        #expect(edge.attribute(.kern, at: 3, effectiveRange: nil) == nil)
+    }
+
+    @Test func parseMarkdownImageLineAcceptsOnlyLocalImages() {
+        #expect(parseMarkdownImageLine("![a](images/a.png)") == nil)
+        #expect(parseMarkdownImageLine("![a](file:///a.png") == nil)
+        #expect(parseMarkdownImageLine("[a](file:///a.png)") == nil)
+        #expect(parseMarkdownImageLine("![a](https://example.com/a.png)") == nil)
+        #expect(parseMarkdownImageLine("![a](data:image/png;base64,AAAA)") == nil)
+        #expect(parseMarkdownImageLine("  ![a](file:///tmp/a.png)  ")?.url == URL(string: "file:///tmp/a.png"))
+    }
+
+    @Test func timelineLinkActionOpensReadableLocalFilesWithQuickLookAndConfirmsOthers() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-link-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let imageFile = tempDir.appending(path: "cozy cat.jpg")
+        try Data("img".utf8).write(to: imageFile)
+        let sourceFile = tempDir.appending(path: "TimelineViews.swift")
+        try Data("let x = 1".utf8).write(to: sourceFile)
+
+        // http(s) はシステムに任せる
+        #expect(timelineLinkAction(for: URL(string: "https://example.com")!) == .system)
+        #expect(timelineLinkAction(for: URL(string: "HTTP://example.com")!) == .system)
+
+        // 読み取り可能なローカルファイルは Quick Look で開く（スペースや行番号フラグメント付きも正規化される）
+        #expect(timelineLinkAction(for: imageFile) == .quickLook(URL(filePath: imageFile.path(percentEncoded: false))))
+        let fragmentURL = URL(string: "\(sourceFile.absoluteString)#L10-L20")!
+        #expect(timelineLinkAction(for: fragmentURL) == .quickLook(URL(filePath: sourceFile.path(percentEncoded: false))))
+
+        // ディレクトリ・存在しないファイル・その他スキーム・相対パスは確認ダイアログ
+        #expect(timelineLinkAction(for: tempDir) == .confirm(tempDir))
+        let missingFile = tempDir.appending(path: "missing.png")
+        #expect(timelineLinkAction(for: missingFile) == .confirm(missingFile))
+        let prefsURL = URL(string: "x-apple.systempreferences:com.apple.preference")!
+        #expect(timelineLinkAction(for: prefsURL) == .confirm(prefsURL))
+        let relativeURL = URL(string: "relative/path")!
+        #expect(timelineLinkAction(for: relativeURL) == .confirm(relativeURL))
+    }
+}
