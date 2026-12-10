@@ -806,11 +806,15 @@ struct ToolCallGroupView: View {
     }
 
     private var hasActiveTool: Bool {
-        toolCalls.contains { $0.status == .inProgress || $0.status == .pending }
+        toolCalls.contains { $0.status.isActive }
     }
 
     private var hasFailedTool: Bool {
         toolCalls.contains { $0.status == .failed }
+    }
+
+    private var durationText: String? {
+        toolCallGroupDuration(toolCalls).map(formatToolCallDuration)
     }
 
     var body: some View {
@@ -852,6 +856,13 @@ struct ToolCallGroupView: View {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.tertiary)
+
+                    if let durationText {
+                        Text(durationText)
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                            .fixedSize()
+                    }
 
                     Spacer(minLength: 0)
                 }
@@ -2201,6 +2212,60 @@ private struct ToolCallImageThumbnailsPreview: View {
 
 #Preview("Tool Call Image Thumbnails") {
     ToolCallImageThumbnailsPreview()
+}
+
+#Preview("Tool Call Group Duration") {
+    let base = Date(timeIntervalSince1970: 1_700_000_000)
+    VStack(alignment: .leading, spacing: 12) {
+        ToolCallGroupView(toolCalls: [
+            ToolCallState(
+                toolCallId: "d1",
+                name: "read_file",
+                title: "Read File",
+                kind: "read",
+                status: .completed,
+                outputText: nil,
+                startedAt: base,
+                completedAt: base.addingTimeInterval(0.3)
+            ),
+            ToolCallState(
+                toolCallId: "d2",
+                name: "run_command",
+                title: "Run Command",
+                kind: "execute",
+                status: .completed,
+                outputText: nil,
+                startedAt: base.addingTimeInterval(0.3),
+                completedAt: base.addingTimeInterval(0.8)
+            )
+        ])
+        ToolCallGroupView(toolCalls: [
+            ToolCallState(
+                toolCallId: "d3",
+                name: "run_command",
+                title: "Long Build",
+                kind: "execute",
+                status: .completed,
+                outputText: nil,
+                startedAt: base,
+                completedAt: base.addingTimeInterval(85.2)
+            )
+        ])
+        ToolCallGroupView(toolCalls: [
+            ToolCallState(
+                toolCallId: "d4",
+                name: "run_command",
+                title: "Still Running",
+                kind: "execute",
+                status: .inProgress,
+                outputText: nil,
+                startedAt: base,
+                completedAt: nil
+            )
+        ])
+    }
+    .padding(20)
+    .frame(width: 560, alignment: .leading)
 }
 
 #Preview("Indented Code Block in List") {

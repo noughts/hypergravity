@@ -312,6 +312,10 @@ nonisolated enum ToolCallStatus: Equatable, Sendable {
         }
     }
 
+    var isActive: Bool {
+        self == .pending || self == .inProgress
+    }
+
     var label: String {
         switch self {
         case .pending: return String(localized: "Waiting")
@@ -335,6 +339,10 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
     /// ACP の `rawInput`(agy は旧形式の `args` にも同じ値を入れる)。
     let rawInput: JSONValue?
     let outputText: String?
+    /// ライブ受信時の開始時刻（リプレイ時は `nil`）。
+    let startedAt: Date?
+    /// ライブ受信時の完了時刻（未完了またはリプレイ時は `nil`）。
+    let completedAt: Date?
 
     init(
         toolCallId: String,
@@ -346,7 +354,9 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         diffs: [ACPFileDiff] = [],
         images: [ACPImageContent] = [],
         rawInput: JSONValue? = nil,
-        outputText: String?
+        outputText: String?,
+        startedAt: Date? = nil,
+        completedAt: Date? = nil
     ) {
         self.toolCallId = toolCallId
         self.name = name
@@ -358,6 +368,8 @@ nonisolated struct ToolCallState: Identifiable, Equatable, Sendable {
         self.images = images
         self.rawInput = rawInput
         self.outputText = outputText
+        self.startedAt = startedAt
+        self.completedAt = completedAt
     }
 
     var id: String { toolCallId }

@@ -1922,6 +1922,163 @@ struct HypergravityKitTests {
         #expect(segments[1].isActive == false)
     }
 
+    @Test func applySessionUpdateRecordsToolCallStartAndCompletionTimes() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t1 = t0.addingTimeInterval(0.3)
+        let t2 = t0.addingTimeInterval(0.8)
+        var state = SessionState(sessionId: "s-duration", cwd: "/tmp")
+
+        state = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "t1",
+                name: "read_file",
+                title: "Read",
+                kind: "read",
+                status: .inProgress,
+                outputText: nil
+            )),
+            to: state,
+            receivedAt: t0
+        )
+        state = applySessionUpdate(
+            .toolCallUpdate(ToolCallState(
+                toolCallId: "t1",
+                name: "",
+                title: "",
+                kind: nil,
+                status: .completed,
+                outputText: "ok"
+            )),
+            to: state,
+            receivedAt: t1
+        )
+        state = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "t2",
+                name: "run_command",
+                title: "Run",
+                kind: "execute",
+                status: .inProgress,
+                outputText: nil
+            )),
+            to: state,
+            receivedAt: t1
+        )
+        state = applySessionUpdate(
+            .toolCallUpdate(ToolCallState(
+                toolCallId: "t2",
+                name: "",
+                title: "",
+                kind: nil,
+                status: .completed,
+                outputText: "done"
+            )),
+            to: state,
+            receivedAt: t2
+        )
+
+        let calls: [ToolCallState] = state.timeline.compactMap { item in
+            if case .toolCall(let call, _) = item { return call }
+            return nil
+        }
+        #expect(calls.count == 2)
+        #expect(calls[0].startedAt == t0)
+        #expect(calls[0].completedAt == t1)
+        #expect(calls[1].startedAt == t1)
+        #expect(calls[1].completedAt == t2)
+
+        let duration = toolCallGroupDuration(calls)
+        #expect(duration != nil)
+        #expect(abs((duration ?? 0) - 0.8) < 0.0001)
+
+        // リプレイ（receivedAt == nil）では時刻を持たない
+        var replayed = SessionState(sessionId: "s-replay", cwd: "/tmp")
+        replayed = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "r1",
+                name: "read_file",
+                title: "Read",
+                kind: "read",
+                status: .completed,
+                outputText: "ok"
+            )),
+            to: replayed,
+            receivedAt: nil
+        )
+        let replayedCalls: [ToolCallState] = replayed.timeline.compactMap { item in
+            if case .toolCall(let call, _) = item { return call }
+            return nil
+        }
+        #expect(replayedCalls.first?.startedAt == nil)
+        #expect(replayedCalls.first?.completedAt == nil)
+        #expect(toolCallGroupDuration(replayedCalls) == nil)
+    }
+
+    @Test func toolCallGroupDurationHandlesActiveAndBoundaryCases() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let finished = ToolCallState(
+            toolCallId: "c1",
+            name: "read_file",
+            title: "Read",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(0.4)
+        )
+        let failed = ToolCallState(
+            toolCallId: "c2",
+            name: "run_command",
+            title: "Run",
+            kind: "execute",
+            status: .failed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.1),
+            completedAt: base.addingTimeInterval(0.9)
+        )
+        let running = ToolCallState(
+            toolCallId: "c3",
+            name: "run_command",
+            title: "Running",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.9),
+            completedAt: nil
+        )
+        let instant = ToolCallState(
+            toolCallId: "c4",
+            name: "read_file",
+            title: "Instant",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base
+        )
+
+        #expect(toolCallGroupDuration([]) == nil)
+        #expect(toolCallGroupDuration([finished, running]) == nil)
+        #expect(toolCallGroupDuration([instant]) == nil)
+        let duration = toolCallGroupDuration([finished, failed])
+        #expect(duration != nil)
+        #expect(abs((duration ?? 0) - 0.9) < 0.0001)
+    }
+
+    @Test func formatToolCallDurationFormatsSecondsMinutesAndHours() {
+        #expect(formatToolCallDuration(-1.0) == "0.0s")
+        #expect(formatToolCallDuration(0.04) == "0.0s")
+        #expect(formatToolCallDuration(0.05) == "0.1s")
+        #expect(formatToolCallDuration(0.8) == "0.8s")
+        #expect(formatToolCallDuration(12.34) == "12.3s")
+        #expect(formatToolCallDuration(59.94) == "59.9s")
+        #expect(formatToolCallDuration(59.96) == "1m")
+        #expect(formatToolCallDuration(60.0) == "1m")
+        #expect(formatToolCallDuration(85.2) == "1m 25s")
+        #expect(formatToolCallDuration(3600.0) == "1h")
+        #expect(formatToolCallDuration(3725.0) == "1h 2m")
+    }
+
     @Test func mergeSearchPathsPreservesLoginShellOrderAndIncludesMacPortsFallback() {
         let merged = mergeSearchPaths(
             loginShellPath: "/opt/local/bin:/Users/test/.cargo/bin:/usr/bin",
