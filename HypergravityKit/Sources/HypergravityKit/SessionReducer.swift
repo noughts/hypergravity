@@ -908,6 +908,32 @@ nonisolated func recentWorkspaceDirectories(
     return result
 }
 
+nonisolated func workspaceDisplayName(
+    for cwd: String,
+    resolvedRoots: [String: String],
+    worktreesBaseDirectory: String = defaultWorktreesBaseDirectory()
+) -> String {
+    let normalized = normalizeWorkspacePath(cwd)
+    guard !normalized.isEmpty else { return "" }
+
+    if let rawRoot = resolvedRoots[cwd] ?? resolvedRoots[normalized] {
+        let normalizedRoot = normalizeWorkspacePath(rawRoot)
+        if !normalizedRoot.isEmpty && normalizedRoot != normalized {
+            let rootName = URL(fileURLWithPath: normalizedRoot).lastPathComponent
+            if !rootName.isEmpty {
+                return rootName
+            }
+        }
+    }
+
+    if let managedRepo = managedWorktreeRepositorySlug(for: normalized, baseDirectory: worktreesBaseDirectory) {
+        return managedRepo
+    }
+
+    let folder = URL(fileURLWithPath: normalized).lastPathComponent
+    return folder.isEmpty ? normalized : folder
+}
+
 nonisolated func configOption(
     matchingCategory target: String,
     in options: [ACPConfigOption]

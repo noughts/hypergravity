@@ -281,11 +281,12 @@ final class HypergravityStore {
         !activePromptTasks.isEmpty
     }
 
+    func workspaceDisplayName(for cwd: String) -> String {
+        HypergravityKit.workspaceDisplayName(for: cwd, resolvedRoots: resolvedWorkspaceRoots)
+    }
+
     func repositoryName(for cwd: String) -> String? {
-        let normalized = normalizeWorkspacePath(cwd)
-        let root = resolvedWorkspaceRoots[cwd] ?? resolvedWorkspaceRoots[normalized]
-        guard let root, !root.isEmpty else { return nil }
-        let name = URL(fileURLWithPath: root).lastPathComponent
+        let name = workspaceDisplayName(for: cwd)
         return name.isEmpty ? nil : name
     }
 

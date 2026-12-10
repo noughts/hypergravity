@@ -98,6 +98,17 @@ nonisolated func isManagedWorktreePath(_ path: String, baseDirectory: String) ->
     return normalizedPath.hasPrefix(normalizedBase + "/")
 }
 
+nonisolated func managedWorktreeRepositorySlug(for path: String, baseDirectory: String) -> String? {
+    let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+    let normalizedBase = URL(fileURLWithPath: baseDirectory).standardizedFileURL.path
+    let prefix = normalizedBase.hasSuffix("/") ? normalizedBase : normalizedBase + "/"
+    guard normalizedPath.hasPrefix(prefix) else { return nil }
+    let relative = normalizedPath.dropFirst(prefix.count)
+    let components = relative.split(separator: "/", omittingEmptySubsequences: true)
+    guard components.count >= 2 else { return nil }
+    return String(components[0])
+}
+
 nonisolated func parseGitWorkspaceInspection(
     toplevel: String,
     gitDir: String,
