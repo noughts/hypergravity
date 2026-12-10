@@ -525,11 +525,8 @@ struct ContentView: View {
                 Spacer()
 
                 VStack(alignment: .leading, spacing: 0) {
-                    ViewThatFits(in: .vertical) {
+                    VerticalFittingScrollView {
                         workspaceListContent
-                        ScrollView {
-                            workspaceListContent
-                        }
                     }
 
                     Divider()
@@ -960,6 +957,29 @@ private struct ComposerImageThumbnailView: View {
                 nsImage = NSImage(data: image.data)
             }
         }
+    }
+}
+
+/// 収まるときはコンテンツの高さに縮み、収まらないときだけ縦スクロールするコンテナ。
+/// `ViewThatFits` は親 `VStack` のレイアウト計測ごとに子サブツリーを再構築・再計測して
+/// 入力遅延の原因になるため、単一の `ScrollView` と計測済み `maxHeight` で実現する。
+private struct VerticalFittingScrollView<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var contentHeight: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    if abs(contentHeight - newHeight) > 0.5 {
+                        contentHeight = newHeight
+                    }
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: contentHeight > 0 ? contentHeight : nil)
     }
 }
 
