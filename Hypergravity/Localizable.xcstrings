@@ -1660,6 +1660,86 @@
         }
       }
     },
+    "Launched %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を起動"
+          }
+        }
+      }
+    },
+    "Launched %lld subagents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Launched %lld subagent"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Launched %lld subagents"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のサブエージェントを起動"
+          }
+        }
+      }
+    },
+    "Launching %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を起動中"
+          }
+        }
+      }
+    },
+    "Launching %lld subagents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Launching %lld subagent"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Launching %lld subagents"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のサブエージェントを起動中"
+          }
+        }
+      }
+    },
     "List background tasks" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1667,6 +1747,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "バックグラウンドタスクを一覧表示"
+          }
+        }
+      }
+    },
+    "List subagents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブエージェントを一覧表示"
           }
         }
       }
@@ -1719,6 +1810,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高速"
+          }
+        }
+      }
+    },
+    "Managed %lld subagent actions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Managed %lld subagent action"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Managed %lld subagent actions"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のサブエージェント操作"
           }
         }
       }
@@ -2325,6 +2445,17 @@
         }
       }
     },
+    "Prompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロンプト"
+          }
+        }
+      }
+    },
     "Pull Request" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2866,6 +2997,46 @@
         }
       }
     },
+    "Stop %lld subagents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Stop %lld subagent"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Stop %lld subagents"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のサブエージェントを停止"
+          }
+        }
+      }
+    },
+    "Stop all subagents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのサブエージェントを停止"
+          }
+        }
+      }
+    },
     "Stop Generation" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2890,6 +3061,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "バックグラウンドタスク %@ を停止"
+          }
+        }
+      }
+    },
+    "Subagents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブエージェント"
           }
         }
       }

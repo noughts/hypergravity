@@ -45,6 +45,10 @@ struct SessionRailView: View {
     private var changesTaskID: String {
         "\(sessionWatchIdentity)|\(completedToolCallCount)|\(session.isRunning)|\(changesRefreshTrigger)"
     }
+    private var activeSubagents: [AgySubagentInvocation] {
+        activeTurnSubagents(in: session.timeline, isRunning: session.isRunning)
+    }
+
     private var workspaceDisplayName: String {
         if let repositoryName, !repositoryName.isEmpty {
             return repositoryName
@@ -65,6 +69,12 @@ struct SessionRailView: View {
                         pullRequest: pullRequest,
                         onRefresh: onRefreshPullRequest
                     )
+                }
+
+                if !activeSubagents.isEmpty {
+                    Divider()
+
+                    SessionSubagentsSection(subagents: activeSubagents)
                 }
 
                 Divider()
@@ -920,7 +930,112 @@ private func copyToPasteboard(_ text: String) {
     pasteboard.setString(text, forType: .string)
 }
 
+// MARK: - Subagents Section
+
+private struct SessionSubagentsSection: View {
+    let subagents: [AgySubagentInvocation]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Subagents")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.75)
+                Text("\(subagents.count)")
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(subagents) { subagent in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "person.2")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16, alignment: .center)
+                            .padding(.top, 2)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(subagent.displayName)
+                                .font(.title3)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+
+                            if !subagent.detailLabel.isEmpty {
+                                Text(subagent.detailLabel)
+                                    .font(.body.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                    }
+                    .help(subagent.prompt)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Previews
+
+#Preview("Session Rail - Subagents") {
+    let sampleSession = SessionState(
+        sessionId: "0294816f-9d90-4ded-bc6b-f09088871e1c",
+        cwd: "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f",
+        title: "Investigate subagent support",
+        timeline: [
+            .userMessage(id: "u1", text: "Check ACP subagent support and update tests."),
+            .toolCall(
+                ToolCallState(
+                    toolCallId: "sub-1",
+                    name: "invoke_subagent",
+                    title: "Run invoke_subagent",
+                    kind: "other",
+                    status: .completed,
+                    rawInput: .object([
+                        "TypeName": .string("research"),
+                        "Role": .string("Codebase Researcher"),
+                        "Prompt": .string("Inspect SessionRailView and TimelineViews for subagent integration points.")
+                    ]),
+                    outputText: nil
+                )
+            ),
+            .toolCall(
+                ToolCallState(
+                    toolCallId: "sub-2",
+                    name: "invoke_subagent",
+                    title: "Run invoke_subagent",
+                    kind: "other",
+                    status: .completed,
+                    rawInput: .object([
+                        "TypeName": .string("self"),
+                        "Role": .string("Unit Test Author"),
+                        "Model": .string("flash"),
+                        "Workspace": .string("branch"),
+                        "Prompt": .string("Add unit tests for agySubagentInvocation and activeTurnSubagents.")
+                    ]),
+                    outputText: nil
+                )
+            )
+        ],
+        usage: ACPUsage(used: 48_000, size: 1_048_576),
+        isRunning: true,
+        gitBranch: "feat/subagent-rail"
+    )
+    SessionRailView(
+        session: sampleSession,
+        repositoryName: "hypergravity",
+        skipPermissionPrompts: false,
+        previewChanges: SessionChangesSummary(files: []),
+        onSelectConfigOption: { _, _ in }
+    )
+    .frame(width: 280, height: 640)
+}
 
 #Preview("Session Rail - Active") {
     let sampleSession = SessionState(

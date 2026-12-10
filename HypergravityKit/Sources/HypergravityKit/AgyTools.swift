@@ -1,6 +1,7 @@
 import Foundation
 
-// チェックリスト表示(ACP の `plan` と agy 独自ツール `update_steps`)と、agy 独自ツール `manage_task` の読み取り。
+// チェックリスト表示(ACP の `plan` と agy 独自ツール `update_steps`)と、
+// agy 独自ツール `manage_task` / `invoke_subagent` / `manage_subagents` の読み取り。
 // agy のツールは ACP では定義されていないため、ACP の `name` と `rawInput` をそのまま解釈するだけにとどめ、状態は持たない。
 
 /// チェックリストの各項目の状態。ACP `plan` は pending / in_progress / completed、
@@ -115,4 +116,129 @@ nonisolated func agyTaskAction(of toolCall: ToolCallState) -> AgyTaskAction? {
     case "send_input": return .sendInput(taskId: taskId, input: input["Input"]?.stringValue ?? "")
     default: return nil
     }
+}
+
+/// `invoke_subagent` の呼び出し情報。agy のスキーマは TypeName / Role / Prompt / Model / Workspace。
+nonisolated struct AgySubagentInvocation: Identifiable, Equatable, Sendable {
+    let id: String
+    let role: String
+    let typeName: String
+    let prompt: String
+    let model: String?
+    let workspace: String?
+    let status: ToolCallStatus
+
+    var displayName: String {
+        let trimmedRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedRole.isEmpty { return trimmedRole }
+        return typeName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `typeName` と、明示指定された `model` / `workspace`（`"inherit"` 以外）を簡潔に並べた補足ラベル。
+    var detailLabel: String {
+        var parts: [String] = []
+        let trimmedType = typeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedType.isEmpty {
+            parts.append(trimmedType)
+        }
+        if let model = nonInheritValue(model) {
+            parts.append(model)
+        }
+        if let workspace = nonInheritValue(workspace) {
+            parts.append(workspace)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func nonInheritValue(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed != "inherit" else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
+/// `invoke_subagent` の呼び出しなら、その内容を読み取る。
+nonisolated func agySubagentInvocation(of toolCall: ToolCallState) -> AgySubagentInvocation? {
+    guard toolCall.name == "invoke_subagent",
+          let input = toolCall.rawInput?.objectValue else {
+        return nil
+    }
+    let role = input["Role"]?.stringValue ?? ""
+    let typeName = input["TypeName"]?.stringValue ?? ""
+    guard !role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || !typeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return nil
+    }
+    return AgySubagentInvocation(
+        id: toolCall.toolCallId,
+        role: role,
+        typeName: typeName,
+        prompt: input["Prompt"]?.stringValue ?? "",
+        model: input["Model"]?.stringValue,
+        workspace: input["Workspace"]?.stringValue,
+        status: toolCall.status
+    )
+}
+
+/// `manage_subagents` の操作。agy のスキーマは Action: list / kill / kill_all。
+nonisolated enum AgySubagentManagementAction: Equatable, Sendable {
+    case list
+    case kill(count: Int)
+    case killAll
+}
+
+/// `manage_subagents` の呼び出しなら、その操作を返す。
+nonisolated func agySubagentManagementAction(of toolCall: ToolCallState) -> AgySubagentManagementAction? {
+    guard toolCall.name == "manage_subagents",
+          let input = toolCall.rawInput?.objectValue else {
+        return nil
+    }
+    switch input["Action"]?.stringValue {
+    case "list":
+        return .list
+    case "kill":
+        let count = input["ConversationIds"]?.arrayValue?.count ?? 0
+        return .kill(count: count)
+    case "kill_all":
+        return .killAll
+    default:
+        return nil
+    }
+}
+
+/// 現在のターン（最後のユーザーメッセージ以降）で起動されたサブエージェント一覧を返す。
+/// agy acp は個別のサブエージェント終了を通知しないため、ターン実行中 (`isRunning == true`) のみ表示対象とし、
+/// 失敗した起動や `manage_subagents(Action: "kill_all")` より前の起動は除外する。
+nonisolated func activeTurnSubagents(
+    in timeline: [TimelineItem],
+    isRunning: Bool
+) -> [AgySubagentInvocation] {
+    guard isRunning else { return [] }
+
+    let startIndex: Int
+    if let lastUserIndex = timeline.lastIndex(where: {
+        if case .userMessage = $0 { return true }
+        return false
+    }) {
+        startIndex = timeline.index(after: lastUserIndex)
+    } else {
+        startIndex = timeline.startIndex
+    }
+
+    var subagents: [AgySubagentInvocation] = []
+    for item in timeline[startIndex...] {
+        guard case .toolCall(let toolCall, _) = item else { continue }
+        if let invocation = agySubagentInvocation(of: toolCall) {
+            if invocation.status != .failed {
+                subagents.append(invocation)
+            }
+        } else if agySubagentManagementAction(of: toolCall) == .killAll,
+                  toolCall.status == .completed {
+            subagents.removeAll()
+        }
+    }
+    return subagents
 }
