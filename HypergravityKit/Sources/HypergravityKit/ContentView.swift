@@ -56,6 +56,33 @@ struct ContentView: View {
         canShowSessionRail && store.showSessionRail
     }
 
+    private var sessionRailPresented: Binding<Bool> {
+        Binding(
+            get: { isShowingSessionRail },
+            set: { newValue in
+                if canShowSessionRail {
+                    store.showSessionRail = newValue
+                }
+            }
+        )
+    }
+
+    private var activeSessionSummary: ACPSessionSummary? {
+        guard !isShowingMCPServers, let session = store.activeSession else { return nil }
+        return store.sessions.first { $0.sessionId == session.sessionId }
+            ?? ACPSessionSummary(
+                sessionId: session.sessionId,
+                cwd: session.cwd,
+                title: session.title,
+                updatedAt: session.updatedAt
+            )
+    }
+
+    private var isActiveSessionArchived: Bool {
+        guard let sessionId = activeSessionSummary?.sessionId else { return false }
+        return store.archivedSessionIds.contains(sessionId)
+    }
+
     private var windowTitle: String {
         windowNavigationTitle(
             isShowingMCPServers: isShowingMCPServers,
@@ -69,12 +96,36 @@ struct ContentView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
-            HStack(spacing: 0) {
-                detail
-                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-
-                if isShowingSessionRail, let session = store.activeSession {
-                    Divider()
+            detail
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(windowTitle)
+                .toolbar {
+                    if store.isLoadingSession {
+                        ToolbarItem(placement: .automatic) {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                    if let summary = activeSessionSummary {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                if isActiveSessionArchived {
+                                    unarchiveSessions([summary])
+                                } else {
+                                    archiveSessions([summary])
+                                }
+                            } label: {
+                                Image(systemName: isActiveSessionArchived ? "tray.and.arrow.up" : "archivebox")
+                            }
+                            .help(isActiveSessionArchived ? LocalizedStringKey("Unarchive Conversation") : LocalizedStringKey("Archive Conversation"))
+                            .accessibilityLabel(isActiveSessionArchived ? Text("Unarchive Conversation") : Text("Archive Conversation"))
+                        }
+                    }
+                }
+        }
+        .inspector(isPresented: sessionRailPresented) {
+            Group {
+                if let session = store.activeSession {
                     SessionRailView(
                         session: session,
                         repositoryName: store.repositoryName(for: session.cwd),
@@ -91,17 +142,10 @@ struct ContentView: View {
                     ) { configId, value in
                         store.setConfigOption(configId: configId, value: value)
                     }
-                    .frame(width: 280)
                 }
             }
-            .navigationTitle(windowTitle)
+            .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
             .toolbar {
-                if store.isLoadingSession {
-                    ToolbarItem(placement: .automatic) {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         store.showSessionRail.toggle()
