@@ -12,8 +12,8 @@ public struct HypergravityScene: Scene {
         WindowGroup("Hypergravity") {
             ContentView(store: store)
                 // macOS では Dynamic Type のサイズ変更が効かないため、
-                // 既定の本文を body より一段大きい title3 にして全体をひと回り大きくする
-                .font(.title3)
+                // 既定のフォントを一段階大きい title2 にしてカスタムビュー全体をひと回り大きくする
+                .font(.title2)
                 .frame(minWidth: 760, minHeight: 520)
         }
         .defaultSize(width: 1200, height: 740)

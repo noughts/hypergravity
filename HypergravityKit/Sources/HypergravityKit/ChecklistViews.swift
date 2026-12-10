@@ -22,7 +22,7 @@ struct ChecklistView: View {
                     ChecklistProgressBar(steps: steps)
                         .frame(maxWidth: 120)
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.subheadline.weight(.medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.tertiary)
                     Spacer(minLength: 0)
                 }
@@ -48,10 +48,10 @@ struct ChecklistView: View {
                     .foregroundStyle(.secondary)
             }
             Text(verbatim: "\(steps.count { $0.status.isFinished })/\(steps.count)")
-                .font(.callout.monospacedDigit())
+                .font(.body.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .font(.body)
+        .font(.title3)
         .lineLimit(1)
         .truncationMode(.tail)
     }
@@ -84,7 +84,7 @@ private struct ChecklistStepList: View {
                     Image(systemName: step.status.symbolName)
                         .foregroundStyle(step.status.tint)
                     Text(step.title)
-                        .font(.body)
+                        .font(.title3)
                         .fontWeight(step.status == .inProgress ? .semibold : .regular)
                         .strikethrough(step.status == .skipped)
                         .foregroundStyle(step.status.isFinished ? .secondary : .primary)
@@ -111,10 +111,10 @@ struct AgyTaskActionLabel: View {
                 Image(systemName: symbolName)
                     .foregroundStyle(tint)
             }
-            .font(.body)
+            .font(.title3)
             if case .sendInput(_, let input) = action, !input.isEmpty {
                 Text(input)
-                    .font(.callout.monospaced())
+                    .font(.body.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)

@@ -178,7 +178,7 @@ struct TimelineScrollView: View {
                             ProgressView()
                                 .controlSize(.small)
                             Text("Thinking...")
-                                .font(.callout)
+                                .font(.body)
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.top, 4)
@@ -270,7 +270,7 @@ struct TimelineScrollView: View {
     private func newMessagesPillButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label("New messages", systemImage: "arrow.down")
-                .font(.callout.weight(.medium))
+                .font(.body.weight(.medium))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
         }
@@ -286,13 +286,13 @@ struct TimelineScrollView: View {
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
             Text("Hypergravity")
-                .font(.title2.weight(.semibold))
+                .font(.title.weight(.semibold))
             Text("Working directory: \(cwd)")
-                .font(.callout.monospaced())
+                .font(.body.monospaced())
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Text("Type a prompt below or start with / for CLI commands.")
-                .font(.body)
+                .font(.title3)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)

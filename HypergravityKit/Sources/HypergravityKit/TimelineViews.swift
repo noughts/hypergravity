@@ -49,7 +49,7 @@ struct TimelineTimestampText: View {
     var body: some View {
         if let timestamp {
             Text(formatTimelineTimestamp(timestamp))
-                .font(.subheadline.monospacedDigit())
+                .font(.callout.monospacedDigit())
                 .foregroundStyle(.tertiary)
                 .fixedSize()
         }
@@ -133,7 +133,7 @@ private struct AgentMessageView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             if !language.isEmpty {
                                 Text(language)
-                                    .font(.subheadline.monospaced())
+                                    .font(.callout.monospaced())
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
@@ -142,7 +142,7 @@ private struct AgentMessageView: View {
                             }
                             ScrollView(.horizontal, showsIndicators: false) {
                                 Text(code)
-                                    .font(.system(.body, design: .monospaced))
+                                    .font(.system(.title3, design: .monospaced))
                                     .textSelection(.enabled)
                                     .padding(10)
                             }
@@ -197,10 +197,10 @@ private struct AgentMessageView: View {
 
     private func headingTextStyle(for level: Int) -> NSFont.TextStyle {
         switch level {
-        case 1: return .title1
-        case 2: return .title2
-        case 3: return .title3
-        default: return .body
+        case 1: return .largeTitle
+        case 2: return .title1
+        case 3: return .title2
+        default: return .title3
         }
     }
 
@@ -214,7 +214,7 @@ private struct AgentMessageView: View {
 
 private func inlineMarkdownText(
     _ source: String,
-    textStyle: NSFont.TextStyle = .body,
+    textStyle: NSFont.TextStyle = .title3,
     fontWeight: NSFont.Weight = .regular,
     lineSpacing: CGFloat = 0,
     foregroundColor: NSColor = .labelColor,
@@ -244,7 +244,7 @@ private struct InlineMarkdownText: View {
 
     init(
         _ attributed: AttributedString,
-        textStyle: NSFont.TextStyle = .body,
+        textStyle: NSFont.TextStyle = .title3,
         fontWeight: NSFont.Weight = .regular,
         lineSpacing: CGFloat = 0,
         foregroundColor: NSColor = .labelColor,
@@ -292,13 +292,15 @@ private struct InlineMarkdownText: View {
 
     private var swiftUIFont: Font {
         let base: Font = switch textStyle {
+        case .largeTitle: .largeTitle
         case .title1: .title
         case .title2: .title2
         case .title3: .title3
+        case .body: .body
         case .callout: .callout
         case .subheadline: .subheadline
         case .caption1: .caption
-        default: .body
+        default: .title3
         }
         if fontWeight == .bold {
             return base.bold()
@@ -504,7 +506,7 @@ private final class InlineCodeLayoutManager: NSLayoutManager {
 private struct MarkdownListView: View {
     let items: [MarkdownListItem]
 
-    @ScaledMetric(relativeTo: .body) private var indentWidth = 18.0
+    @ScaledMetric(relativeTo: .title3) private var indentWidth = 18.0
 
     var body: some View {
         // 同じ深さで最も幅の広いマーカーに揃え、番号の桁数が違っても本文の開始位置をそろえる
@@ -516,6 +518,7 @@ private struct MarkdownListView: View {
                         Text(widestMarkers[item.depth] ?? "").hidden()
                         Text(markerText(for: item))
                     }
+                    .font(.title3)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .fixedSize()
@@ -579,10 +582,10 @@ private struct MarkdownImageView: View {
     private var failurePlaceholder: some View {
         VStack(alignment: .leading, spacing: 2) {
             Label("Could not load image", systemImage: "photo")
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(.secondary)
             Text(displayLocation(of: url))
-                .font(.system(.caption, design: .monospaced))
+                .font(.system(.subheadline, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
         }
@@ -648,7 +651,7 @@ private struct MarkdownTableView: View {
     ) -> some View {
         inlineMarkdownText(
             text,
-            textStyle: .callout,
+            textStyle: .body,
             fontWeight: isHeader ? .semibold : .regular,
             alignment: nsTextAlignment(for: alignment)
         )
@@ -726,7 +729,7 @@ private struct ThoughtBlockView: View {
                     showsOriginal.toggle()
                 }
                 .buttonStyle(.link)
-                .font(.caption)
+                .font(.subheadline)
             } else if let pendingConfiguration {
                 // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
                 Button("Translate", systemImage: "translate") {
@@ -737,7 +740,7 @@ private struct ThoughtBlockView: View {
                     }
                 }
                 .buttonStyle(.link)
-                .font(.caption)
+                .font(.subheadline)
             }
         }
         .padding(.horizontal, 10)
@@ -817,7 +820,7 @@ struct ToolCallGroupView: View {
                             .frame(width: 12, height: 12)
                     } else if hasFailedTool {
                         Image(systemName: "exclamationmark.circle.fill")
-                            .font(.callout)
+                            .font(.body)
                             .foregroundStyle(.red)
                     }
 
@@ -829,7 +832,7 @@ struct ToolCallGroupView: View {
                             }
                             if segment.category == .other {
                                 Image(systemName: "wrench.and.screwdriver")
-                                    .font(.subheadline)
+                                    .font(.callout)
                                     .foregroundStyle(.secondary)
                                     .padding(.trailing, 4)
                             }
@@ -837,12 +840,12 @@ struct ToolCallGroupView: View {
                                 .foregroundStyle(segment.isActive ? Color.primary.opacity(0.85) : Color.secondary)
                         }
                     }
-                    .font(.body)
+                    .font(.title3)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.subheadline.weight(.medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.tertiary)
 
                     Spacer(minLength: 0)
@@ -886,10 +889,10 @@ private struct ToolCallCardView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(toolCall.name.isEmpty ? String(localized: "Tool") : toolCall.name)
-                                .font(.callout.monospaced().weight(.semibold))
+                                .font(.body.monospaced().weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Text(toolCall.status.label)
-                                .font(.subheadline.weight(.medium))
+                                .font(.callout.weight(.medium))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(statusColor.opacity(0.15), in: Capsule())
@@ -899,7 +902,7 @@ private struct ToolCallCardView: View {
                             AgyTaskActionLabel(action: action)
                         } else {
                             Text(toolCall.displayTitle)
-                                .font(.body.monospaced())
+                                .font(.title3.monospaced())
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .foregroundStyle(.primary)
@@ -908,7 +911,7 @@ private struct ToolCallCardView: View {
                     Spacer()
                     TimelineTimestampText(timestamp: timestamp)
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.callout)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
@@ -925,11 +928,11 @@ private struct ToolCallCardView: View {
                 if let inputText = toolCall.inputText {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Input")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(.secondary)
                         ScrollView(.horizontal, showsIndicators: false) {
                             Text(inputText)
-                                .font(.system(.callout, design: .monospaced))
+                                .font(.system(.body, design: .monospaced))
                                 .textSelection(.enabled)
                         }
                     }
@@ -937,11 +940,11 @@ private struct ToolCallCardView: View {
                 if let outputText = toolCall.outputText, !outputText.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Output")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(.secondary)
                         ScrollView([.horizontal, .vertical], showsIndicators: true) {
                             Text(outputText)
-                                .font(.system(.callout, design: .monospaced))
+                                .font(.system(.body, design: .monospaced))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1109,7 +1112,7 @@ private struct ErrorBannerView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.red)
             Text(text)
-                .font(.body)
+                .font(.title3)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             TimelineTimestampText(timestamp: timestamp)
@@ -1134,14 +1137,14 @@ struct PermissionRequestCardView: View {
                 Image(systemName: "hand.raised.fill")
                     .foregroundStyle(.orange)
                 Text("Permission Required: \(request.toolName)")
-                    .font(.title3.weight(.semibold))
+                    .font(.title2.weight(.semibold))
                 Spacer()
             }
 
             if !request.argsText.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(request.argsText)
-                        .font(.system(.body, design: .monospaced))
+                        .font(.system(.title3, design: .monospaced))
                         .textSelection(.enabled)
                         .padding(8)
                 }
@@ -1196,7 +1199,7 @@ struct ElicitationCardView: View {
                 Image(systemName: "questionmark.bubble.fill")
                     .foregroundStyle(.blue)
                 Text(request.message)
-                    .font(.title3.weight(.semibold))
+                    .font(.title2.weight(.semibold))
                     .textSelection(.enabled)
                 Spacer()
             }
@@ -1257,7 +1260,7 @@ struct ElicitationCardView: View {
             }
             if let description = field.description, !description.isEmpty {
                 Text(description)
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(.secondary)
             }
         }
@@ -1268,7 +1271,7 @@ struct ElicitationCardView: View {
     private func fieldLabel(_ field: ElicitationField) -> some View {
         if request.fields.count > 1 || field.title != nil {
             Text(field.isRequired ? "\(field.label) *" : field.label)
-                .font(.body.weight(.medium))
+                .font(.title3.weight(.medium))
         }
     }
 
@@ -1795,7 +1798,7 @@ nonisolated func inlineCodeBackgroundRect(
 /// `AttributedString` を GitHub 風インラインコード描画用の `NSAttributedString` に変換する。
 nonisolated func makeInlineCodeNSAttributedString(
     from attributed: AttributedString,
-    textStyle: NSFont.TextStyle = .body,
+    textStyle: NSFont.TextStyle = .title3,
     fontWeight: NSFont.Weight = .regular,
     lineSpacing: CGFloat = 0,
     foregroundColor: NSColor = .labelColor,
@@ -1892,7 +1895,7 @@ private nonisolated func inlineMarkdownNSFont(
     isBold: Bool,
     isItalic: Bool
 ) -> NSFont {
-    let effectiveStyle: NSFont.TextStyle = (isCode && textStyle == .body) ? .callout : textStyle
+    let effectiveStyle: NSFont.TextStyle = (isCode && textStyle == .title3) ? .body : textStyle
     let baseFont = NSFont.preferredFont(forTextStyle: effectiveStyle)
     var descriptor = baseFont.fontDescriptor
     if isCode, let monospaced = descriptor.withDesign(.monospaced) {

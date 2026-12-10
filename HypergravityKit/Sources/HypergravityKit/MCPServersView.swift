@@ -41,7 +41,7 @@ struct MCPServersView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             Text("MCP Servers")
-                .font(.title.weight(.bold))
+                .font(.largeTitle.weight(.bold))
 
             Spacer()
 
@@ -83,7 +83,7 @@ struct MCPServersView: View {
                     .foregroundStyle(.secondary)
                 TextField("Search", text: $searchText)
                     .textFieldStyle(.plain)
-                    .font(.body)
+                    .font(.title3)
                 if !searchText.isEmpty {
                     Button {
                         searchText = ""
@@ -112,7 +112,7 @@ struct MCPServersView: View {
                         selectedFilter = filter
                     } label: {
                         Text(filterLabel(for: filter))
-                            .font(.callout.weight(isSelected ? .medium : .regular))
+                            .font(.body.weight(isSelected ? .medium : .regular))
                             .foregroundStyle(isSelected ? .primary : .secondary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
@@ -216,18 +216,18 @@ private struct MCPConfigSectionView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let plugin = section.plugin {
                     Text(plugin.name)
-                        .font(.headline)
+                        .font(.title3.weight(.semibold))
                     MCPTag(title: "Plugin")
                     if !plugin.enabled {
                         MCPTag(title: "Disabled")
                     }
                 } else {
                     Text("Global")
-                        .font(.headline)
+                        .font(.title3.weight(.semibold))
                 }
                 Spacer()
                 Text(abbreviateHomePath(section.configURL.path))
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.system(.subheadline, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -260,7 +260,7 @@ private struct MCPTag: View {
 
     var body: some View {
         Text(title)
-            .font(.caption)
+            .font(.subheadline)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -275,10 +275,10 @@ private struct MCPErrorBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: "exclamationmark.triangle.fill")
-                .font(.headline)
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(.red)
             Text(message)
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(.secondary)
         }
         .padding(14)
@@ -299,7 +299,7 @@ private struct MCPServerRowView: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: server.isLocal ? "terminal" : "globe")
-                .font(.body)
+                .font(.title3)
                 .foregroundStyle(isActive ? .primary : .secondary)
                 .frame(width: 36, height: 36)
                 .background(
@@ -310,7 +310,7 @@ private struct MCPServerRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(server.name)
-                        .font(.body.weight(.medium))
+                        .font(.title3.weight(.medium))
                         .foregroundStyle(isActive ? .primary : .secondary)
                         .lineLimit(1)
 
@@ -326,7 +326,7 @@ private struct MCPServerRowView: View {
 
                 HStack(spacing: 6) {
                     Text(server.isLocal ? "Local MCP Server" : "Remote MCP Server")
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -336,11 +336,11 @@ private struct MCPServerRowView: View {
                         )
 
                     Text("·")
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.tertiary)
 
                     Text(server.summaryText)
-                        .font(.system(.callout, design: .monospaced))
+                        .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)

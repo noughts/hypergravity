@@ -77,7 +77,7 @@ struct QuotaPopoverView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if showsGroupHeaders {
                         Text(group.name)
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
                     ForEach(orderedQuotaBuckets(group.buckets)) { bucket in
@@ -117,7 +117,7 @@ private struct QuotaBucketRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 title
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
@@ -132,13 +132,13 @@ private struct QuotaBucketRow: View {
                             locale: locale
                         )
                         Text("Resets \(formatted)")
-                            .font(.callout)
+                            .font(.body)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
                     Text("\(bucket.usedPercent)%")
-                        .font(.callout.monospacedDigit())
+                        .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
