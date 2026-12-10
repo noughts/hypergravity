@@ -1372,6 +1372,16 @@ nonisolated func summarizeToolCallGroup(
     return active + inactive
 }
 
+nonisolated func toolCallDuration(_ toolCall: ToolCallState) -> TimeInterval? {
+    guard !toolCall.status.isActive,
+          let startedAt = toolCall.startedAt,
+          let completedAt = toolCall.completedAt else {
+        return nil
+    }
+    let duration = completedAt.timeIntervalSince(startedAt)
+    return duration > 0 ? duration : nil
+}
+
 nonisolated func toolCallGroupDuration(_ toolCalls: [ToolCallState]) -> TimeInterval? {
     var earliestStart: Date?
     var latestEnd: Date?

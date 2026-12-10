@@ -2136,6 +2136,64 @@ struct HypergravityKitTests {
         #expect(toolCallGroupDuration(replayedCalls) == nil)
     }
 
+    @Test func toolCallDurationHandlesActiveAndBoundaryCases() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let finished = ToolCallState(
+            toolCallId: "c1",
+            name: "read_file",
+            title: "Read",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(0.4)
+        )
+        let failed = ToolCallState(
+            toolCallId: "c2",
+            name: "run_command",
+            title: "Run",
+            kind: "execute",
+            status: .failed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.1),
+            completedAt: base.addingTimeInterval(0.9)
+        )
+        let running = ToolCallState(
+            toolCallId: "c3",
+            name: "run_command",
+            title: "Running",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(1.0)
+        )
+        let instant = ToolCallState(
+            toolCallId: "c4",
+            name: "read_file",
+            title: "Instant",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base
+        )
+        let replayed = ToolCallState(
+            toolCallId: "c5",
+            name: "read_file",
+            title: "Replayed",
+            kind: "read",
+            status: .completed,
+            outputText: nil
+        )
+
+        #expect(abs((toolCallDuration(finished) ?? 0) - 0.4) < 0.0001)
+        #expect(abs((toolCallDuration(failed) ?? 0) - 0.8) < 0.0001)
+        #expect(toolCallDuration(running) == nil)
+        #expect(toolCallDuration(instant) == nil)
+        #expect(toolCallDuration(replayed) == nil)
+    }
+
     @Test func toolCallGroupDurationHandlesActiveAndBoundaryCases() {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         let finished = ToolCallState(
