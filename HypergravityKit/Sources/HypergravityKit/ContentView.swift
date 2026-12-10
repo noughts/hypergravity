@@ -422,6 +422,7 @@ struct ContentView: View {
                                 Label("Archive \(unarchivedTargets.count) Conversations", systemImage: "archivebox")
                             }
                         }
+                        .keyboardShortcut("a", modifiers: [])
                     } else {
                         Button {
                             unarchiveSessions(targets)
@@ -432,6 +433,7 @@ struct ContentView: View {
                                 Label("Unarchive \(targets.count) Conversations", systemImage: "tray.and.arrow.up")
                             }
                         }
+                        .keyboardShortcut("a", modifiers: [])
                     }
 
                     Divider()
@@ -445,6 +447,7 @@ struct ContentView: View {
                             Label("Delete \(targets.count) Conversations", systemImage: "trash")
                         }
                     }
+                    .keyboardShortcut("d", modifiers: [])
                 }
             }
             .onDeleteCommand {
