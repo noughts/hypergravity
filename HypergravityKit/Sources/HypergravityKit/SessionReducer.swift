@@ -192,6 +192,7 @@ nonisolated struct SessionState: Equatable, Sendable {
     let configOptions: [ACPConfigOption]
     let availableCommands: [ACPSlashCommand]
     let usage: ACPUsage?
+    let lastPromptUsage: ACPPromptUsage?
     let responseMetrics: SessionResponseMetrics
     let pendingPermissions: [ACPPermissionRequest]
     let pendingElicitations: [ACPElicitationRequest]
@@ -210,6 +211,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         configOptions: [ACPConfigOption] = [],
         availableCommands: [ACPSlashCommand] = [],
         usage: ACPUsage? = nil,
+        lastPromptUsage: ACPPromptUsage? = nil,
         responseMetrics: SessionResponseMetrics = SessionResponseMetrics(),
         pendingPermissions: [ACPPermissionRequest] = [],
         pendingElicitations: [ACPElicitationRequest] = [],
@@ -227,6 +229,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         self.configOptions = configOptions
         self.availableCommands = availableCommands
         self.usage = usage
+        self.lastPromptUsage = lastPromptUsage
         self.responseMetrics = responseMetrics
         self.pendingPermissions = pendingPermissions
         self.pendingElicitations = pendingElicitations
@@ -244,6 +247,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         configOptions: [ACPConfigOption]? = nil,
         availableCommands: [ACPSlashCommand]? = nil,
         usage: ACPUsage?? = nil,
+        lastPromptUsage: ACPPromptUsage?? = nil,
         responseMetrics: SessionResponseMetrics? = nil,
         pendingPermissions: [ACPPermissionRequest]? = nil,
         pendingElicitations: [ACPElicitationRequest]? = nil,
@@ -262,6 +266,7 @@ nonisolated struct SessionState: Equatable, Sendable {
             configOptions: configOptions ?? self.configOptions,
             availableCommands: availableCommands ?? self.availableCommands,
             usage: usage ?? self.usage,
+            lastPromptUsage: lastPromptUsage ?? self.lastPromptUsage,
             responseMetrics: responseMetrics ?? self.responseMetrics,
             pendingPermissions: pendingPermissions ?? self.pendingPermissions,
             pendingElicitations: pendingElicitations ?? self.pendingElicitations,
@@ -646,8 +651,12 @@ nonisolated func finishPromptMetrics(
     completedAt: Date,
     usage: ACPPromptUsage?
 ) -> SessionState {
+    let updatedLastPromptUsage = usage ?? state.lastPromptUsage
     guard let active = state.responseMetrics.activePrompt else {
-        return state
+        guard updatedLastPromptUsage != state.lastPromptUsage else {
+            return state
+        }
+        return state.updating(lastPromptUsage: .some(updatedLastPromptUsage))
     }
     let ttft = active.timeToFirstToken
     let exactOutputTokens = usage.flatMap { usage -> Int? in
@@ -678,6 +687,7 @@ nonisolated func finishPromptMetrics(
     }
 
     return state.updating(
+        lastPromptUsage: .some(updatedLastPromptUsage),
         responseMetrics: SessionResponseMetrics(activePrompt: nil, samples: samples)
     )
 }
@@ -810,6 +820,27 @@ nonisolated func usagePercent(_ usage: ACPUsage) -> Int {
 nonisolated func formatTokenCountPair(_ usage: ACPUsage) -> String {
     guard usage.size > 0 else { return "" }
     return "\(formatCompactCount(usage.used)) / \(formatCompactCount(usage.size))"
+}
+
+nonisolated func promptCacheTokenCounts(_ usage: ACPPromptUsage) -> (cached: Int, totalInput: Int)? {
+    guard let cachedRead = usage.cachedReadTokens, cachedRead >= 0 else {
+        return nil
+    }
+    let uncachedInput = max(usage.inputTokens, 0)
+    let cachedWrite = max(usage.cachedWriteTokens ?? 0, 0)
+    let totalInput = uncachedInput + cachedRead + cachedWrite
+    guard totalInput > 0 else { return nil }
+    return (cached: cachedRead, totalInput: totalInput)
+}
+
+nonisolated func promptCacheHitRate(_ usage: ACPPromptUsage) -> Double? {
+    guard let counts = promptCacheTokenCounts(usage) else { return nil }
+    return min(max(Double(counts.cached) / Double(counts.totalInput), 0), 1)
+}
+
+nonisolated func promptCacheHitPercent(_ usage: ACPPromptUsage) -> Int? {
+    guard let rate = promptCacheHitRate(usage) else { return nil }
+    return Int((rate * 100.0).rounded())
 }
 
 nonisolated func formatSessionCost(

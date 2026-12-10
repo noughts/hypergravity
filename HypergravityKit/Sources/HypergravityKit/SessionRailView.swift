@@ -99,7 +99,10 @@ struct SessionRailView: View {
 
                 Divider()
 
-                SessionContextSection(usage: session.usage)
+                SessionContextSection(
+                    usage: session.usage,
+                    lastPromptUsage: session.lastPromptUsage
+                )
 
                 Divider()
 
@@ -664,6 +667,7 @@ func pullRequestStatusColor(_ status: PullRequestStatus) -> Color {
 
 private struct SessionContextSection: View {
     let usage: ACPUsage?
+    let lastPromptUsage: ACPPromptUsage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -692,6 +696,30 @@ private struct SessionContextSection: View {
                 Text("No context usage reported yet")
                     .font(.body)
                     .foregroundStyle(.tertiary)
+            }
+
+            if let lastPromptUsage,
+               let cachePercent = promptCacheHitPercent(lastPromptUsage),
+               let counts = promptCacheTokenCounts(lastPromptUsage) {
+                HStack(spacing: 8) {
+                    Image(systemName: "memorychip")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, alignment: .center)
+                    Text("Cache hit")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("\(cachePercent)%")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .font(.body)
+                .help(
+                    String(
+                        localized: "Last turn: \(formatCompactCount(counts.cached)) / \(formatCompactCount(counts.totalInput)) input tokens cached"
+                    )
+                )
             }
         }
     }
@@ -1574,6 +1602,14 @@ private struct SubagentStepRow: View {
             ACPSlashCommand(name: "plan", description: "Create an implementation plan")
         ],
         usage: ACPUsage(used: 168_000, size: 1_048_576, cost: ACPCost(amount: 0.24, currency: "USD")),
+        lastPromptUsage: ACPPromptUsage(
+            inputTokens: 28_000,
+            outputTokens: 310,
+            thoughtTokens: 120,
+            cachedReadTokens: 140_000,
+            cachedWriteTokens: 0,
+            totalTokens: 168_310
+        ),
         responseMetrics: SessionResponseMetrics(
             samples: [
                 ResponseMetricsSample(timeToFirstToken: 1.42, outputTokens: 480, generationDuration: 4.5),
