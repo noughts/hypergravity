@@ -654,6 +654,10 @@ struct ContentView: View {
                     workspacePath: session.cwd.isEmpty ? store.selectedWorkspacePath : session.cwd,
                     isRunning: session.isRunning,
                     errorMessage: store.activeErrorMessage,
+                    replySuggestionSource: replySuggestionSource(
+                        in: session.timeline,
+                        isRunning: session.isRunning
+                    ),
                     isFocused: $isComposerFocused
                 )
                 .zIndex(10)
@@ -734,6 +738,7 @@ struct ContentView: View {
                 workspacePath: store.selectedWorkspacePath,
                 isRunning: false,
                 errorMessage: store.activeErrorMessage,
+                replySuggestionSource: nil,
                 isFocused: $isComposerFocused
             )
             .zIndex(10)
@@ -859,6 +864,8 @@ private struct ComposerAreaView: View {
     let workspacePath: String
     let isRunning: Bool
     let errorMessage: String?
+    let replySuggestionSource: ReplySuggestionSource?
+    var replySuggestionCache: ReplySuggestionCache = .shared
     var isFocused: FocusState<Bool>.Binding
 
     @State private var isImageDropTargeted = false
@@ -876,6 +883,17 @@ private struct ComposerAreaView: View {
             text: store.composerText,
             images: store.supportsImagePrompt ? store.composerImages : []
         )
+    }
+
+    private var displayedReplySuggestion: String? {
+        guard !isRunning,
+              store.composerText.isEmpty,
+              store.composerImages.isEmpty,
+              let source = replySuggestionSource,
+              case .some(let suggestion) = replySuggestionCache.cachedSuggestion(for: source) else {
+            return nil
+        }
+        return suggestion
     }
 
     private var currentActiveMention: ActiveFileMention? {
@@ -1018,12 +1036,32 @@ private struct ComposerAreaView: View {
                         }
 
                         ZStack(alignment: .topLeading) {
-                            Text(placeholderText)
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                            if let suggestion = displayedReplySuggestion {
+                                HStack(spacing: 6) {
+                                    Text(suggestion)
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Text(verbatim: "Tab")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                .strokeBorder(.quaternary, lineWidth: 0.75)
+                                        )
+                                        .fixedSize()
+                                }
                                 .allowsHitTesting(false)
-                                .opacity(store.composerText.isEmpty ? 1 : 0)
+                            } else {
+                                Text(placeholderText)
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .allowsHitTesting(false)
+                                    .opacity(store.composerText.isEmpty ? 1 : 0)
+                            }
 
                             TextField("", text: $store.composerText, selection: $composerSelection, axis: .vertical)
                                 .labelsHidden()
@@ -1140,6 +1178,13 @@ private struct ComposerAreaView: View {
                 dismissedMentionStartOffset = nil
             }
         }
+        .task(id: replySuggestionSource) {
+            guard let source = replySuggestionSource else { return }
+            guard replySuggestionCache.cachedSuggestion(for: source) == nil else { return }
+            let generated = await generateReplySuggestion(for: source)
+            guard !Task.isCancelled else { return }
+            replySuggestionCache.store(generated, for: source)
+        }
         .task(id: mentionLoadTrigger) {
             guard !mentionLoadTrigger.isEmpty else { return }
             let needsSpinner = workspaceFiles.isEmpty || loadedWorkspacePath != mentionLoadTrigger
@@ -1200,6 +1245,21 @@ private struct ComposerAreaView: View {
                     }
                     return nil
                 }
+            }
+
+            if flags.isEmpty,
+               event.keyCode == 48,
+               store.isConnected,
+               store.composerText.isEmpty,
+               store.composerImages.isEmpty,
+               let session = store.activeSession,
+               let source = HypergravityKit.replySuggestionSource(
+                   in: session.timeline,
+                   isRunning: session.isRunning
+               ),
+               case .some(.some(let suggestion)) = replySuggestionCache.cachedSuggestion(for: source) {
+                store.sendPromptText(suggestion)
+                return nil
             }
 
             if flags.isEmpty,
@@ -1876,10 +1936,43 @@ private struct SidebarPullRequestRow: View {
             workspacePath: "/tmp/demo-workspace",
             isRunning: true,
             errorMessage: nil,
+            replySuggestionSource: nil,
             isFocused: $isFocused
         )
     }
     .frame(width: 680, height: 220)
+}
+
+#Preview("Composer Reply Suggestion") {
+    @Previewable @FocusState var isFocused: Bool
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.27",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    let source = ReplySuggestionSource(
+        messageId: "preview-agent-1",
+        agentMessage: "テストを追加しました。このまま進めますか？",
+        previousUserMessage: nil
+    )
+    let cache = ReplySuggestionCache()
+    cache.store("はい、その方針で進めてテストも実行してください", for: source)
+
+    return VStack(spacing: 0) {
+        Spacer()
+        ComposerAreaView(
+            store: store,
+            workspacePath: "/tmp/demo-workspace",
+            isRunning: false,
+            errorMessage: nil,
+            replySuggestionSource: source,
+            replySuggestionCache: cache,
+            isFocused: $isFocused
+        )
+    }
+    .frame(width: 680, height: 140)
 }
 
 #Preview("New Session Options (Worktree Base Branch)") {
