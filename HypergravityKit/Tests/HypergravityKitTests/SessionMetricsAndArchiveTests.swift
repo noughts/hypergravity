@@ -278,7 +278,7 @@ struct SessionMetricsAndArchiveTests {
         #expect(defaults.stringArray(forKey: "Hypergravity.archivedSessionIds") == nil)
     }
 
-    @Test func groupSessionsByProjectPreservesOrderAndMergesWorktrees() {
+    @Test func groupSessionsByProjectSortsAlphabeticallyAndMergesWorktrees() {
         let baseDir = "/Users/dev/.hypergravity/worktrees"
         let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/Users/dev/hypergravity/", title: "Main HG", updatedAt: nil)
         let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/Users/dev/wanderland", title: "WL 1", updatedAt: nil)
@@ -301,8 +301,9 @@ struct SessionMetricsAndArchiveTests {
             "\(baseDir)/hypergravity/keen-fjord-fbf3": "/Users/dev/hypergravity"
         ]
 
+        // フォルダ未設定やアルファベット順で後ろのフォルダが先頭に来ても、グループ順はアルファベット順（未設定は末尾）に固定される
         let groups = groupSessionsByProject(
-            [s1, s2, s3, s4, s5, s6],
+            [s6, s2, s1, s3, s5, s4],
             resolvedRoots: resolvedRoots,
             worktreesBaseDirectory: baseDir
         )
@@ -322,6 +323,19 @@ struct SessionMetricsAndArchiveTests {
         #expect(groups[2].displayName == "")
         #expect(groups[2].workspacePath == nil)
         #expect(groups[2].sessions.map(\.sessionId) == ["s6"])
+    }
+
+    @Test func groupSessionsByProjectOrderIsStableAcrossSessionReordering() {
+        let sZeta = ACPSessionSummary(sessionId: "z1", cwd: "/Users/dev/zeta", title: "Z", updatedAt: nil)
+        let sAlpha = ACPSessionSummary(sessionId: "a1", cwd: "/Users/dev/Alpha", title: "A", updatedAt: nil)
+        let sBeta = ACPSessionSummary(sessionId: "b1", cwd: "/Users/dev/beta", title: "B", updatedAt: nil)
+        let sOther = ACPSessionSummary(sessionId: "o1", cwd: "", title: "O", updatedAt: nil)
+
+        let first = groupSessionsByProject([sZeta, sOther, sBeta, sAlpha])
+        let second = groupSessionsByProject([sBeta, sAlpha, sZeta, sOther])
+
+        #expect(first.map(\.displayName) == ["Alpha", "beta", "zeta", ""])
+        #expect(second.map(\.displayName) == ["Alpha", "beta", "zeta", ""])
     }
 
     @Test func groupSessionsByProjectKeepsDistinctPathsWithSameNameSeparate() {
@@ -344,10 +358,10 @@ struct SessionMetricsAndArchiveTests {
         let groups = groupSessionsByProject([s1, s2, s3, s4], resolvedRoots: [:], worktreesBaseDirectory: baseDir)
 
         #expect(groups.count == 3)
-        #expect(groups[0].id == "/Users/dev/work/app")
-        #expect(groups[0].sessions.map(\.sessionId) == ["s1"])
-        #expect(groups[1].id == "/Users/dev/personal/app")
-        #expect(groups[1].sessions.map(\.sessionId) == ["s2"])
+        #expect(groups[0].id == "/Users/dev/personal/app")
+        #expect(groups[0].sessions.map(\.sessionId) == ["s2"])
+        #expect(groups[1].id == "/Users/dev/work/app")
+        #expect(groups[1].sessions.map(\.sessionId) == ["s1"])
         #expect(groups[2].id == "worktree:app")
         #expect(groups[2].displayName == "app")
         #expect(groups[2].workspacePath == nil)
