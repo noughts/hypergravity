@@ -1427,6 +1427,53 @@ nonisolated func toolCallGroupDuration(_ toolCalls: [ToolCallState]) -> TimeInte
     return duration > 0 ? duration : nil
 }
 
+nonisolated enum ToolCallGroupRow: Identifiable, Equatable, Sendable {
+    case toolCall(ToolCallState)
+    case thinking(id: String, duration: TimeInterval)
+
+    var id: String {
+        switch self {
+        case .toolCall(let call): return call.id
+        case .thinking(let id, _): return id
+        }
+    }
+}
+
+/// グループ展開時の表示行を組み立てる。
+/// 直前までのツール完了時刻と次のツール開始時刻の間に空白がある箇所へ、思考の経過時間行を挟む。
+nonisolated func toolCallGroupRows(_ toolCalls: [ToolCallState]) -> [ToolCallGroupRow] {
+    let minimumThinkingGap: TimeInterval = 0.1
+    var rows: [ToolCallGroupRow] = []
+    var latestCompletedAt: Date?
+    var hasActiveEarlierCall = false
+
+    for call in toolCalls {
+        if !hasActiveEarlierCall,
+           let previousEnd = latestCompletedAt,
+           let startedAt = call.startedAt {
+            let gap = startedAt.timeIntervalSince(previousEnd)
+            if gap >= minimumThinkingGap {
+                rows.append(.thinking(id: "thinking-\(call.toolCallId)", duration: gap))
+            }
+        }
+
+        rows.append(.toolCall(call))
+
+        if call.status.isActive || call.completedAt == nil {
+            hasActiveEarlierCall = true
+        }
+        if let completedAt = call.completedAt {
+            if let existing = latestCompletedAt {
+                latestCompletedAt = max(existing, completedAt)
+            } else {
+                latestCompletedAt = completedAt
+            }
+        }
+    }
+
+    return rows
+}
+
 /// 実行中セッションの「思考中...」インジケーターに表示する経過時間の基準時刻を返す。
 /// ツール実行の完了後やプロンプト送信後など、現在の思考フェーズが始まった時刻を既存データから導出する。
 nonisolated func thinkingStartedAt(for session: SessionState) -> Date? {

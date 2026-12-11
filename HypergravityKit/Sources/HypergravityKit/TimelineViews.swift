@@ -808,7 +808,13 @@ struct ToolCallGroupView: View {
     let toolCalls: [ToolCallState]
     var cwd: String? = nil
     @Environment(\.locale) private var locale
-    @State private var isExpanded = false
+    @State private var isExpanded: Bool
+
+    init(toolCalls: [ToolCallState], cwd: String? = nil, initiallyExpanded: Bool = false) {
+        self.toolCalls = toolCalls
+        self.cwd = cwd
+        _isExpanded = State(initialValue: initiallyExpanded)
+    }
 
     private var segments: [ToolCallSummarySegment] {
         summarizeToolCallGroup(toolCalls, locale: locale)
@@ -888,8 +894,13 @@ struct ToolCallGroupView: View {
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(toolCalls) { toolCall in
-                        ToolCallCardView(toolCall: toolCall, timestamp: nil, cwd: cwd)
+                    ForEach(toolCallGroupRows(toolCalls)) { row in
+                        switch row {
+                        case .toolCall(let toolCall):
+                            ToolCallCardView(toolCall: toolCall, timestamp: nil, cwd: cwd)
+                        case .thinking(_, let duration):
+                            ToolCallGroupThinkingRow(duration: duration)
+                        }
                     }
                 }
                 .padding(.leading, 8)
@@ -897,6 +908,26 @@ struct ToolCallGroupView: View {
                 ToolCallThumbnailStripView(thumbnails: thumbnails)
             }
         }
+    }
+}
+
+private struct ToolCallGroupThinkingRow: View {
+    let duration: TimeInterval
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label("Thinking", systemImage: "brain")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text(formatToolCallDuration(duration))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .fixedSize()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -2263,6 +2294,36 @@ private struct ToolCallImageThumbnailsPreview: View {
         startedAt: base.addingTimeInterval(0.3),
         completedAt: base.addingTimeInterval(2.7)
     )
+    let multiTurnCommand = ToolCallState(
+        toolCallId: "d5",
+        name: "run_command",
+        title: "git status; git branch --show-current",
+        kind: "execute",
+        status: .completed,
+        outputText: nil,
+        startedAt: base,
+        completedAt: base.addingTimeInterval(0.4)
+    )
+    let multiTurnRead1 = ToolCallState(
+        toolCallId: "d6",
+        name: "read_file",
+        title: "File web/core/package.json",
+        kind: "read",
+        status: .completed,
+        outputText: nil,
+        startedAt: base.addingTimeInterval(4.8),
+        completedAt: base.addingTimeInterval(4.8)
+    )
+    let multiTurnRead2 = ToolCallState(
+        toolCallId: "d7",
+        name: "read_file",
+        title: "File web/core/src/domain/region/regionXpLookup.test.ts",
+        kind: "read",
+        status: .completed,
+        outputText: nil,
+        startedAt: base.addingTimeInterval(4.8),
+        completedAt: base.addingTimeInterval(4.8)
+    )
     let runningCall = ToolCallState(
         toolCallId: "d4",
         name: "run_command",
@@ -2274,6 +2335,10 @@ private struct ToolCallImageThumbnailsPreview: View {
         completedAt: nil
     )
     VStack(alignment: .leading, spacing: 12) {
+        ToolCallGroupView(
+            toolCalls: [multiTurnCommand, multiTurnRead1, multiTurnRead2],
+            initiallyExpanded: true
+        )
         ToolCallGroupView(toolCalls: [readCall, commandCall])
         ToolCallGroupView(toolCalls: [runningCall])
         VStack(alignment: .leading, spacing: 6) {

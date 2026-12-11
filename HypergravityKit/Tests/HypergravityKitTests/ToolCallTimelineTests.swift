@@ -447,6 +447,123 @@ struct ToolCallTimelineTests {
         #expect(abs((duration ?? 0) - 0.9) < 0.0001)
     }
 
+    @Test func toolCallGroupRowsInsertsThinkingBetweenNonOverlappingTurns() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let command = ToolCallState(
+            toolCallId: "t1",
+            name: "run_command",
+            title: "git status",
+            kind: "execute",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(0.4)
+        )
+        let read1 = ToolCallState(
+            toolCallId: "t2",
+            name: "read_file",
+            title: "package.json",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(4.8),
+            completedAt: base.addingTimeInterval(4.8)
+        )
+        let read2 = ToolCallState(
+            toolCallId: "t3",
+            name: "read_file",
+            title: "regionXpLookup.test.ts",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(4.8),
+            completedAt: base.addingTimeInterval(4.8)
+        )
+
+        let rows = toolCallGroupRows([command, read1, read2])
+        #expect(rows.count == 4)
+        #expect(rows[0] == .toolCall(command))
+        if case .thinking(let id, let duration) = rows[1] {
+            #expect(id == "thinking-t2")
+            #expect(abs(duration - 4.4) < 0.0001)
+        } else {
+            Issue.record("Expected thinking row between command and read1")
+        }
+        #expect(rows[2] == .toolCall(read1))
+        #expect(rows[3] == .toolCall(read2))
+    }
+
+    @Test func toolCallGroupRowsSkipsThinkingForTinyGapsOverlapsActiveAndReplayedCalls() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let first = ToolCallState(
+            toolCallId: "g1",
+            name: "read_file",
+            title: "A",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base,
+            completedAt: base.addingTimeInterval(2.0)
+        )
+        let overlapping = ToolCallState(
+            toolCallId: "g2",
+            name: "read_file",
+            title: "B",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(0.5),
+            completedAt: base.addingTimeInterval(0.8)
+        )
+        let tinyGap = ToolCallState(
+            toolCallId: "g3",
+            name: "read_file",
+            title: "C",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(2.05),
+            completedAt: base.addingTimeInterval(2.1)
+        )
+        let runningAfterGap = ToolCallState(
+            toolCallId: "g4",
+            name: "run_command",
+            title: "D",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(3.6),
+            completedAt: nil
+        )
+        let whileRunning = ToolCallState(
+            toolCallId: "g5",
+            name: "read_file",
+            title: "E",
+            kind: "read",
+            status: .completed,
+            outputText: nil,
+            startedAt: base.addingTimeInterval(5.0),
+            completedAt: base.addingTimeInterval(5.1)
+        )
+
+        let rows = toolCallGroupRows([first, overlapping, tinyGap, runningAfterGap, whileRunning])
+        #expect(rows.count == 6)
+        #expect(rows[0] == .toolCall(first))
+        #expect(rows[1] == .toolCall(overlapping))
+        #expect(rows[2] == .toolCall(tinyGap))
+        if case .thinking(_, let duration) = rows[3] {
+            #expect(abs(duration - 1.5) < 0.0001)
+        } else {
+            Issue.record("Expected thinking row before runningAfterGap")
+        }
+        #expect(rows[4] == .toolCall(runningAfterGap))
+        #expect(rows[5] == .toolCall(whileRunning))
+
+        let replayed1 = ToolCallState(toolCallId: "r1", name: "read_file", title: "R1", kind: "read", status: .completed, outputText: nil)
+        let replayed2 = ToolCallState(toolCallId: "r2", name: "read_file", title: "R2", kind: "read", status: .completed, outputText: nil)
+        #expect(toolCallGroupRows([replayed1, replayed2]) == [.toolCall(replayed1), .toolCall(replayed2)])
+    }
+
     @Test func formatToolCallDurationFormatsSecondsMinutesAndHours() {
         #expect(formatToolCallDuration(-1.0) == "0.0s")
         #expect(formatToolCallDuration(0.04) == "0.0s")
