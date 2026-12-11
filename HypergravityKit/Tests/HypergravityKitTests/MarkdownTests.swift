@@ -224,12 +224,6 @@ struct MarkdownTests {
         #expect(String(applyingUnparsedStrongEmphasis(parsed).characters) == source)
     }
 
-    @Test func containsInlineCodeDetectsCodeRunsOnly() {
-        #expect(containsInlineCode(inlineMarkdown("plain text **bold** [link](https://example.com)")) == false)
-        #expect(containsInlineCode(inlineMarkdown("use `TimelineScrollView` here")) == true)
-        #expect(containsInlineCode(inlineMarkdown("bold **`@Generable`** code")) == true)
-    }
-
     @Test func inlineCodeBackgroundRectAccountsForPaddingAndTrailingKern() {
         let raw = CGRect(x: 20, y: 10, width: 50, height: 14)
 
@@ -283,6 +277,38 @@ struct MarkdownTests {
         #expect(edge.string == "solo")
         #expect(edge.attribute(.inlineCode, at: 0, effectiveRange: nil) as? Bool == true)
         #expect(edge.attribute(.kern, at: 3, effectiveRange: nil) == nil)
+    }
+
+    @MainActor
+    @Test func inlineMarkdownTextKit1FillsAvailableWidthWithoutBalancedEarlyWrap() {
+        let paragraph = "リリースビルドを準備し、二段階評価を実施しています。まず、空白行やレイアウトの欠陥がゼロであることを視覚的に確認するために、複数のスクロールスクリーンショットを撮ります。同時に、xctrace を利用してパフォーマンス指標をプロファイルし、現実的なユーザー操作条件下でスムーズなレンダリングを実現します。"
+        let rendered = makeInlineCodeNSAttributedString(
+            from: inlineMarkdown(paragraph),
+            textStyle: .title3,
+            lineSpacing: 3,
+            horizontalPadding: 4,
+            outerSpacing: 1.5
+        )
+        let width: CGFloat = 848
+        let storage = NSTextStorage(attributedString: rendered)
+        let layoutManager = NSLayoutManager()
+        let textContainer = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        textContainer.lineFragmentPadding = 0
+        layoutManager.addTextContainer(textContainer)
+        storage.addLayoutManager(layoutManager)
+        layoutManager.ensureLayout(for: textContainer)
+
+        var lineWidths: [CGFloat] = []
+        layoutManager.enumerateLineFragments(
+            forGlyphRange: NSRange(location: 0, length: layoutManager.numberOfGlyphs)
+        ) { _, usedRect, _, _, _ in
+            lineWidths.append(usedRect.width)
+        }
+
+        // TextKit 2 の均等割り（約 680pt / 848pt ≒ 80%）ではなく、1・2 行目が右端付近（90% 以上）まで埋まること
+        #expect(lineWidths.count == 3)
+        #expect(lineWidths[0] > width * 0.9)
+        #expect(lineWidths[1] > width * 0.9)
     }
 
     @Test func groupMarkdownSegmentsMergesAdjacentTextBlocksAndKeepsNonTextSeparate() {

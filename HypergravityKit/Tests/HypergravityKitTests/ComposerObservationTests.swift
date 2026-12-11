@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import os
@@ -79,5 +80,123 @@ struct ComposerObservationTests {
 
         store.composerText = "/com"
         #expect(store.filteredSlashCommands.map(\.name) == ["compact"])
+    }
+
+    @Test func composerTextViewHeightClampsBetweenMinAndMaxLines() {
+        #expect(composerTextViewHeight(usedHeight: 0, lineHeight: 20, minLines: 1, maxLines: 8) == 20)
+        #expect(composerTextViewHeight(usedHeight: 12.2, lineHeight: 20, minLines: 1, maxLines: 8) == 20)
+        #expect(composerTextViewHeight(usedHeight: 60.4, lineHeight: 20, minLines: 1, maxLines: 8) == 61)
+        #expect(composerTextViewHeight(usedHeight: 240, lineHeight: 20, minLines: 1, maxLines: 8) == 160)
+    }
+
+    @Test func composerSelectionRoundTripsUTF16RangesIncludingEmoji() {
+        let text = "こんにちは🚀世界"
+        let rocketEndUTF16 = (text as NSString).range(of: "世界").location
+        let range = NSRange(location: rocketEndUTF16, length: 2)
+
+        let selection = composerTextSelection(from: range, in: text)
+        #expect(selection != nil)
+        #expect(composerNSRange(from: selection, in: text) == range)
+
+        #expect(composerTextSelection(from: NSRange(location: NSNotFound, length: 0), in: text) == nil)
+        #expect(composerTextSelection(from: NSRange(location: 999, length: 1), in: text) == nil)
+        #expect(composerNSRange(from: nil, in: text) == nil)
+    }
+
+    @MainActor
+    @Test func composerAreaViewUsesTextKit1AndFillsAvailableWidth() throws {
+        struct HostWrapper: View {
+            @Bindable var store: HypergravityStore
+            @FocusState var isFocused: Bool
+
+            var body: some View {
+                VStack(spacing: 12) {
+                    TimelineItemView(
+                        item: .agentThought(
+                            id: "t1",
+                            text: """
+                            **パフォーマンスと視覚品質の測定**
+
+                            リリースビルドを準備し、二段階評価を実施しています。まず、空白行やレイアウトの欠陥がゼロであることを視覚的に確認するために、複数のスクロールスクリーンショットを撮ります。同時に、xctrace を利用してパフォーマンス指標をプロファイルし、現実的なユーザー操作条件下でスムーズなレンダリングを実現します。
+                            """,
+                            timestamp: Date()
+                        ),
+                        thoughtTranslationStrategy: .highFidelity
+                    )
+                    .padding(.horizontal, 16)
+
+                    ComposerAreaView(
+                        store: store,
+                        workspacePath: "/tmp/test-workspace",
+                        isRunning: false,
+                        errorMessage: nil,
+                        replySuggestionSource: nil,
+                        isFocused: $isFocused
+                    )
+                }
+                .font(.title2)
+                .frame(width: 820)
+                .padding(.vertical, 12)
+                .background(Color(white: 0.12))
+                .preferredColorScheme(.dark)
+            }
+        }
+
+        let defaults = UserDefaults(suiteName: "HypergravityComposerLayout.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.27",
+            promptCapabilities: ACPPromptCapabilities(image: true)
+        )
+        store.composerText = "これ、なんでこんな中途半端な場所で改行してるんだろう？プロンプトのテキスト入力ボックスでも同様に、まだ右に隙間があるのに改行するケースがある気がする。原因わかる？問題再現して修正してください。"
+
+        let hosting = NSHostingView(rootView: HostWrapper(store: store))
+        let fitting = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: CGSize(width: 820, height: max(fitting.height, 260)))
+        let window = NSWindow(
+            contentRect: hosting.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+
+        func collectTextViews(in view: NSView) -> [NSTextView] {
+            var result: [NSTextView] = []
+            if let tv = view as? NSTextView {
+                result.append(tv)
+            }
+            for sub in view.subviews {
+                result.append(contentsOf: collectTextViews(in: sub))
+            }
+            return result
+        }
+
+        let textViews = collectTextViews(in: hosting)
+        #expect(textViews.count == 2)
+
+        for tv in textViews {
+            let layoutManager = try #require(tv.layoutManager)
+            let textContainer = try #require(tv.textContainer)
+            layoutManager.ensureLayout(for: textContainer)
+            let containerWidth = textContainer.containerSize.width
+            #expect(containerWidth > 500)
+
+            var lineWidths: [CGFloat] = []
+            layoutManager.enumerateLineFragments(
+                forGlyphRange: NSRange(location: 0, length: layoutManager.numberOfGlyphs)
+            ) { _, usedRect, _, _, _ in
+                if usedRect.width > 1 {
+                    lineWidths.append(usedRect.width)
+                }
+            }
+            // 複数行段落の非最終行が右端付近（85% 以上）まで埋まっていること
+            let maxLineWidth = try #require(lineWidths.max())
+            #expect(maxLineWidth > containerWidth * 0.85)
+        }
     }
 }
