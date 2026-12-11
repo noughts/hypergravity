@@ -105,6 +105,7 @@ private struct AgentMessageView: View {
     let text: String
     let timestamp: Date?
 
+    @Environment(\.sessionTerminalManager) private var sessionTerminalManager
     /// 開く前に確認を求めているリンク
     @State private var pendingLinkURL: URL?
     /// Quick Look でプレビュー表示中のローカルファイル
@@ -132,13 +133,30 @@ private struct AgentMessageView: View {
                     case .code(let language, let code):
                         VStack(alignment: .leading, spacing: 0) {
                             if !language.isEmpty {
-                                Text(language)
-                                    .font(.callout.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.primary.opacity(0.05))
+                                HStack(spacing: 8) {
+                                    Text(language)
+                                        .font(.callout.monospaced())
+                                        .foregroundStyle(.secondary)
+                                    Spacer(minLength: 8)
+                                    if isExecutableShellLanguage(language),
+                                       code.contains(where: { !$0.isWhitespace }),
+                                       let sessionTerminalManager {
+                                        Button {
+                                            sessionTerminalManager.requestRun(command: code)
+                                        } label: {
+                                            Label("Run", systemImage: "play.fill")
+                                                .font(.caption.weight(.medium))
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .foregroundStyle(.secondary)
+                                        .help(LocalizedStringKey("Run in Terminal"))
+                                        .accessibilityLabel(Text("Run in Terminal"))
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.primary.opacity(0.05))
                             }
                             ScrollView(.horizontal, showsIndicators: false) {
                                 Text(code)
