@@ -10,13 +10,16 @@ struct SessionRailView: View {
     var previewChanges: SessionChangesSummary? = nil
     var previewCost: SessionCostSummary? = nil
     var previewContextBreakdown: SessionContextBreakdown? = nil
+    var previewDuration: SessionDurationSummary? = nil
     let onSelectConfigOption: (String, String) -> Void
 
+    @Environment(\.locale) private var locale
     @State private var copiedSessionId = false
     @State private var isCommandsExpanded = false
     @State private var fetchedChanges: (identity: String, summary: SessionChangesSummary)?
     @State private var fetchedCost: (sessionId: String, summary: SessionCostSummary)?
     @State private var fetchedContextBreakdown: (sessionId: String, breakdown: SessionContextBreakdown)?
+    @State private var fetchedDuration: (sessionId: String, summary: SessionDurationSummary)?
     @State private var changesRefreshTrigger = 0
     @State private var appActivationTrigger = 0
 
@@ -54,6 +57,16 @@ struct SessionRailView: View {
         return nil
     }
 
+    private var displayedDurationSummary: SessionDurationSummary? {
+        if let previewDuration {
+            return previewDuration
+        }
+        if let fetchedDuration, fetchedDuration.sessionId == session.sessionId {
+            return fetchedDuration.summary
+        }
+        return nil
+    }
+
     private var sessionWatchIdentity: String {
         "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")"
     }
@@ -77,6 +90,10 @@ struct SessionRailView: View {
 
     private var contextBreakdownTaskID: String {
         "\(session.sessionId)|\(session.isRunning)|\(session.usage?.used ?? -1)|\(session.usage?.size ?? -1)|\(appActivationTrigger)"
+    }
+
+    private var durationTaskID: String {
+        "\(session.sessionId)|\(session.isRunning)|\(session.updatedAt ?? "")|\(appActivationTrigger)"
     }
     private var activeSubagents: [AgySubagentInvocation] {
         activeTurnSubagents(in: session.timeline, isRunning: session.isRunning)
@@ -208,6 +225,30 @@ struct SessionRailView: View {
                 try? await Task.sleep(for: .milliseconds(1500))
             }
         }
+        .task(id: durationTaskID) {
+            guard previewDuration == nil else { return }
+            let sessionId = session.sessionId
+            let isRunning = session.isRunning
+            while !Task.isCancelled {
+                let worker = Task.detached(priority: .utility) {
+                    loadSessionDuration(sessionId: sessionId)
+                }
+                let fetched = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard !Task.isCancelled else { return }
+                if let fetched {
+                    fetchedDuration = (sessionId: sessionId, summary: fetched)
+                    return
+                } else if fetchedDuration?.sessionId != sessionId {
+                    fetchedDuration = nil
+                }
+                guard isRunning else { return }
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
+        }
     }
 
     // MARK: - Environment
@@ -295,6 +336,34 @@ struct SessionRailView: View {
                     ConfigOptionRow(option: option) { value in
                         onSelectConfigOption(option.id, value)
                     }
+                }
+
+                if let durationSummary = displayedDurationSummary {
+                    railRow(systemImage: "hourglass") {
+                        Text("Duration")
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Group {
+                            if session.isRunning {
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    Text(formatSessionDuration(durationSummary.duration(isRunning: true, now: context.date)))
+                                }
+                            } else {
+                                Text(formatSessionDuration(durationSummary.duration))
+                            }
+                        }
+                        .font(.title3.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                    .help(
+                        formatSessionDurationRange(
+                            firstMessageAt: durationSummary.firstMessageAt,
+                            lastMessageAt: durationSummary.lastMessageAt,
+                            isRunning: session.isRunning,
+                            locale: locale
+                        )
+                    )
                 }
 
                 if let updatedAt = session.updatedAt, let date = parseISO8601Date(updatedAt) {
@@ -1824,9 +1893,13 @@ private struct SubagentStepRow: View {
             ],
             compactionCount: 0
         ),
+        previewDuration: SessionDurationSummary(
+            firstMessageAt: Date().addingTimeInterval(-1_215),
+            lastMessageAt: Date().addingTimeInterval(-180)
+        ),
         onSelectConfigOption: { _, _ in }
     )
-    .frame(width: 280, height: 680)
+    .frame(width: 280, height: 1100)
 }
 
 #Preview("Pull Request Statuses") {
