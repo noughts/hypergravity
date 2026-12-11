@@ -156,7 +156,7 @@ nonisolated func replySuggestionPrompt(
     return lines.joined(separator: "\n")
 }
 
-/// 生成された返信候補から不要な改行や囲み引用符を取り除き、表示・送信に適した形に整える。
+/// 生成された返信候補から不要な改行や囲み引用符を取り除き、表示・入力に適した形に整える。
 nonisolated func normalizedReplySuggestion(_ raw: String, maxCharacters: Int = 120) -> String? {
     let firstLine = raw
         .components(separatedBy: .newlines)

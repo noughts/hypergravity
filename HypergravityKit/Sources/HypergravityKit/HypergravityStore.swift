@@ -922,23 +922,9 @@ final class HypergravityStore {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         let imagesToSend = supportsImagePrompt ? composerImages : []
         guard (!trimmed.isEmpty || !imagesToSend.isEmpty), client != nil else { return }
+        transientErrorMessage = nil
         composerText = ""
         composerImages = []
-        sendPrompt(text: trimmed, images: imagesToSend, restoreComposerOnFailure: true)
-    }
-
-    func sendPromptText(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, client != nil else { return }
-        sendPrompt(text: trimmed, images: [], restoreComposerOnFailure: false)
-    }
-
-    private func sendPrompt(
-        text trimmed: String,
-        images imagesToSend: [ACPImageContent],
-        restoreComposerOnFailure: Bool
-    ) {
-        transientErrorMessage = nil
 
         if let sessionId = activeSessionId, loadedSessions[sessionId]?.isRunning == true {
             queuedPromptsBySession[sessionId, default: []].append(
@@ -960,13 +946,11 @@ final class HypergravityStore {
 
             guard let sessionId,
                   let session = self.loadedSessions[sessionId] else {
-                if restoreComposerOnFailure {
-                    if self.composerText.isEmpty {
-                        self.composerText = trimmed
-                    }
-                    if self.composerImages.isEmpty {
-                        self.composerImages = imagesToSend
-                    }
+                if self.composerText.isEmpty {
+                    self.composerText = trimmed
+                }
+                if self.composerImages.isEmpty {
+                    self.composerImages = imagesToSend
                 }
                 return
             }
