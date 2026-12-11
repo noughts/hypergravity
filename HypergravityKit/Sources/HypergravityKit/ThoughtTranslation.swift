@@ -11,7 +11,7 @@ enum ThoughtTranslationStrategy: String {
     /// 従来の翻訳モデルによる、速い翻訳。
     case lowLatency
 
-    var sessionStrategy: TranslationSession.Strategy {
+    nonisolated var sessionStrategy: TranslationSession.Strategy {
         switch self {
         case .highFidelity: .highFidelity
         case .lowLatency: .lowLatency
@@ -169,6 +169,27 @@ nonisolated struct ThoughtTranslationRequest: Hashable, Sendable {
     }
 }
 
+/// 次の `.translationTask` 発火に使う `TranslationSession.Configuration` を返す。
+/// SwiftUI の `.translationTask` は一度 `nil` にしても直前に実行した `Configuration` と等しい
+/// （`version` まで同じ）値を渡すと再実行しないため、同条件の再実行では必ず `invalidate()` で `version` を進める。
+nonisolated func nextTranslationConfiguration(
+    for key: ThoughtTranslationSessionKey,
+    previous: TranslationSession.Configuration?
+) -> TranslationSession.Configuration {
+    if var previous,
+       previous.source == key.source,
+       previous.target == key.target,
+       previous.preferredStrategy == key.strategy.sessionStrategy {
+        previous.invalidate()
+        return previous
+    }
+    return TranslationSession.Configuration(
+        source: key.source,
+        target: key.target,
+        preferredStrategy: key.strategy.sessionStrategy
+    )
+}
+
 /// `.translationTask` の実行を 1 セッションずつ直列化する純粋なキュー状態。
 nonisolated struct ThoughtTranslationQueue: Equatable, Sendable {
     private(set) var pending: [ThoughtTranslationRequest] = []
@@ -230,6 +251,7 @@ final class ThoughtTranslationCoordinator {
 
     @ObservationIgnored private var queue = ThoughtTranslationQueue()
     @ObservationIgnored private var isAttached = false
+    @ObservationIgnored private var lastConfiguration: TranslationSession.Configuration?
 
     init(cache: ThoughtTranslationCache = .shared) {
         self.cache = cache
@@ -288,10 +310,13 @@ final class ThoughtTranslationCoordinator {
         using session: TranslationSession
     ) async -> [String: AttributedString]? {
         var translated: [String: AttributedString] = [:]
-        for line in thoughtLines(text) where translated[line] == nil {
+        var seen: Set<String> = []
+        for line in thoughtLines(text) where seen.insert(line).inserted {
             guard isAttached, !Task.isCancelled else { return nil }
             do {
                 translated[line] = try await session.translate(translationSource(line)).attributedTargetText
+            } catch TranslationError.nothingToTranslate {
+                continue
             } catch {
                 return nil
             }
@@ -300,17 +325,9 @@ final class ThoughtTranslationCoordinator {
     }
 
     private func activateConfiguration(for key: ThoughtTranslationSessionKey) {
-        if configuration?.source == key.source,
-           configuration?.target == key.target,
-           configuration?.preferredStrategy == key.strategy.sessionStrategy {
-            configuration?.invalidate()
-        } else {
-            configuration = TranslationSession.Configuration(
-                source: key.source,
-                target: key.target,
-                preferredStrategy: key.strategy.sessionStrategy
-            )
-        }
+        let next = nextTranslationConfiguration(for: key, previous: lastConfiguration)
+        lastConfiguration = next
+        configuration = next
     }
 }
 

@@ -154,6 +154,7 @@ private struct ThoughtTranslationSection: View {
     @Binding var strategy: ThoughtTranslationStrategy
     @State private var status: LanguageAvailability.Status?
     @State private var downloadConfiguration: TranslationSession.Configuration?
+    @State private var lastDownloadConfiguration: TranslationSession.Configuration?
     @State private var isAttached = false
 
     var body: some View {
@@ -218,9 +219,10 @@ private struct ThoughtTranslationSection: View {
 
     /// `.translationTask` を実行させ、Translation にダウンロードの確認を出させる。
     private func download() {
-        downloadConfiguration = TranslationSession.Configuration(
-            source: Self.source, target: Self.target, preferredStrategy: strategy.sessionStrategy
-        )
+        let key = ThoughtTranslationSessionKey(source: Self.source, target: Self.target, strategy: strategy)
+        let next = nextTranslationConfiguration(for: key, previous: lastDownloadConfiguration)
+        lastDownloadConfiguration = next
+        downloadConfiguration = next
     }
 
     private func languageName(_ language: Locale.Language) -> String {
