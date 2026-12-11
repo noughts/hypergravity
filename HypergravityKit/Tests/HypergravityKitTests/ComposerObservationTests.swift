@@ -103,6 +103,105 @@ struct ComposerObservationTests {
         #expect(composerNSRange(from: nil, in: text) == nil)
     }
 
+    @Test func composerNSRangeHandlesStaleAndCrossEncodingSelectionsWithoutCrashing() {
+        // 送信直後など: text が空になった瞬間に、直前の非空文字列由来の selection が残っているケース
+        let previousText = "こんにちは世界"
+        let staleEndSelection = TextSelection(insertionPoint: previousText.endIndex)
+        #expect(composerNSRange(from: staleEndSelection, in: "") == nil)
+
+        // 古い長い文字列（UTF-16 bridged NSString）の selection が短い文字列へ渡されるケース
+        let olderNSText = NSString(string: "あいうえおかきくけこ") as String
+        let staleNSSelection = TextSelection(insertionPoint: olderNSText.endIndex)
+        #expect(composerNSRange(from: staleNSSelection, in: "") == nil)
+        #expect(composerNSRange(from: staleNSSelection, in: "あいう") == nil)
+        #expect(composerNSRange(from: staleNSSelection, in: NSString(string: "あいう") as String) == nil)
+
+        // ネイティブ UTF-8 文字列由来の selection（返信サジェスト・ファイルメンション挿入等）を
+        // NSTextView.string（UTF-16 bridged NSString）へ適用するケース
+        let nativeJP = "こんにちは🚀世界"
+        let bridgedJP = NSString(string: nativeJP) as String
+        let nativeEndSelection = TextSelection(insertionPoint: nativeJP.endIndex)
+        #expect(
+            composerNSRange(from: nativeEndSelection, in: bridgedJP)
+                == NSRange(location: bridgedJP.utf16.count, length: 0)
+        )
+
+        let nativeRangeStart = nativeJP.index(nativeJP.startIndex, offsetBy: 5) // "🚀" の先頭
+        let nativeRangeSelection = TextSelection(range: nativeRangeStart..<nativeJP.endIndex)
+        let expectedRange = (nativeJP as NSString).range(of: "🚀世界")
+        #expect(composerNSRange(from: nativeRangeSelection, in: bridgedJP) == expectedRange)
+
+        // 逆方向: UTF-16 bridged NSString 由来の selection をネイティブ UTF-8 文字列へ適用するケース
+        let bridgedRange = Range(expectedRange, in: bridgedJP)!
+        let bridgedSelection = TextSelection(range: bridgedRange)
+        #expect(composerNSRange(from: bridgedSelection, in: nativeJP) == expectedRange)
+    }
+
+    @MainActor
+    @Test func composerAreaViewClearingTextAfterSelectionDoesNotCrash() throws {
+        struct HostWrapper: View {
+            @Bindable var store: HypergravityStore
+            @FocusState var isFocused: Bool
+
+            var body: some View {
+                ComposerAreaView(
+                    store: store,
+                    workspacePath: "/tmp/test-workspace",
+                    isRunning: false,
+                    errorMessage: nil,
+                    replySuggestionSource: nil,
+                    isFocused: $isFocused
+                )
+                .font(.title2)
+                .frame(width: 680)
+            }
+        }
+
+        let defaults = UserDefaults(suiteName: "HypergravityComposerClear.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.27",
+            promptCapabilities: ACPPromptCapabilities(image: true)
+        )
+        store.composerText = "こんにちは🚀世界"
+
+        let hosting = NSHostingView(rootView: HostWrapper(store: store))
+        hosting.frame = NSRect(origin: .zero, size: CGSize(width: 680, height: 120))
+        let window = NSWindow(
+            contentRect: hosting.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+
+        func findTextView(in view: NSView) -> NSTextView? {
+            if let tv = view as? NSTextView { return tv }
+            for sub in view.subviews {
+                if let found = findTextView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        let textView = try #require(findTextView(in: hosting))
+        // ユーザーがテキスト末尾にキャレットを動かして選択状態を更新した状況を再現
+        let endRange = NSRange(location: (textView.string as NSString).length, length: 0)
+        textView.setSelectedRange(endRange)
+        NotificationCenter.default.post(
+            name: NSTextView.didChangeSelectionNotification,
+            object: textView
+        )
+
+        // プロンプト送信時と同様に store.composerText を空にして即時再レイアウトしてもクラッシュしないこと
+        store.composerText = ""
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        #expect(textView.string == "")
+    }
+
     @MainActor
     @Test func composerAreaViewUsesTextKit1AndFillsAvailableWidth() throws {
         struct HostWrapper: View {
