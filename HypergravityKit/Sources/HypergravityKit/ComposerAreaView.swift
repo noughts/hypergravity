@@ -54,8 +54,7 @@ struct ComposerAreaView: View {
         let cursor: String.Index? = {
             guard let selection = composerSelection,
                   case .selection(let range) = selection.indices,
-                  range.lowerBound == range.upperBound,
-                  range.upperBound <= text.endIndex else {
+                  range.lowerBound == range.upperBound else {
                 return nil
             }
             return range.upperBound
@@ -141,6 +140,7 @@ struct ComposerAreaView: View {
                         ForEach(filteredCommands) { cmd in
                             Button {
                                 store.applySlashCommand(cmd)
+                                composerSelection = TextSelection(insertionPoint: store.composerText.endIndex)
                             } label: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("/\(cmd.name)")
@@ -324,6 +324,11 @@ struct ComposerAreaView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 14)
+        .onChange(of: store.composerText) { _, newText in
+            if newText.isEmpty {
+                composerSelection = nil
+            }
+        }
         .onChange(of: activeMention?.query) { _, _ in
             selectedMentionIndex = 0
         }

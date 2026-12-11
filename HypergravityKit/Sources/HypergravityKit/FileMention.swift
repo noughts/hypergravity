@@ -23,13 +23,76 @@ nonisolated struct FileMentionReplacement: Equatable, Sendable {
 
 // MARK: - Pure Parsing & Replacement
 
+/// 外部（`TextSelection` 等）から渡された `String.Index` を、`text` の現在のストレージ・エンコーディングで
+/// 安全に利用できる文字境界の `String.Index` へ正規化する。
+///
+/// macOS の `TextField(..., selection:)` は AppKit (`NSTextView`) の UTF-16 ストレージ由来の
+/// `String.Index` を返すことがあり、ネイティブ UTF-8 の `String` と直接比較・スライスすると、
+/// エンコーディング不一致による `String index is out of bounds` や
+/// `Range requires lowerBound <= upperBound` でクラッシュする。
+nonisolated func normalizedStringIndex(
+    _ index: String.Index,
+    in text: String
+) -> String.Index? {
+    if index == text.startIndex {
+        return text.startIndex
+    }
+    guard !text.isEmpty, index > text.startIndex else {
+        return nil
+    }
+
+    let utf8Count = text.utf8.count
+    let utf16Count = text.utf16.count
+
+    if utf8Count == utf16Count {
+        // ASCII のみ: UTF-8 長と UTF-16 長が一致するため、endIndex との比較だけで範囲内が保証される。
+        guard index <= text.endIndex else { return nil }
+        return index.samePosition(in: text.unicodeScalars)?.samePosition(in: text)
+    }
+
+    // 非 ASCII を含む場合: text のストレージが UTF-8 / UTF-16 のどちらであっても、
+    // ネイティブ UTF-8 表現での endIndex（最大オフセット utf8Count）と比較する。
+    let isNativeUTF8 = text.utf8.withContiguousStorageIfAvailable { _ in true } == true
+    var contiguous = text
+    if !isNativeUTF8 {
+        contiguous.makeContiguousUTF8()
+    }
+    guard index <= contiguous.endIndex else {
+        return nil
+    }
+
+    // raw offset が utf16Count を超えている場合、UTF-16 エンコードのインデックスなら範囲外になる。
+    // 全文字が 2-byte UTF-8 / 1-unit UTF-16 の probe（長さ utf8Count）は
+    // UTF-8 / UTF-16 どちらの解釈でも index を安全に受け入れられるため、ここでエンコーディングを判別する。
+    let utf16Bound = contiguous.utf8.index(contiguous.utf8.startIndex, offsetBy: utf16Count)
+    if index > utf16Bound {
+        let probe = String(repeating: "\u{00A0}", count: utf8Count)
+        let utf16Offset = index.utf16Offset(in: probe)
+        let isUTF16Encoded = probe.utf8.index(probe.startIndex, offsetBy: utf16Offset) == index
+        if isUTF16Encoded {
+            return nil
+        }
+    }
+
+    guard let scalarInContiguous = index.samePosition(in: contiguous.unicodeScalars),
+          let charInContiguous = scalarInContiguous.samePosition(in: contiguous) else {
+        return nil
+    }
+
+    if isNativeUTF8 {
+        return charInContiguous
+    }
+    let offsetInUTF16 = charInContiguous.utf16Offset(in: contiguous)
+    return text.utf16.index(text.utf16.startIndex, offsetBy: offsetInUTF16).samePosition(in: text)
+}
+
 /// 入力テキストのカーソル位置（省略時は末尾）直前にアクティブな `@` メンションがあれば抽出する。
 /// `@` の直前が空白または先頭である場合のみ反応し、`user@example.com` 等は誤検知しない。
 nonisolated func activeFileMention(
     in text: String,
     cursor: String.Index? = nil
 ) -> ActiveFileMention? {
-    let endIndex = cursor.map { min(max($0, text.startIndex), text.endIndex) } ?? text.endIndex
+    let endIndex = cursor.flatMap { normalizedStringIndex($0, in: text) } ?? text.endIndex
     var index = endIndex
 
     while index > text.startIndex {
