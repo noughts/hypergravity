@@ -1283,7 +1283,6 @@ private struct ComposerAreaView: View {
 
             if flags.isEmpty,
                event.keyCode == 48,
-               store.isConnected,
                store.composerText.isEmpty,
                store.composerImages.isEmpty,
                let session = store.activeSession,
@@ -1292,7 +1291,8 @@ private struct ComposerAreaView: View {
                    isRunning: session.isRunning
                ),
                case .some(.some(let suggestion)) = replySuggestionCache.cachedSuggestion(for: source) {
-                store.sendPromptText(suggestion)
+                store.composerText = suggestion
+                composerSelection = TextSelection(insertionPoint: suggestion.endIndex)
                 return nil
             }
 
