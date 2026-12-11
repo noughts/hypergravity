@@ -977,23 +977,26 @@ private struct ThoughtBlockView: View {
     /// 言語データが未ダウンロードのとき、ボタンで始める翻訳リクエスト。
     @State private var pendingRequest: ThoughtTranslationRequest?
 
-    private var translations: [String: AttributedString] {
-        translationCoordinator?.cache.translations(for: text, strategy: strategy, target: systemLanguage()) ?? [:]
+    private var cacheEntry: ThoughtTranslationCache.Entry? {
+        translationCoordinator?.cache.entry(for: text, strategy: strategy, target: systemLanguage())
     }
 
     var body: some View {
-        let currentTranslations = translations
+        let entry = cacheEntry
+        let hasTranslation = entry?.hasTranslations ?? false
+        let renderedText = entry?.renderedText(showsOriginal: showsOriginal)
+            ?? translatedThought(text, translations: [:])
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Label("Thinking", systemImage: "brain")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                translationControl(hasTranslation: !currentTranslations.isEmpty)
+                translationControl(hasTranslation: hasTranslation)
                 TimelineTimestampText(timestamp: timestamp)
             }
 
             InlineMarkdownText(
-                translatedThought(text, translations: showsOriginal ? [:] : currentTranslations),
+                renderedText,
                 lineSpacing: 3,
                 foregroundColor: .secondaryLabelColor
             )
@@ -1028,7 +1031,7 @@ private struct ThoughtBlockView: View {
     /// システム言語でない Thinking の翻訳を準備する。言語データがあればすぐ訳し、なければボタンを出す（副作用: 言語データの状態取得）。
     private func prepareTranslation() async {
         pendingRequest = nil
-        guard translations.isEmpty else { return }
+        guard cacheEntry?.hasTranslations != true else { return }
         let target = systemLanguage()
         let textToDetect = text
         let source = await Task.detached(priority: .utility) {
@@ -1475,6 +1478,42 @@ private struct ToolCallThumbnailStripView: View {
     }
 }
 
+/// デコード済みサムネイル画像と表示サイズを保持する揮発性メモリキャッシュ。
+@MainActor
+private final class ToolCallThumbnailCache {
+    static let shared = ToolCallThumbnailCache()
+
+    private let imageCache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 128
+        return cache
+    }()
+    private var displaySizeCache: [URL: CGSize] = [:]
+    private var failedURLs: Set<URL> = []
+
+    func cachedImage(for url: URL) -> NSImage? {
+        imageCache.object(forKey: url as NSURL)
+    }
+
+    func cachedDisplaySize(for url: URL) -> CGSize? {
+        displaySizeCache[url]
+    }
+
+    func isKnownFailure(for url: URL) -> Bool {
+        failedURLs.contains(url)
+    }
+
+    func store(_ image: NSImage, for url: URL) {
+        failedURLs.remove(url)
+        imageCache.setObject(image, forKey: url as NSURL)
+        displaySizeCache[url] = thumbnailDisplaySize(for: image.size)
+    }
+
+    func recordFailure(for url: URL) {
+        failedURLs.insert(url)
+    }
+}
+
 private struct ToolCallThumbnailView: View {
     let thumbnail: ToolCallThumbnail
     let onPreview: (URL) -> Void
@@ -1483,17 +1522,57 @@ private struct ToolCallThumbnailView: View {
     init(thumbnail: ToolCallThumbnail, onPreview: @escaping (URL) -> Void) {
         self.thumbnail = thumbnail
         self.onPreview = onPreview
-        _loadedImage = State(initialValue: Self.loadImage(for: thumbnail))
+        switch thumbnail {
+        case .inline(let image):
+            _loadedImage = State(initialValue: NSImage(data: image.data))
+        case .file(let url):
+            _loadedImage = State(initialValue: ToolCallThumbnailCache.shared.cachedImage(for: url))
+        }
     }
 
     var body: some View {
         Group {
             if let nsImage = loadedImage {
                 thumbnailContainer(nsImage)
+            } else if case .file(let url) = thumbnail,
+                      let placeholderSize = ToolCallThumbnailCache.shared.cachedDisplaySize(for: url) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+                    .frame(width: placeholderSize.width, height: placeholderSize.height)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                    )
             }
         }
-        .onChange(of: thumbnail) { _, newValue in
-            loadedImage = Self.loadImage(for: newValue)
+        .task(id: thumbnail) {
+            await loadIfNeeded()
+        }
+    }
+
+    /// 副作用: メモリキャッシュにないローカル画像サムネイルをバックグラウンドでデコードしてキャッシュへ格納する。
+    private func loadIfNeeded() async {
+        switch thumbnail {
+        case .inline(let image):
+            if loadedImage == nil {
+                loadedImage = NSImage(data: image.data)
+            }
+        case .file(let url):
+            if let cached = ToolCallThumbnailCache.shared.cachedImage(for: url) {
+                loadedImage = cached
+                return
+            }
+            guard !ToolCallThumbnailCache.shared.isKnownFailure(for: url) else { return }
+            let decoded = await Task.detached(priority: .userInitiated) {
+                loadLocalThumbnailImage(from: url)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                ToolCallThumbnailCache.shared.store(decoded, for: url)
+                loadedImage = decoded
+            } else {
+                ToolCallThumbnailCache.shared.recordFailure(for: url)
+            }
         }
     }
 
@@ -1524,16 +1603,6 @@ private struct ToolCallThumbnailView: View {
             styled
                 .accessibilityLabel(thumbnail.label)
                 .help(thumbnail.label)
-        }
-    }
-
-    /// 副作用: ローカル画像ファイルからダウンサンプリングしたサムネイルを読み込む。
-    private static func loadImage(for thumbnail: ToolCallThumbnail) -> NSImage? {
-        switch thumbnail {
-        case .inline(let image):
-            return NSImage(data: image.data)
-        case .file(let url):
-            return loadLocalThumbnailImage(from: url)
         }
     }
 }
