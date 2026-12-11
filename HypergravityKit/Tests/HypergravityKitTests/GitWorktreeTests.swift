@@ -675,4 +675,235 @@ struct GitWorktreeTests {
             #expect(args == ["rev-parse", "--verify", "refs/heads/does-not-exist"])
         }
     }
+
+    @Test func worktreeIncludePureHelpersParsePatternsAndValidatePaths() {
+        let raw = """
+        # Comment line
+
+           \t
+        /.env.local
+        web/admin/.env*
+        !web/admin/.env.skip
+        ios/UGCMap/GoogleService-Info.plist
+        **/*.secret
+        \\#escaped-hash.env
+        ../outside.txt
+        /../outside.txt
+        nested/../../outside.txt
+        !../negated-outside.txt
+        a/\\../escaped-traversal.txt
+        """
+        #expect(
+            parseWorktreeIncludePatterns(raw) == [
+                "/.env.local",
+                "web/admin/.env*",
+                "!web/admin/.env.skip",
+                "ios/UGCMap/GoogleService-Info.plist",
+                "**/*.secret",
+                "\\#escaped-hash.env"
+            ]
+        )
+        #expect(parseWorktreeIncludePatterns("# only comment\n\n   \n").isEmpty)
+
+        #expect(isSafeWorktreeIncludeRelativePath(".env.local") == true)
+        #expect(isSafeWorktreeIncludeRelativePath("ios/UGCMap/GoogleService-Info.plist") == true)
+        #expect(isSafeWorktreeIncludeRelativePath("") == false)
+        #expect(isSafeWorktreeIncludeRelativePath("/.env.local") == false)
+        #expect(isSafeWorktreeIncludeRelativePath("../outside.txt") == false)
+        #expect(isSafeWorktreeIncludeRelativePath("a/../b") == false)
+        #expect(isSafeWorktreeIncludeRelativePath("./.env.local") == false)
+        #expect(isSafeWorktreeIncludeRelativePath("a//b") == false)
+        #expect(isSafeWorktreeIncludeRelativePath(".git") == false)
+        #expect(isSafeWorktreeIncludeRelativePath(".git/config") == false)
+        #expect(isSafeWorktreeIncludeRelativePath("bad\0path") == false)
+
+        #expect(isPathWithinDirectory("/tmp/repo/.env.local", directory: "/tmp/repo") == true)
+        #expect(isPathWithinDirectory("/tmp/repo", directory: "/tmp/repo") == false)
+        #expect(isPathWithinDirectory("/tmp/repo-other/.env.local", directory: "/tmp/repo") == false)
+        #expect(isPathWithinDirectory("/tmp/repo/../outside.txt", directory: "/tmp/repo") == false)
+    }
+
+    @Test func createGitWorktreeCopiesWorktreeIncludedIgnoredFiles() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktreeinclude-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tempRoot.appendingPathComponent("sample-repo", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        func writeFile(_ relativePath: String, content: String, in dir: URL) throws {
+            let url = dir.appendingPathComponent(relativePath)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(content.utf8).write(to: url)
+        }
+
+        try runTestGit(["init"], in: repoDir)
+        try runTestGit(["config", "user.email", "test@example.com"], in: repoDir)
+        try runTestGit(["config", "user.name", "Test User"], in: repoDir)
+
+        try writeFile(
+            ".gitignore",
+            content: """
+            .env.local
+            web/admin/.env*
+            !web/admin/.env.example
+            ios/UGCMap/GoogleService-Info.plist
+            **/*.secret
+            """,
+            in: repoDir
+        )
+        try writeFile("web/admin/.env.example", content: "TRACKED_EXAMPLE=1\n", in: repoDir)
+        try writeFile(
+            ".worktreeinclude",
+            content: """
+            # Local ignored files to carry into new worktrees
+
+            /.env.local
+            web/admin/.env*
+            !web/admin/.env.skip
+            ios/UGCMap/GoogleService-Info.plist
+            **/*.secret
+            *.untracked-only
+            missing/does-not-exist.env
+            """,
+            in: repoDir
+        )
+        try runTestGit(["add", ".gitignore", "web/admin/.env.example", ".worktreeinclude"], in: repoDir)
+        try runTestGit(["commit", "-m", "Initial commit"], in: repoDir)
+
+        // Ignored local files that should be copied
+        try writeFile(".env.local", content: "ROOT_LOCAL=1\n", in: repoDir)
+        try writeFile("web/admin/.env.local", content: "ADMIN_LOCAL=1\n", in: repoDir)
+        try writeFile("web/admin/.env.development", content: "ADMIN_DEV=1\n", in: repoDir)
+        try writeFile("ios/UGCMap/GoogleService-Info.plist", content: "<plist>secret</plist>\n", in: repoDir)
+        try writeFile("packages/api/keys/token.secret", content: "API_SECRET=1\n", in: repoDir)
+
+        // Files that must NOT be copied
+        try writeFile("sub/.env.local", content: "NESTED_LOCAL=1\n", in: repoDir)
+        try writeFile("web/admin/.env.skip", content: "NEGATED=1\n", in: repoDir)
+        try writeFile("notes.untracked-only", content: "NOT_IGNORED=1\n", in: repoDir)
+
+        // Modify tracked file locally in source repo to verify it is not copied over the worktree checkout
+        try writeFile("web/admin/.env.example", content: "MODIFIED_IN_SOURCE=1\n", in: repoDir)
+
+        let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        let wtURL = URL(fileURLWithPath: worktree.worktreePath)
+
+        #expect(try String(contentsOf: wtURL.appendingPathComponent(".env.local"), encoding: .utf8) == "ROOT_LOCAL=1\n")
+        #expect(try String(contentsOf: wtURL.appendingPathComponent("web/admin/.env.local"), encoding: .utf8) == "ADMIN_LOCAL=1\n")
+        #expect(try String(contentsOf: wtURL.appendingPathComponent("web/admin/.env.development"), encoding: .utf8) == "ADMIN_DEV=1\n")
+        #expect(
+            try String(contentsOf: wtURL.appendingPathComponent("ios/UGCMap/GoogleService-Info.plist"), encoding: .utf8)
+                == "<plist>secret</plist>\n"
+        )
+        #expect(
+            try String(contentsOf: wtURL.appendingPathComponent("packages/api/keys/token.secret"), encoding: .utf8)
+                == "API_SECRET=1\n"
+        )
+
+        // Git-tracked file keeps committed content and is not overwritten
+        #expect(try String(contentsOf: wtURL.appendingPathComponent("web/admin/.env.example"), encoding: .utf8) == "TRACKED_EXAMPLE=1\n")
+
+        // Root-anchored /.env.local does not match sub/.env.local; negated and non-ignored files are skipped
+        #expect(!FileManager.default.fileExists(atPath: wtURL.appendingPathComponent("sub/.env.local").path))
+        #expect(!FileManager.default.fileExists(atPath: wtURL.appendingPathComponent("web/admin/.env.skip").path))
+        #expect(!FileManager.default.fileExists(atPath: wtURL.appendingPathComponent("notes.untracked-only").path))
+    }
+
+    @Test func worktreeIncludePreservesExistingDestinationFilesAndHandlesNoMatches() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktreeinclude-existing-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tempRoot.appendingPathComponent("sample-repo", isDirectory: true)
+        let destDir = tempRoot.appendingPathComponent("dest-worktree", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        try runTestGit(["init"], in: repoDir)
+        try runTestGit(["config", "user.email", "test@example.com"], in: repoDir)
+        try runTestGit(["config", "user.name", "Test User"], in: repoDir)
+        try Data(".env.local\n".utf8).write(to: repoDir.appendingPathComponent(".gitignore"))
+        try Data("nonexistent/*.env\n".utf8).write(to: repoDir.appendingPathComponent(".worktreeinclude"))
+        try runTestGit(["add", ".gitignore", ".worktreeinclude"], in: repoDir)
+        try runTestGit(["commit", "-m", "Initial commit"], in: repoDir)
+
+        // No matching files -> succeeds without error
+        let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        #expect(FileManager.default.fileExists(atPath: worktree.worktreePath))
+
+        // Existing destination file must not be overwritten
+        try Data("/.env.local\n".utf8).write(to: repoDir.appendingPathComponent(".worktreeinclude"))
+        try Data("FROM_SOURCE\n".utf8).write(to: repoDir.appendingPathComponent(".env.local"))
+        try Data("ALREADY_PRESENT\n".utf8).write(to: destDir.appendingPathComponent(".env.local"))
+
+        await copyWorktreeIncludedFiles(from: repoDir.path, to: destDir.path)
+        #expect(try String(contentsOf: destDir.appendingPathComponent(".env.local"), encoding: .utf8) == "ALREADY_PRESENT\n")
+    }
+
+    @Test func worktreeIncludeRejectsUnsafePathsSymlinksAndContinuesOnCopyFailure() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktreeinclude-security-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tempRoot.appendingPathComponent("sample-repo", isDirectory: true)
+        let destDir = tempRoot.appendingPathComponent("dest-worktree", isDirectory: true)
+        let outsideFile = tempRoot.appendingPathComponent("outside-secret.txt")
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        try Data("OUTSIDE_SECRET\n".utf8).write(to: outsideFile)
+
+        try runTestGit(["init"], in: repoDir)
+        try runTestGit(["config", "user.email", "test@example.com"], in: repoDir)
+        try runTestGit(["config", "user.name", "Test User"], in: repoDir)
+        try Data("*.env\nblocked/\n".utf8).write(to: repoDir.appendingPathComponent(".gitignore"))
+        try Data(
+            """
+            ../outside-secret.txt
+            escape-link.env
+            blocked/nested.env
+            valid.env
+            """.utf8
+        ).write(to: repoDir.appendingPathComponent(".worktreeinclude"))
+        try runTestGit(["add", ".gitignore", ".worktreeinclude"], in: repoDir)
+        try runTestGit(["commit", "-m", "Initial commit"], in: repoDir)
+
+        try FileManager.default.createSymbolicLink(
+            at: repoDir.appendingPathComponent("escape-link.env"),
+            withDestinationURL: outsideFile
+        )
+        let blockedDir = repoDir.appendingPathComponent("blocked", isDirectory: true)
+        try FileManager.default.createDirectory(at: blockedDir, withIntermediateDirectories: true)
+        try Data("BLOCKED\n".utf8).write(to: blockedDir.appendingPathComponent("nested.env"))
+        try Data("VALID=1\n".utf8).write(to: repoDir.appendingPathComponent("valid.env"))
+
+        // End-to-end worktree creation rejects traversal & outside symlink, copies valid file
+        let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        let wtURL = URL(fileURLWithPath: worktree.worktreePath)
+        #expect(!FileManager.default.fileExists(atPath: wtURL.appendingPathComponent("escape-link.env").path))
+        #expect(!FileManager.default.fileExists(atPath: wtURL.appendingPathComponent("outside-secret.txt").path))
+        #expect(try String(contentsOf: wtURL.appendingPathComponent("valid.env"), encoding: .utf8) == "VALID=1\n")
+
+        // Individual copy failure (destination parent path occupied by a regular file) logs warning and continues
+        try Data("occupies directory path\n".utf8).write(to: destDir.appendingPathComponent("blocked"))
+        await copyWorktreeIncludedFiles(from: repoDir.path, to: destDir.path)
+        #expect(!FileManager.default.fileExists(atPath: destDir.appendingPathComponent("escape-link.env").path))
+        #expect(try String(contentsOf: destDir.appendingPathComponent("valid.env"), encoding: .utf8) == "VALID=1\n")
+    }
+
+    private func runTestGit(_ args: [String], in dir: URL) throws {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        proc.arguments = args
+        proc.currentDirectoryURL = dir
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        try proc.run()
+        proc.waitUntilExit()
+        #expect(proc.terminationStatus == 0)
+    }
 }

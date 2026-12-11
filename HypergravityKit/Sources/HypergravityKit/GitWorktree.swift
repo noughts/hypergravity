@@ -1,4 +1,8 @@
 import Foundation
+import OSLog
+
+private nonisolated let worktreeLogger = Logger(subsystem: "HypergravityKit", category: "GitWorktree")
+private nonisolated let worktreeIncludeFileName = ".worktreeinclude"
 
 nonisolated enum GitWorktreeError: LocalizedError, Equatable, Sendable {
     case notAGitRepository(String)
@@ -136,9 +140,7 @@ nonisolated func makeWorktreeDirectoryPath(
 }
 
 nonisolated func isManagedWorktreePath(_ path: String, baseDirectory: String) -> Bool {
-    let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
-    let normalizedBase = URL(fileURLWithPath: baseDirectory).standardizedFileURL.path
-    return normalizedPath.hasPrefix(normalizedBase + "/")
+    isPathWithinDirectory(path, directory: baseDirectory)
 }
 
 nonisolated func managedWorktreeRepositorySlug(for path: String, baseDirectory: String) -> String? {
@@ -296,16 +298,61 @@ nonisolated func parseGitWorktreeBaseBranches(_ output: String) -> GitWorktreeBa
     )
 }
 
+nonisolated func parseWorktreeIncludePatterns(_ content: String) -> [String] {
+    content
+        .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        .map(String.init)
+        .filter { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return !trimmed.isEmpty
+                && !line.hasPrefix("#")
+                && !worktreeIncludePatternContainsParentTraversal(line)
+        }
+}
+
+private nonisolated func worktreeIncludePatternContainsParentTraversal(_ pattern: String) -> Bool {
+    let body = pattern.hasPrefix("!") ? pattern.dropFirst() : pattern[...]
+    return body.split(separator: "/").contains {
+        $0.replacingOccurrences(of: "\\", with: "") == ".."
+    }
+}
+
+nonisolated func isSafeWorktreeIncludeRelativePath(_ relativePath: String) -> Bool {
+    guard !relativePath.isEmpty,
+          !relativePath.hasPrefix("/"),
+          !relativePath.contains("\0") else {
+        return false
+    }
+    let segments = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+    guard let first = segments.first, first != ".git" else {
+        return false
+    }
+    return !segments.contains { $0.isEmpty || $0 == "." || $0 == ".." }
+}
+
+nonisolated func isPathWithinDirectory(_ candidatePath: String, directory: String) -> Bool {
+    let normalizedCandidate = URL(fileURLWithPath: candidatePath).standardizedFileURL.path
+    let normalizedDirectory = URL(fileURLWithPath: directory).standardizedFileURL.path
+    let prefix = normalizedDirectory == "/" ? "/" : normalizedDirectory + "/"
+    return normalizedCandidate != normalizedDirectory && normalizedCandidate.hasPrefix(prefix)
+}
+
+private nonisolated func canonicalFilePath(for url: URL) -> String {
+    url.resolvingSymlinksInPath().standardizedFileURL.path
+}
+
 // MARK: - Side-Effecting Git Operations
 
 private nonisolated func runGitCommand(
     arguments: [String],
-    workingDirectory: String
+    workingDirectory: String,
+    standardInput: Data? = nil
 ) async throws -> ProcessOutput {
     try await runProcess(
         executablePath: "/usr/bin/git",
         arguments: arguments,
-        workingDirectory: workingDirectory
+        workingDirectory: workingDirectory,
+        standardInput: standardInput
     )
 }
 
@@ -437,11 +484,142 @@ nonisolated func createGitWorktree(
         )
     }
 
+    await copyWorktreeIncludedFiles(from: repoRoot, to: worktreePath)
+
     return GitWorktreeInfo(
         worktreePath: worktreePath,
         branchName: branchName,
         repositoryRoot: repoRoot
     )
+}
+
+/// 副作用: リポジトリルートの `.worktreeinclude` を解釈し、実在かつ `.gitignore` されている未追跡ファイルの相対パス一覧を返す。
+nonisolated func resolveWorktreeIncludeFiles(
+    in repositoryRoot: String,
+    canonicalRepositoryRoot: String? = nil
+) async -> [String] {
+    let fileManager = FileManager.default
+    let repoURL = URL(fileURLWithPath: repositoryRoot)
+    let includeURL = repoURL.appendingPathComponent(worktreeIncludeFileName)
+    var isDirectory: ObjCBool = false
+    guard fileManager.fileExists(atPath: includeURL.path, isDirectory: &isDirectory),
+          !isDirectory.boolValue else {
+        return []
+    }
+
+    let canonicalRepoRoot = canonicalRepositoryRoot ?? canonicalFilePath(for: repoURL)
+    guard isPathWithinDirectory(canonicalFilePath(for: includeURL), directory: canonicalRepoRoot) else {
+        worktreeLogger.warning("Skipping .worktreeinclude outside repository root: \(includeURL.path, privacy: .public)")
+        return []
+    }
+
+    let content: String
+    do {
+        content = try String(contentsOf: includeURL, encoding: .utf8)
+    } catch {
+        worktreeLogger.warning("Failed to read .worktreeinclude at \(includeURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        return []
+    }
+
+    let patterns = parseWorktreeIncludePatterns(content)
+    guard !patterns.isEmpty else {
+        return []
+    }
+
+    let lsArgs = ["ls-files", "--others", "--ignored", "-z"] + patterns.map { "--exclude=\($0)" }
+    let lsOutput: ProcessOutput
+    do {
+        lsOutput = try await runGitCommand(arguments: lsArgs, workingDirectory: repositoryRoot)
+    } catch {
+        worktreeLogger.warning("Failed to evaluate .worktreeinclude patterns: \(error.localizedDescription, privacy: .public)")
+        return []
+    }
+    guard lsOutput.status == 0 else {
+        worktreeLogger.warning("git ls-files for .worktreeinclude failed (exit \(lsOutput.status)): \(lsOutput.stderr, privacy: .public)")
+        return []
+    }
+
+    let candidates = parseGitLsFilesZ(lsOutput.stdout)
+        .filter(isSafeWorktreeIncludeRelativePath)
+    guard !candidates.isEmpty else {
+        return []
+    }
+
+    let checkInput = Data((candidates.joined(separator: "\0") + "\0").utf8)
+    let checkOutput: ProcessOutput
+    do {
+        checkOutput = try await runGitCommand(
+            arguments: ["check-ignore", "--stdin", "-z"],
+            workingDirectory: repositoryRoot,
+            standardInput: checkInput
+        )
+    } catch {
+        worktreeLogger.warning("Failed to run git check-ignore for .worktreeinclude: \(error.localizedDescription, privacy: .public)")
+        return []
+    }
+
+    if checkOutput.status == 1 {
+        return []
+    }
+    guard checkOutput.status == 0 else {
+        worktreeLogger.warning("git check-ignore for .worktreeinclude failed (exit \(checkOutput.status)): \(checkOutput.stderr, privacy: .public)")
+        return []
+    }
+
+    return parseGitLsFilesZ(checkOutput.stdout)
+}
+
+/// 副作用: `.worktreeinclude` に一致する ignored ファイルを安全に新規 worktree へコピーする。
+nonisolated func copyWorktreeIncludedFiles(from repositoryRoot: String, to worktreePath: String) async {
+    let repoURL = URL(fileURLWithPath: repositoryRoot)
+    let canonicalRepoRoot = canonicalFilePath(for: repoURL)
+    let relativePaths = await resolveWorktreeIncludeFiles(
+        in: repositoryRoot,
+        canonicalRepositoryRoot: canonicalRepoRoot
+    )
+    guard !relativePaths.isEmpty else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let worktreeURL = URL(fileURLWithPath: worktreePath)
+    let canonicalWorktreeRoot = canonicalFilePath(for: worktreeURL)
+
+    for relativePath in relativePaths {
+        let sourceURL = repoURL.appendingPathComponent(relativePath)
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: sourceURL.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            continue
+        }
+
+        guard isPathWithinDirectory(canonicalFilePath(for: sourceURL), directory: canonicalRepoRoot) else {
+            worktreeLogger.warning("Skipping .worktreeinclude entry resolving outside repository: \(relativePath, privacy: .public)")
+            continue
+        }
+
+        let destinationURL = worktreeURL.appendingPathComponent(relativePath)
+        if fileManager.fileExists(atPath: destinationURL.path)
+            || (try? fileManager.attributesOfItem(atPath: destinationURL.path)) != nil {
+            continue
+        }
+
+        do {
+            let parentDir = destinationURL.deletingLastPathComponent()
+            try fileManager.createDirectory(at: parentDir, withIntermediateDirectories: true)
+
+            let resolvedParentPath = canonicalFilePath(for: parentDir)
+            guard resolvedParentPath == canonicalWorktreeRoot
+                    || isPathWithinDirectory(resolvedParentPath, directory: canonicalWorktreeRoot) else {
+                worktreeLogger.warning("Skipping .worktreeinclude copy outside worktree destination: \(relativePath, privacy: .public)")
+                continue
+            }
+
+            try fileManager.copyItem(at: sourceURL, to: destinationURL)
+        } catch {
+            worktreeLogger.warning("Failed to copy .worktreeinclude file \(relativePath, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
 }
 
 nonisolated func removeGitWorktreeIfClean(
