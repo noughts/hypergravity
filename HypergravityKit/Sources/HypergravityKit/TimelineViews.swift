@@ -478,61 +478,6 @@ private final class MarkdownRenderCache {
 
     private let segmentsCache = ValueCache<String, [MarkdownSegment]>(countLimit: 512)
     private let renderedCache = ValueCache<MarkdownTextViewRepresentable.Content, RenderedEntry>(countLimit: 512)
-    private var textViewPool: [InlineCodeNSTextView] = []
-    private let maxTextViewPoolSize = 24
-
-    func dequeueTextView() -> InlineCodeNSTextView {
-        if let recycled = textViewPool.popLast() {
-            return recycled
-        }
-        let textStorage = NSTextStorage()
-        let layoutManager = MarkdownLayoutManager()
-        layoutManager.allowsNonContiguousLayout = true
-        let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-        textContainer.lineFragmentPadding = InlineCodeStyle.horizontalInset
-        textContainer.widthTracksTextView = false
-        layoutManager.addTextContainer(textContainer)
-        textStorage.addLayoutManager(layoutManager)
-
-        let textView = InlineCodeNSTextView(frame: .zero, textContainer: textContainer)
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.drawsBackground = false
-        textView.isVerticallyResizable = false
-        textView.isHorizontallyResizable = false
-        textView.allowsUndo = false
-        textView.usesFindPanel = false
-        textView.isAutomaticLinkDetectionEnabled = false
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.isAutomaticSpellingCorrectionEnabled = false
-        textView.isContinuousSpellCheckingEnabled = false
-        textView.isGrammarCheckingEnabled = false
-        textView.isAutomaticDataDetectionEnabled = false
-        textView.isAutomaticTextCompletionEnabled = false
-        textView.smartInsertDeleteEnabled = false
-        textView.writingToolsBehavior = .none
-        textView.postsFrameChangedNotifications = false
-        textView.postsBoundsChangedNotifications = false
-        textView.textContainerInset = NSSize(width: 0, height: InlineCodeStyle.verticalInset)
-        textView.linkTextAttributes = [
-            .foregroundColor: NSColor.linkColor,
-            .cursor: NSCursor.pointingHand,
-        ]
-        return textView
-    }
-
-    func recycleTextView(_ textView: NSTextView) {
-        guard let inlineTextView = textView as? InlineCodeNSTextView else { return }
-        inlineTextView.delegate = nil
-        inlineTextView.setSelectedRange(NSRange(location: 0, length: 0))
-        if let storage = inlineTextView.textStorage, storage.length > 0 {
-            storage.deleteCharacters(in: NSRange(location: 0, length: storage.length))
-        }
-        guard textViewPool.count < maxTextViewPoolSize else { return }
-        textViewPool.append(inlineTextView)
-    }
 
     func segments(for text: String) -> [MarkdownSegment] {
         segmentsCache.getOrInsert(text) {
@@ -619,11 +564,6 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
                 true
             }
         }
-
-        /// 親の幅いっぱいに配置されるコンテンツか（幅無制限の理想サイズ計測が不要）。
-        var fillsAvailableWidth: Bool {
-            if case .markdownBlocks = self { true } else { false }
-        }
     }
 
     let content: Content
@@ -635,8 +575,41 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSTextView {
-        let textView = MarkdownRenderCache.shared.dequeueTextView()
+        let textStorage = NSTextStorage()
+        let layoutManager = MarkdownLayoutManager()
+        let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.lineFragmentPadding = InlineCodeStyle.horizontalInset
+        textContainer.widthTracksTextView = false
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+
+        let textView = InlineCodeNSTextView(frame: .zero, textContainer: textContainer)
         textView.delegate = context.coordinator
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.isVerticallyResizable = false
+        textView.isHorizontallyResizable = false
+        textView.allowsUndo = false
+        textView.usesFindPanel = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.isAutomaticTextCompletionEnabled = false
+        textView.smartInsertDeleteEnabled = false
+        textView.writingToolsBehavior = .none
+        textView.postsFrameChangedNotifications = false
+        textView.postsBoundsChangedNotifications = false
+        textView.textContainerInset = NSSize(width: 0, height: InlineCodeStyle.verticalInset)
+        textView.linkTextAttributes = [
+            .foregroundColor: NSColor.linkColor,
+            .cursor: NSCursor.pointingHand,
+        ]
         applyContent(to: textView, coordinator: context.coordinator)
         return textView
     }
@@ -644,10 +617,6 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
     func updateNSView(_ textView: NSTextView, context: Context) {
         context.coordinator.openURL = openURL
         applyContent(to: textView, coordinator: context.coordinator)
-    }
-
-    static func dismantleNSView(_ nsView: NSTextView, coordinator: Coordinator) {
-        MarkdownRenderCache.shared.recycleTextView(nsView)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView textView: NSTextView, context: Context) -> CGSize? {
@@ -660,12 +629,6 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         let verticalInset = textView.textContainerInset.height * 2
 
         guard let rawWidth = proposal.width, rawWidth.isFinite else {
-            if content.fillsAvailableWidth {
-                // 幅いっぱいに配置されるコンテンツは幅無制限の理想サイズ計測が不要。
-                // `NSTableRowView._uncachedAutomaticRowHeight` 等が問い合わせる `.infinity` / `nil` での
-                // 余計な `NSLayoutManager.ensureLayout` を避ける。
-                return coordinator.lastMeasurement?.size ?? CGSize(width: 1, height: 1)
-            }
             if let unconstrained = entry?.unconstrainedSize {
                 return unconstrained
             }
@@ -696,12 +659,18 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         // 1 行に収まるテキストは、提案幅が理想幅以上である限り折り返しが発生せず高さが不変
         if let unconstrained = entry?.unconstrainedSize,
            targetWidth >= unconstrained.width {
+            if abs(textContainer.containerSize.width - targetWidth) > 0.01 {
+                textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
+            }
             let size = CGSize(width: targetWidth, height: unconstrained.height)
             coordinator.lastMeasurement = (size: size, usedWidth: unconstrained.width)
             return size
         }
 
         if let cached = entry?.measuredSize(for: targetWidth) {
+            if abs(textContainer.containerSize.width - targetWidth) > 0.01 {
+                textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
+            }
             let size = CGSize(width: targetWidth, height: cached.height)
             coordinator.lastMeasurement = (size: size, usedWidth: cached.usedWidth)
             return size
@@ -763,6 +732,7 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         let rendered = entry.attributedString
         if textView.textStorage?.isEqual(to: rendered) != true {
             textView.textStorage?.setAttributedString(rendered)
+            textView.invalidateIntrinsicContentSize()
         }
     }
 
