@@ -20,9 +20,15 @@ let package = Package(
     products: [
         .library(name: "HypergravityKit", targets: ["HypergravityKit"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.99.0"),
+    ],
     targets: [
         .target(
             name: "HypergravityKit",
+            dependencies: [
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ],
             swiftSettings: commonSwiftSettings + [.defaultIsolation(MainActor.self)]
         ),
         .testTarget(

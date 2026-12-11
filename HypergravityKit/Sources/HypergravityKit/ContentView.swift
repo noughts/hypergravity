@@ -14,6 +14,11 @@ struct ContentView: View {
         case session(String)
     }
 
+    nonisolated private enum SessionInspectorTab: Hashable {
+        case info
+        case terminal
+    }
+
     @Bindable var store: HypergravityStore
     @FocusState private var isComposerFocused: Bool
     @State private var selectedUtilityPage: SidebarUtilityPage?
@@ -24,6 +29,8 @@ struct ContentView: View {
     @State private var collapsedProjectGroupIds: Set<String> = []
     @State private var prRefreshTrigger = 0
     @State private var thoughtTranslation = ThoughtTranslationCoordinator()
+    @State private var inspectorTab: SessionInspectorTab = .info
+    @State private var terminalManager = SessionTerminalManager()
 
     private var shouldPollPullRequests: Bool {
         let env = ProcessInfo.processInfo.environment
@@ -126,25 +133,48 @@ struct ContentView: View {
         .inspector(isPresented: sessionRailPresented) {
             Group {
                 if let session = store.activeSession {
-                    SessionRailView(
-                        session: session,
-                        repositoryName: store.repositoryName(for: session.cwd),
-                        skipPermissionPrompts: store.skipPermissionPrompts,
-                        pullRequest: store.pullRequest(forCwd: session.cwd),
-                        onRefreshPullRequest: {
-                            Task {
-                                await store.refreshPullRequest(
-                                    forCwd: session.cwd,
-                                    fallbackBranch: session.gitBranch
-                                )
-                            }
+                    VStack(spacing: 0) {
+                        Picker("", selection: $inspectorTab) {
+                            Text("Info").tag(SessionInspectorTab.info)
+                            Text("Terminal").tag(SessionInspectorTab.terminal)
                         }
-                    ) { configId, value in
-                        store.setConfigOption(configId: configId, value: value)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+
+                        Divider()
+
+                        switch inspectorTab {
+                        case .info:
+                            SessionRailView(
+                                session: session,
+                                repositoryName: store.repositoryName(for: session.cwd),
+                                skipPermissionPrompts: store.skipPermissionPrompts,
+                                pullRequest: store.pullRequest(forCwd: session.cwd),
+                                onRefreshPullRequest: {
+                                    Task {
+                                        await store.refreshPullRequest(
+                                            forCwd: session.cwd,
+                                            fallbackBranch: session.gitBranch
+                                        )
+                                    }
+                                }
+                            ) { configId, value in
+                                store.setConfigOption(configId: configId, value: value)
+                            }
+                        case .terminal:
+                            SessionTerminalView(
+                                instance: terminalManager.instance(
+                                    for: session.sessionId,
+                                    cwd: session.cwd
+                                )
+                            )
+                        }
                     }
                 }
             }
-            .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
+            .inspectorColumnWidth(min: 240, ideal: 320, max: 720)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -192,7 +222,20 @@ struct ContentView: View {
             Task { await store.refreshQuotaUsage() }
         }
         .environment(\.thoughtTranslationCoordinator, thoughtTranslation)
+        .environment(\.sessionTerminalManager, terminalManager)
         .background(ThoughtTranslationHostView(coordinator: thoughtTranslation))
+        .onAppear {
+            terminalManager.onRunRequest = { command in
+                guard let session = store.activeSession else { return }
+                store.showSessionRail = true
+                inspectorTab = .terminal
+                terminalManager.run(command: command, sessionId: session.sessionId, cwd: session.cwd)
+            }
+        }
+        .onDisappear {
+            terminalManager.onRunRequest = nil
+            terminalManager.terminateAll()
+        }
     }
 
     // MARK: - Sidebar
