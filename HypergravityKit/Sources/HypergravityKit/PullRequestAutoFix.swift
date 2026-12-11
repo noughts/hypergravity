@@ -318,7 +318,5 @@ nonisolated func buildPullRequestAutoFixPrompt(for trigger: PullRequestAutoFixTr
     return """
     PR #\(trigger.pullRequest.number) (\(trigger.pullRequest.url.absoluteString)) updated:
     \(events.joined(separator: "\n"))
-
-    Please inspect the latest PR status, reviews, CI checks, or comments using `gh` if needed, and take appropriate action (fix failing checks or review feedback, reply to and resolve addressed threads, or report/proceed as appropriate).
     """
 }

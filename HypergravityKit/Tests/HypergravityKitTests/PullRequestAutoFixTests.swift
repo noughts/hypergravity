@@ -405,13 +405,15 @@ struct PullRequestAutoFixTests {
         )
 
         let prompt = buildPullRequestAutoFixPrompt(for: trigger)
-        #expect(prompt.contains("PR #6201"))
-        #expect(prompt.contains("https://github.com/smartnews/wanderland/pull/6201"))
-        #expect(prompt.contains("Status changed: draft -> open"))
-        #expect(prompt.contains("Review from @alice: APPROVED"))
-        #expect(prompt.contains("Review from @copilot-pull-request-reviewer: COMMENTED"))
-        #expect(prompt.contains("CI passed (35 checks)"))
-        #expect(prompt.contains("1 unresolved review comment"))
-        #expect(prompt.contains("2 unaddressed PR comments"))
+        let expected = """
+        PR #6201 (https://github.com/smartnews/wanderland/pull/6201) updated:
+        - Status changed: draft -> open
+        - Review from @alice: APPROVED
+        - Review from @copilot-pull-request-reviewer: COMMENTED
+        - CI passed (35 checks)
+        - 1 unresolved review comment
+        - 2 unaddressed PR comments
+        """
+        #expect(prompt == expected)
     }
 }
