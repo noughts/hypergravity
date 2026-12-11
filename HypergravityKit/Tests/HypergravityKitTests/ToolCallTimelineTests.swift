@@ -245,13 +245,47 @@ struct ToolCallTimelineTests {
         #expect(coordinator.configuration == nil)
 
         coordinator.setAttached(true)
-        #expect(coordinator.configuration?.source == english)
-        #expect(coordinator.configuration?.target == japanese)
-        #expect(coordinator.configuration?.preferredStrategy == .highFidelity)
+        let firstConfiguration = coordinator.configuration
+        #expect(firstConfiguration?.source == english)
+        #expect(firstConfiguration?.target == japanese)
+        #expect(firstConfiguration?.preferredStrategy == .highFidelity)
 
         // デタッチすると configuration がクリアされる
         coordinator.setAttached(false)
         #expect(coordinator.configuration == nil)
+
+        // 再アタッチ後に同じ言語ペア・方式を enqueue しても、前回とは version が進んだ設定になる
+        coordinator.setAttached(true)
+        coordinator.enqueue(uncached)
+        #expect(coordinator.configuration != firstConfiguration)
+        #expect(coordinator.configuration?.version == 1)
+    }
+
+    @Test func nextTranslationConfigurationInvalidatesMatchingKeyAndResetsOnChange() {
+        let english = Locale.Language(identifier: "en-US")
+        let french = Locale.Language(identifier: "fr-FR")
+        let japanese = Locale.Language(identifier: "ja-JP")
+
+        let enHigh = ThoughtTranslationSessionKey(source: english, target: japanese, strategy: .highFidelity)
+        let enLow = ThoughtTranslationSessionKey(source: english, target: japanese, strategy: .lowLatency)
+        let frHigh = ThoughtTranslationSessionKey(source: french, target: japanese, strategy: .highFidelity)
+
+        let first = nextTranslationConfiguration(for: enHigh, previous: nil)
+        #expect(first.version == 0)
+
+        let second = nextTranslationConfiguration(for: enHigh, previous: first)
+        #expect(second != first)
+        #expect(second.version == 1)
+
+        // 方式が変われば新しい Configuration を作る
+        let changedStrategy = nextTranslationConfiguration(for: enLow, previous: second)
+        #expect(changedStrategy.preferredStrategy == .lowLatency)
+        #expect(changedStrategy.version == 0)
+
+        // 言語が変われば新しい Configuration を作る
+        let changedLanguage = nextTranslationConfiguration(for: frHigh, previous: changedStrategy)
+        #expect(changedLanguage.source == french)
+        #expect(changedLanguage.version == 0)
     }
 
     @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {
