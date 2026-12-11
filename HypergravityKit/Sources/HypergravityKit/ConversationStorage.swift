@@ -83,6 +83,11 @@ nonisolated struct ConversationActionPreviewItem: Identifiable, Equatable, Senda
     let modifiedText: String
     let role: String?
     let title: String
+
+    var isUntitled: Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == "(untitled)"
+    }
 }
 
 /// `--dry-run` の実行結果プレビュー。
@@ -107,6 +112,15 @@ nonisolated struct ConversationActionPreview: Identifiable, Equatable, Sendable 
             && lhs.rawOutput == rhs.rawOutput
             && lhs.hasMatches == rhs.hasMatches
     }
+}
+
+/// `agy conversations` 変更系コマンドの実行結果（パース済み）。
+nonisolated enum ConversationActionResult: Equatable, Sendable {
+    case deletedConversations(count: Int, reclaimedSizeText: String, singleTitle: String?, notes: [String])
+    case deletedBackups(count: Int, freedSizeText: String, notes: [String])
+    case compactedConversations(count: Int, beforeSizeText: String?, afterSizeText: String?, notes: [String])
+    case restoredConversations(count: Int, notes: [String])
+    case raw(String)
 }
 
 // MARK: - Pure Argument Builders
@@ -213,40 +227,14 @@ nonisolated func parseConversationActionPreview(
     action: ConversationStorageAction
 ) -> ConversationActionPreview {
     let rawOutput = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-    let lines = stdout.components(separatedBy: .newlines)
+    let (items, nonTableLines) = extractPreviewTable(from: stdout, stopOnDryRunFooter: true)
 
     var summaryLine: String?
     var matchedCount: Int?
     var matchedSizeText: String?
-    var items: [ConversationActionPreviewItem] = []
     var notes: [String] = []
-    var tableColumns: PreviewTableLayout?
 
-    for rawLine in lines {
-        let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty {
-            tableColumns = nil
-            continue
-        }
-        if isDryRunFooter(trimmed) {
-            tableColumns = nil
-            continue
-        }
-
-        if let layout = parsePreviewTableHeader(trimmed) {
-            tableColumns = layout
-            continue
-        }
-
-        if let layout = tableColumns {
-            if (rawLine.hasPrefix("  ") || rawLine.hasPrefix("\t")),
-               let item = parsePreviewTableRow(trimmed, layout: layout) {
-                items.append(item)
-                continue
-            }
-            tableColumns = nil
-        }
-
+    for trimmed in nonTableLines {
         if summaryLine == nil {
             summaryLine = trimmed
             if let matched = parseMatchedSummaryLine(trimmed) {
@@ -273,6 +261,113 @@ nonisolated func parseConversationActionPreview(
         rawOutput: rawOutput,
         hasMatches: hasMatches
     )
+}
+
+/// `agy conversations clean|compact --yes` の実行結果出力をパースする。
+nonisolated func parseConversationActionResult(
+    from output: String,
+    previewItems: [ConversationActionPreviewItem] = []
+) -> ConversationActionResult {
+    let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedOutput.isEmpty else {
+        return .raw("")
+    }
+
+    let (outputItems, nonTableLines) = extractPreviewTable(from: trimmedOutput, stopOnDryRunFooter: false)
+    var notes: [String] = []
+    var outcome: ParsedActionOutcome?
+
+    for trimmed in nonTableLines {
+        if let parsed = parseActionOutcomeLine(trimmed) {
+            outcome = parsed
+        } else if trimmed.hasPrefix("Skipped ") || trimmed.hasPrefix("Skipping ") {
+            notes.append(trimmed)
+        }
+    }
+
+    switch outcome {
+    case .deletedConversations(let count, let sizeText):
+        let singleTitle = resolvedSingleConversationTitle(
+            count: count,
+            outputItems: outputItems,
+            previewItems: previewItems
+        )
+        return .deletedConversations(
+            count: count,
+            reclaimedSizeText: sizeText,
+            singleTitle: singleTitle,
+            notes: notes
+        )
+    case .deletedBackups(let count, let sizeText):
+        return .deletedBackups(count: count, freedSizeText: sizeText, notes: notes)
+    case .compactedConversations(let count, let beforeSizeText, let afterSizeText):
+        return .compactedConversations(
+            count: count,
+            beforeSizeText: beforeSizeText,
+            afterSizeText: afterSizeText,
+            notes: notes
+        )
+    case .restoredConversations(let count):
+        return .restoredConversations(count: count, notes: notes)
+    case nil:
+        return .raw(trimmedOutput)
+    }
+}
+
+/// パース済みの実行結果をユーザー向けの読みやすいメッセージに整形する。
+nonisolated func formatConversationActionResult(_ result: ConversationActionResult) -> String {
+    let headline: String
+    let notes: [String]
+
+    switch result {
+    case .deletedConversations(let count, let reclaimedSizeText, let singleTitle, let resultNotes):
+        notes = resultNotes
+        if count == 1, let singleTitle {
+            headline = String(localized: "Deleted \"\(singleTitle)\" (\(reclaimedSizeText) reclaimed).")
+        } else if count == 1 {
+            headline = String(localized: "Deleted 1 conversation (\(reclaimedSizeText) reclaimed).")
+        } else {
+            headline = String(localized: "Deleted \(count) conversations (\(reclaimedSizeText) reclaimed).")
+        }
+
+    case .deletedBackups(let count, let freedSizeText, let resultNotes):
+        notes = resultNotes
+        if count == 1 {
+            headline = String(localized: "Deleted 1 backup (\(freedSizeText) freed).")
+        } else {
+            headline = String(localized: "Deleted \(count) backups (\(freedSizeText) freed).")
+        }
+
+    case .compactedConversations(let count, let beforeSizeText, let afterSizeText, let resultNotes):
+        notes = resultNotes
+        if let beforeSizeText, let afterSizeText {
+            if count == 1 {
+                headline = String(localized: "Compacted 1 conversation (\(beforeSizeText) → \(afterSizeText)). Originals are kept as backups.")
+            } else {
+                headline = String(localized: "Compacted \(count) conversations (\(beforeSizeText) → \(afterSizeText)). Originals are kept as backups.")
+            }
+        } else if count == 1 {
+            headline = String(localized: "Compacted 1 conversation.")
+        } else {
+            headline = String(localized: "Compacted \(count) conversations.")
+        }
+
+    case .restoredConversations(let count, let resultNotes):
+        notes = resultNotes
+        if count == 1 {
+            headline = String(localized: "Restored 1 conversation from backup.")
+        } else {
+            headline = String(localized: "Restored \(count) conversations from backup.")
+        }
+
+    case .raw(let text):
+        return text.isEmpty ? String(localized: "Completed successfully.") : text
+    }
+
+    if notes.isEmpty {
+        return headline
+    }
+    return ([headline] + notes).joined(separator: "\n")
 }
 
 private nonisolated let conversationUUIDRegex = try? NSRegularExpression(
@@ -390,19 +485,21 @@ nonisolated func previewConversationStorageAction(
     return parseConversationActionPreview(from: output.stdout, action: action)
 }
 
-/// 副作用: 変更系コマンドに `--yes` を付けて実行し、コマンド出力を返す。
+/// 副作用: 変更系コマンドに `--yes` を付けて実行し、パース済みの実行結果を返す。
 nonisolated func executeConversationStorageAction(
     _ action: ConversationStorageAction,
+    previewItems: [ConversationActionPreviewItem] = [],
     executablePath: String
-) async throws -> String {
+) async throws -> ConversationActionResult {
     let output = try await runAgyConversations(
         agyConversationsActionArguments(for: action, dryRun: false),
         executablePath: executablePath
     )
-    return [output.stdout, output.stderr]
+    let combined = [output.stdout, output.stderr]
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
         .joined(separator: "\n")
+    return parseConversationActionResult(from: combined, previewItems: previewItems)
 }
 
 /// 副作用: `agy conversations compact --delete-backups --dry-run` を実行して現在のバックアップ状況を確認する。
@@ -503,4 +600,96 @@ private nonisolated func preferredProcessErrorMessage(_ output: ProcessOutput) -
         return stderr
     }
     return output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private nonisolated enum ParsedActionOutcome {
+    case deletedConversations(count: Int, sizeText: String)
+    case deletedBackups(count: Int, sizeText: String)
+    case compactedConversations(count: Int, beforeSizeText: String?, afterSizeText: String?)
+    case restoredConversations(count: Int)
+}
+
+private nonisolated func extractPreviewTable(
+    from text: String,
+    stopOnDryRunFooter: Bool
+) -> (items: [ConversationActionPreviewItem], nonTableLines: [String]) {
+    var items: [ConversationActionPreviewItem] = []
+    var nonTableLines: [String] = []
+    var tableColumns: PreviewTableLayout?
+
+    for rawLine in text.components(separatedBy: .newlines) {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            tableColumns = nil
+            continue
+        }
+        if stopOnDryRunFooter && isDryRunFooter(trimmed) {
+            tableColumns = nil
+            continue
+        }
+        if let layout = parsePreviewTableHeader(trimmed) {
+            tableColumns = layout
+            continue
+        }
+        if let layout = tableColumns {
+            if (rawLine.hasPrefix("  ") || rawLine.hasPrefix("\t")),
+               let item = parsePreviewTableRow(trimmed, layout: layout) {
+                items.append(item)
+                continue
+            }
+            tableColumns = nil
+        }
+        nonTableLines.append(trimmed)
+    }
+
+    return (items, nonTableLines)
+}
+
+private nonisolated func resolvedSingleConversationTitle(
+    count: Int,
+    outputItems: [ConversationActionPreviewItem],
+    previewItems: [ConversationActionPreviewItem]
+) -> String? {
+    guard count == 1 else { return nil }
+    let candidates = outputItems.isEmpty ? previewItems : outputItems
+    guard candidates.count == 1, !candidates[0].isUntitled else { return nil }
+    return candidates[0].title.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private nonisolated func parseActionOutcomeLine(_ line: String) -> ParsedActionOutcome? {
+    if line.hasPrefix("Deleted ") {
+        if let match = line.firstMatch(of: #/^Deleted\s+(\d+)\s+conversation\(s\),\s+reclaimed\s+(.+?)\.?$/#),
+           let count = Int(match.1) {
+            return .deletedConversations(count: count, sizeText: String(match.2).trimmingCharacters(in: .whitespaces))
+        }
+        if let match = line.firstMatch(of: #/^Deleted\s+(\d+)\s+backup\(s\),\s+freed\s+(.+?)\.?$/#),
+           let count = Int(match.1) {
+            return .deletedBackups(count: count, sizeText: String(match.2).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+
+    if line.hasPrefix("Compacted ") {
+        if let match = line.firstMatch(of: #/^Compacted\s+(\d+)\s+conversation\(s\):\s+(.+?)\s*->\s*(.+?)(?:;.*|\.?)$/#),
+           let count = Int(match.1) {
+            return .compactedConversations(
+                count: count,
+                beforeSizeText: String(match.2).trimmingCharacters(in: .whitespaces),
+                afterSizeText: String(match.3).trimmingCharacters(in: .whitespaces)
+            )
+        }
+        if let match = line.firstMatch(of: #/^Compacted\s+(\d+)\s+conversation\(s\)\.?$/#),
+           let count = Int(match.1) {
+            return .compactedConversations(count: count, beforeSizeText: nil, afterSizeText: nil)
+        }
+        return nil
+    }
+
+    if line.hasPrefix("Restored "),
+       let match = line.firstMatch(of: #/^Restored\s+(\d+)\s+conversation\(s\)\.?$/#),
+       let count = Int(match.1) {
+        return .restoredConversations(count: count)
+    }
+
+    return nil
 }
