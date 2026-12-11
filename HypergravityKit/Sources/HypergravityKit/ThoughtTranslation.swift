@@ -119,9 +119,49 @@ nonisolated func normalizingTranslatedInlineCode(_ attributed: AttributedString)
 
 /// 思考ブロックの訳文をアプリ終了までメモリに保持するキャッシュ。
 /// スクロールやセッション切り替えでビューが再生成されても、再翻訳とレイアウトシフトを防ぐ。
-@Observable
+/// 各ブロックを個別の `@Observable` な `Entry` で管理することで、1 ブロックの翻訳完了時に
+/// 他の無関係な `ThoughtBlockView` が再評価・Markdown 再パースされるのを防ぐ。
 final class ThoughtTranslationCache {
     static let shared = ThoughtTranslationCache()
+
+    @Observable
+    final class Entry {
+        private(set) var translations: [String: AttributedString] = [:]
+        @ObservationIgnored private let text: String
+        @ObservationIgnored private var cachedOriginal: AttributedString?
+        @ObservationIgnored private var cachedTranslated: AttributedString?
+
+        init(text: String) {
+            self.text = text
+        }
+
+        var hasTranslations: Bool {
+            !translations.isEmpty
+        }
+
+        func renderedText(showsOriginal: Bool) -> AttributedString {
+            if showsOriginal || translations.isEmpty {
+                if let cachedOriginal {
+                    return cachedOriginal
+                }
+                let built = translatedThought(text, translations: [:])
+                cachedOriginal = built
+                return built
+            }
+            if let cachedTranslated {
+                return cachedTranslated
+            }
+            let built = translatedThought(text, translations: translations)
+            cachedTranslated = built
+            return built
+        }
+
+        func updateTranslations(_ newTranslations: [String: AttributedString]) {
+            guard newTranslations != translations else { return }
+            cachedTranslated = nil
+            translations = newTranslations
+        }
+    }
 
     private struct Key: Hashable {
         let text: String
@@ -129,14 +169,32 @@ final class ThoughtTranslationCache {
         let targetLanguage: String
     }
 
-    private var storage: [Key: [String: AttributedString]] = [:]
+    private var entries: [Key: Entry] = [:]
+
+    func entry(
+        for text: String,
+        strategy: ThoughtTranslationStrategy,
+        target: Locale.Language
+    ) -> Entry {
+        let key = Key(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)
+        if let existing = entries[key] {
+            return existing
+        }
+        let created = Entry(text: text)
+        entries[key] = created
+        return created
+    }
 
     func translations(
         for text: String,
         strategy: ThoughtTranslationStrategy,
         target: Locale.Language
     ) -> [String: AttributedString]? {
-        storage[Key(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)]
+        let key = Key(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)
+        guard let existing = entries[key], !existing.translations.isEmpty else {
+            return nil
+        }
+        return existing.translations
     }
 
     func store(
@@ -146,7 +204,7 @@ final class ThoughtTranslationCache {
         target: Locale.Language
     ) {
         guard !translations.isEmpty else { return }
-        storage[Key(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)] = translations
+        entry(for: text, strategy: strategy, target: target).updateTranslations(translations)
     }
 }
 

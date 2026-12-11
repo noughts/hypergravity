@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 nonisolated struct TimelineScrollMetrics: Equatable, Sendable {
@@ -17,15 +16,12 @@ nonisolated struct TimelineScrollMetrics: Equatable, Sendable {
         distanceFromBottom <= threshold
     }
 
-    @MainActor
-    static func from(_ scrollView: NSScrollView) -> TimelineScrollMetrics {
-        let visibleRect = scrollView.contentView.bounds
-        let contentHeight = scrollView.documentView?.frame.height ?? 0
-        return TimelineScrollMetrics(
-            visibleMinY: Double(visibleRect.minY),
-            visibleMaxY: Double(visibleRect.maxY),
-            contentHeight: Double(contentHeight),
-            bottomInset: Double(scrollView.contentInsets.bottom)
+    static func from(_ geometry: ScrollGeometry) -> TimelineScrollMetrics {
+        TimelineScrollMetrics(
+            visibleMinY: Double(geometry.visibleRect.minY),
+            visibleMaxY: Double(geometry.visibleRect.maxY),
+            contentHeight: Double(geometry.contentSize.height),
+            bottomInset: Double(geometry.contentInsets.bottom)
         )
     }
 }
@@ -150,19 +146,11 @@ struct TimelineScrollView: View {
         _hasUnreadMessages = State(initialValue: initialScrollState.hasUnreadMessages)
     }
 
-    private static func updateScrollState(
-        _ next: TimelineScrollState,
-        tracker: ScrollTracker,
-        hasUnreadMessages: Binding<Bool>
-    ) {
-        tracker.state = next
-        if hasUnreadMessages.wrappedValue != next.hasUnreadMessages {
-            hasUnreadMessages.wrappedValue = next.hasUnreadMessages
-        }
-    }
-
     private func updateScrollState(_ next: TimelineScrollState) {
-        Self.updateScrollState(next, tracker: tracker, hasUnreadMessages: $hasUnreadMessages)
+        tracker.state = next
+        if hasUnreadMessages != next.hasUnreadMessages {
+            hasUnreadMessages = next.hasUnreadMessages
+        }
     }
 
     private func scheduleFollowScrollToBottom(using proxy: ScrollViewProxy) {
@@ -178,89 +166,93 @@ struct TimelineScrollView: View {
     var body: some View {
         let entries = groupTimelineItems(session.timeline, groupToolCalls: groupToolCalls)
         ScrollViewReader { proxy in
-            List {
-                if session.timeline.isEmpty {
-                    emptyConversationPlaceholder(cwd: session.cwd)
-                        .timelineListRow(top: 16, bottom: 16)
-                } else {
-                    let firstId = entries.first?.id
-                    let lastId = entries.last?.id
-                    ForEach(entries) { entry in
-                        let isLast = entry.id == lastId
-                        Group {
-                            switch entry {
-                            case .item(let item):
-                                TimelineItemView(
-                                    item: item,
-                                    thoughtTranslationStrategy: thoughtTranslationStrategy,
-                                    cwd: session.cwd
-                                )
-                            case .toolCallGroup(_, let toolCalls):
-                                ToolCallGroupView(toolCalls: toolCalls, cwd: session.cwd)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if session.timeline.isEmpty {
+                        emptyConversationPlaceholder(cwd: session.cwd)
+                    } else {
+                        let lastId = entries.last?.id
+                        ForEach(entries) { entry in
+                            let isLast = entry.id == lastId
+                            Group {
+                                switch entry {
+                                case .item(let item):
+                                    TimelineItemView(
+                                        item: item,
+                                        thoughtTranslationStrategy: thoughtTranslationStrategy,
+                                        cwd: session.cwd
+                                    )
+                                case .toolCallGroup(_, let toolCalls):
+                                    ToolCallGroupView(toolCalls: toolCalls, cwd: session.cwd)
+                                }
                             }
-                        }
-                        .background {
-                            if isLast {
-                                Color.clear
-                                    .onGeometryChange(for: CGSize.self) { geometry in
-                                        geometry.size
-                                    } action: { oldSize, newSize in
-                                        guard oldSize != .zero, newSize != .zero else { return }
-                                        let widthChanged = abs(newSize.width - oldSize.width) > 0.5
-                                        if !tracker.isUserScrolling
-                                            && tracker.state.shouldFollowContentHeightGrowth(
-                                                from: Double(oldSize.height),
-                                                to: Double(newSize.height),
-                                                widthChanged: widthChanged
-                                            )
-                                        {
-                                            scheduleFollowScrollToBottom(using: proxy)
+                            .background {
+                                if isLast {
+                                    Color.clear
+                                        .onGeometryChange(for: CGSize.self) { geometry in
+                                            geometry.size
+                                        } action: { oldSize, newSize in
+                                            guard oldSize != .zero, newSize != .zero else { return }
+                                            let widthChanged = abs(newSize.width - oldSize.width) > 0.5
+                                            if !tracker.isUserScrolling
+                                                && tracker.state.shouldFollowContentHeightGrowth(
+                                                    from: Double(oldSize.height),
+                                                    to: Double(newSize.height),
+                                                    widthChanged: widthChanged
+                                                )
+                                            {
+                                                scheduleFollowScrollToBottom(using: proxy)
+                                            }
                                         }
-                                    }
+                                }
+                            }
+                            .id(entry.id)
+                        }
+                    }
+
+                    if session.isRunning {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Thinking...")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                            if let startedAt = thinkingStartedAt(for: session) {
+                                LiveDurationText(startDate: startedAt)
                             }
                         }
-                        .id(entry.id)
-                        .timelineListRow(top: entry.id == firstId ? 16 : 6, bottom: 6)
+                        .padding(.top, 4)
+                        .id("running-indicator")
                     }
-                }
 
-                if session.isRunning {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Thinking...")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                        if let startedAt = thinkingStartedAt(for: session) {
-                            LiveDurationText(startDate: startedAt)
-                        }
-                    }
-                    .padding(.top, 4)
-                    .id("running-indicator")
-                    .timelineListRow(top: 6, bottom: 6)
+                    Color.clear
+                        .frame(height: 1)
+                        .id("bottom-anchor")
                 }
-
-                Color.clear
-                    .frame(height: 1)
-                    .id("bottom-anchor")
-                    .timelineListRow(top: 0, bottom: 10)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 10)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .background(
-                TimelineListScrollObserver { [tracker, unreadBinding = $hasUnreadMessages] metrics, isUserScrolling, isLiveScrolling in
-                    tracker.isUserScrolling = isLiveScrolling
-                    Self.updateScrollState(
-                        tracker.state.updatingScrollMetrics(
-                            metrics,
-                            isUserScrolling: isUserScrolling
-                        ),
-                        tracker: tracker,
-                        hasUnreadMessages: unreadBinding
+            .onScrollPhaseChange { oldPhase, newPhase, context in
+                let wasUserScrolling = oldPhase == .interacting || oldPhase == .decelerating
+                let isUserScrolling = newPhase == .interacting || newPhase == .decelerating
+                tracker.isUserScrolling = isUserScrolling
+                let metrics = TimelineScrollMetrics.from(context.geometry)
+                updateScrollState(
+                    tracker.state.updatingScrollMetrics(
+                        metrics,
+                        isUserScrolling: isUserScrolling || wasUserScrolling
                     )
+                )
+            }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                TimelineScrollMetrics.from(geometry).isAtBottom()
+            } action: { _, isAtBottom in
+                if isAtBottom && !tracker.state.isPinnedToBottom {
+                    updateScrollState(tracker.state.jumpingToBottom())
                 }
-            )
+            }
             .task(id: session.timeline.last) {
                 guard let newLast = session.timeline.last else { return }
                 let isUserMessage: Bool
@@ -340,181 +332,6 @@ struct TimelineScrollView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 80)
-    }
-}
-
-private extension View {
-    func timelineListRow(top: CGFloat, bottom: CGFloat) -> some View {
-        listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: bottom, trailing: 16))
-            .listRowBackground(Color.clear)
-    }
-}
-
-/// macOS の `List`（`ListCoreScrollView`）では SwiftUI の `.onScrollPhaseChange` が
-/// スクロール時に発火しないため、背後の `NSScrollView` 通知を直接購読してスクロール位置を監視する。
-private struct TimelineListScrollObserver: NSViewRepresentable {
-    typealias ScrollHandler = (_ metrics: TimelineScrollMetrics, _ isUserScrolling: Bool, _ isLiveScrolling: Bool) -> Void
-
-    let onScrollEvent: ScrollHandler
-
-    func makeNSView(context: Context) -> ObserverNSView {
-        let view = ObserverNSView()
-        view.onScrollEvent = onScrollEvent
-        return view
-    }
-
-    func updateNSView(_ nsView: ObserverNSView, context: Context) {
-        nsView.onScrollEvent = onScrollEvent
-        nsView.attachIfNeeded()
-    }
-
-    final class ObserverNSView: NSView {
-        var onScrollEvent: ScrollHandler?
-        private weak var attachedScrollView: NSScrollView?
-        private var isLiveScrolling = false
-
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            super.viewWillMove(toWindow: newWindow)
-            if newWindow == nil {
-                detach()
-            }
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            attachIfNeeded()
-        }
-
-        override func layout() {
-            super.layout()
-            attachIfNeeded()
-        }
-
-        isolated deinit {
-            detach()
-        }
-
-        func attachIfNeeded() {
-            guard attachedScrollView == nil, window != nil else { return }
-            guard let scrollView = findMatchingScrollView() else { return }
-            attachedScrollView = scrollView
-            scrollView.contentView.postsBoundsChangedNotifications = true
-
-            let center = NotificationCenter.default
-            center.addObserver(
-                self,
-                selector: #selector(handleWillStartLiveScroll(_:)),
-                name: NSScrollView.willStartLiveScrollNotification,
-                object: scrollView
-            )
-            center.addObserver(
-                self,
-                selector: #selector(handleDidLiveScroll(_:)),
-                name: NSScrollView.didLiveScrollNotification,
-                object: scrollView
-            )
-            center.addObserver(
-                self,
-                selector: #selector(handleDidEndLiveScroll(_:)),
-                name: NSScrollView.didEndLiveScrollNotification,
-                object: scrollView
-            )
-            center.addObserver(
-                self,
-                selector: #selector(handleBoundsDidChange(_:)),
-                name: NSView.boundsDidChangeNotification,
-                object: scrollView.contentView
-            )
-        }
-
-        private func detach() {
-            NotificationCenter.default.removeObserver(self)
-            attachedScrollView = nil
-            isLiveScrolling = false
-        }
-
-        private func findMatchingScrollView() -> NSScrollView? {
-            guard bounds.width > 0, bounds.height > 0 else { return nil }
-            let targetFrame = convert(bounds, to: nil)
-            var ancestor = superview
-            var visited: NSView = self
-            while let container = ancestor {
-                for sibling in container.subviews where sibling !== visited {
-                    if let found = Self.findMatchingTableScrollView(in: sibling, matchingWindowFrame: targetFrame) {
-                        return found
-                    }
-                }
-                visited = container
-                ancestor = container.superview
-            }
-            return nil
-        }
-
-        private static func findMatchingTableScrollView(
-            in view: NSView,
-            matchingWindowFrame targetFrame: NSRect
-        ) -> NSScrollView? {
-            if let scrollView = view as? NSScrollView,
-               scrollView.documentView is NSTableView,
-               scrollView.convert(scrollView.bounds, to: nil).insetBy(dx: -2, dy: -2).contains(targetFrame)
-            {
-                return scrollView
-            }
-            for subview in view.subviews {
-                if let found = findMatchingTableScrollView(in: subview, matchingWindowFrame: targetFrame) {
-                    return found
-                }
-            }
-            return nil
-        }
-
-        @objc private func handleWillStartLiveScroll(_ notification: Notification) {
-            guard let scrollView = attachedScrollView else { return }
-            isLiveScrolling = true
-            onScrollEvent?(TimelineScrollMetrics.from(scrollView), true, true)
-        }
-
-        @objc private func handleDidLiveScroll(_ notification: Notification) {
-            guard let scrollView = attachedScrollView else { return }
-            onScrollEvent?(TimelineScrollMetrics.from(scrollView), true, isLiveScrolling)
-        }
-
-        @objc private func handleDidEndLiveScroll(_ notification: Notification) {
-            guard let scrollView = attachedScrollView else { return }
-            isLiveScrolling = false
-            onScrollEvent?(TimelineScrollMetrics.from(scrollView), true, false)
-        }
-
-        @objc private func handleBoundsDidChange(_ notification: Notification) {
-            guard let scrollView = attachedScrollView, !isLiveScrolling else { return }
-            let userInitiated = Self.isUserInitiatedBoundsChange(in: scrollView, event: NSApp.currentEvent)
-            onScrollEvent?(TimelineScrollMetrics.from(scrollView), userInitiated, false)
-        }
-
-        private static func isUserInitiatedBoundsChange(
-            in scrollView: NSScrollView,
-            event: NSEvent?
-        ) -> Bool {
-            guard let event, event.window === scrollView.window else { return false }
-            if event.type == .scrollWheel {
-                return true
-            }
-            if event.type == .keyDown {
-                guard let responderView = scrollView.window?.firstResponder as? NSView else {
-                    return false
-                }
-                return responderView.isDescendant(of: scrollView)
-            }
-            if event.type == .leftMouseDown || event.type == .leftMouseDragged,
-               let scroller = scrollView.verticalScroller,
-               !scroller.isHidden
-            {
-                let point = scroller.convert(event.locationInWindow, from: nil)
-                return scroller.isMousePoint(point, in: scroller.bounds)
-            }
-            return false
-        }
     }
 }
 

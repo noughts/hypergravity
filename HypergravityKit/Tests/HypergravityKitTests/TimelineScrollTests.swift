@@ -235,7 +235,7 @@ struct TimelineScrollTests {
 
         try await Task.sleep(for: .milliseconds(250))
 
-        let scrollView = try #require(findAllTableScrollViews(in: hostingView).first)
+        let scrollView = try #require(findAllScrollViews(in: hostingView).first)
         let initialBottomY = scrollView.contentView.bounds.minY
 
         func appendAgentMessage(id: String, text: String) async throws {
@@ -262,7 +262,7 @@ struct TimelineScrollTests {
 
         // 2. ユーザーが上にスクロールして最下部から離れる
         let targetUpY = max(0, bottomAfterFollow - 280)
-        simulateLiveScroll(scrollView, toY: targetUpY)
+        await simulateLiveScroll(scrollView, toY: targetUpY)
         try await Task.sleep(for: .milliseconds(200))
 
         let scrolledUpMinY = scrollView.contentView.bounds.minY
@@ -276,7 +276,7 @@ struct TimelineScrollTests {
         #expect(abs(metricsAfterIncoming.visibleMinY - Double(scrolledUpMinY)) < 120)
 
         // 4. ユーザーが最下部まで戻すと、次の新着メッセージで再び自動追従する
-        simulateLiveScroll(scrollView, toY: maxScrollY(for: scrollView))
+        await simulateLiveScrollToBottom(scrollView)
         try await Task.sleep(for: .milliseconds(200))
 
         let bottomAfterManualReturn = scrollView.contentView.bounds.minY
@@ -346,13 +346,20 @@ struct TimelineScrollTests {
 
         try await Task.sleep(for: .milliseconds(350))
 
-        let scrollViews = findAllTableScrollViews(in: hostingView)
+        let scrollViews = findAllScrollViews(in: hostingView).filter { !($0.documentView is NSTableView) }
         let scrollView = try #require(scrollViews.max(by: { $0.frame.width < $1.frame.width }))
+        // NavigationSplitView のオフスクリーン初期レイアウトで defaultScrollAnchor が反映されるのを促す
+        if scrollView.contentView.bounds.minY <= 0 {
+            window.displayIfNeeded()
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: maxScrollY(for: scrollView)))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            try await Task.sleep(for: .milliseconds(150))
+        }
         let initialBottomY = scrollView.contentView.bounds.minY
 
         // 1. ユーザーが上にスクロールして最下部から離れる
         let targetUpY = max(0, initialBottomY - 280)
-        simulateLiveScroll(scrollView, toY: targetUpY)
+        await simulateLiveScroll(scrollView, toY: targetUpY)
         try await Task.sleep(for: .milliseconds(200))
 
         let scrolledUpMinY = scrollView.contentView.bounds.minY
@@ -391,7 +398,7 @@ struct TimelineScrollTests {
         #expect(abs(metricsAfterStreaming.visibleMinY - Double(scrolledUpMinY)) < 120)
 
         // 4. 最下部まで手動スクロールして戻ると、再び自動追従する
-        simulateLiveScroll(scrollView, toY: maxScrollY(for: scrollView))
+        await simulateLiveScrollToBottom(scrollView)
         try await Task.sleep(for: .milliseconds(200))
 
         let bottomAfterReturn = scrollView.contentView.bounds.minY
@@ -406,13 +413,27 @@ struct TimelineScrollTests {
 }
 
 @MainActor
-private func findAllTableScrollViews(in view: NSView) -> [NSScrollView] {
+private extension TimelineScrollMetrics {
+    static func from(_ scrollView: NSScrollView) -> TimelineScrollMetrics {
+        let visibleRect = scrollView.contentView.bounds
+        let contentHeight = scrollView.documentView?.frame.height ?? 0
+        return TimelineScrollMetrics(
+            visibleMinY: Double(visibleRect.minY),
+            visibleMaxY: Double(visibleRect.maxY),
+            contentHeight: Double(contentHeight),
+            bottomInset: Double(scrollView.contentInsets.bottom)
+        )
+    }
+}
+
+@MainActor
+private func findAllScrollViews(in view: NSView) -> [NSScrollView] {
     var result: [NSScrollView] = []
-    if let scrollView = view as? NSScrollView, scrollView.documentView is NSTableView {
+    if let scrollView = view as? NSScrollView {
         result.append(scrollView)
     }
     for subview in view.subviews {
-        result.append(contentsOf: findAllTableScrollViews(in: subview))
+        result.append(contentsOf: findAllScrollViews(in: subview))
     }
     return result
 }
@@ -426,10 +447,43 @@ private func maxScrollY(for scrollView: NSScrollView) -> CGFloat {
 }
 
 @MainActor
-private func simulateLiveScroll(_ scrollView: NSScrollView, toY: CGFloat) {
-    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: toY))
-    scrollView.reflectScrolledClipView(scrollView.contentView)
-    NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scrollView)
-    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+private func simulateLiveScrollToBottom(_ scrollView: NSScrollView) async {
+    await simulateLiveScroll(scrollView) { maxScrollY(for: scrollView) }
+}
+
+@MainActor
+private func simulateLiveScroll(_ scrollView: NSScrollView, toY: CGFloat) async {
+    await simulateLiveScroll(scrollView) { toY }
+}
+
+@MainActor
+private func simulateLiveScroll(_ scrollView: NSScrollView, targetY: () -> CGFloat) async {
+    func sendWheel(_ stepDelta: Double, phase: NSEvent.Phase) {
+        guard let cg = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 1,
+            wheel1: Int32(stepDelta.rounded()),
+            wheel2: 0,
+            wheel3: 0
+        ) else { return }
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: stepDelta)
+        cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: stepDelta)
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        guard let event = NSEvent(cgEvent: cg) else { return }
+        scrollView.scrollWheel(with: event)
+    }
+
+    for _ in 0..<24 {
+        let remaining = Double(scrollView.contentView.bounds.minY - targetY())
+        if abs(remaining) <= 4 {
+            break
+        }
+        let step = remaining.sign == .minus ? max(remaining, -120) : min(remaining, 120)
+        sendWheel(step, phase: .began)
+        try? await Task.sleep(for: .milliseconds(16))
+        sendWheel(0, phase: .ended)
+        try? await Task.sleep(for: .milliseconds(16))
+    }
 }
