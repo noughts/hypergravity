@@ -11,6 +11,29 @@ nonisolated struct ElicitationOption: Identifiable, Equatable, Sendable {
     var id: String { value }
 }
 
+nonisolated func isRecommendedElicitationOption(_ option: ElicitationOption) -> Bool {
+    option.title.localizedCaseInsensitiveContains("(recommended)")
+}
+
+nonisolated enum ElicitationSingleSelectChoice: Hashable, Sendable {
+    case option(String)
+    case other
+}
+
+nonisolated enum ElicitationPageItem: Identifiable, Equatable, Sendable {
+    case field(ElicitationField)
+    case singleSelectWithOther(select: ElicitationField, options: [ElicitationOption], other: ElicitationField)
+
+    var id: String {
+        switch self {
+        case .field(let field):
+            field.id
+        case .singleSelectWithOther(let select, _, _):
+            select.id
+        }
+    }
+}
+
 nonisolated enum ElicitationFieldKind: Equatable, Sendable {
     case text
     case number(isInteger: Bool)
@@ -33,25 +56,62 @@ nonisolated struct ElicitationField: Identifiable, Equatable, Sendable {
 
 nonisolated struct ElicitationPage: Identifiable, Equatable, Sendable {
     let fields: [ElicitationField]
+    let items: [ElicitationPageItem]
+
+    init(fields: [ElicitationField]) {
+        self.fields = fields
+        self.items = groupElicitationPageItems(fields)
+    }
 
     var id: String { fields.first?.name ?? "" }
+}
+
+private nonisolated func otherFieldBaseName(_ name: String) -> String? {
+    let otherSuffix = "_other"
+    guard name.hasSuffix(otherSuffix) else { return nil }
+    return String(name.dropLast(otherSuffix.count))
+}
+
+/// ページ内のフィールドから、optional な単一選択と対応する `_other` テキスト入力のペアを 1 項目にまとめる。
+nonisolated func groupElicitationPageItems(_ fields: [ElicitationField]) -> [ElicitationPageItem] {
+    var otherByBaseName: [String: ElicitationField] = [:]
+    for field in fields where field.kind == .text && !field.isRequired {
+        if let baseName = otherFieldBaseName(field.name) {
+            otherByBaseName[baseName] = field
+        }
+    }
+
+    var pairedOtherNames: Set<String> = []
+    var items: [ElicitationPageItem] = []
+    for field in fields {
+        if pairedOtherNames.contains(field.name) {
+            continue
+        }
+        if case .singleSelect(let options) = field.kind,
+           !field.isRequired,
+           let other = otherByBaseName[field.name] {
+            pairedOtherNames.insert(other.name)
+            items.append(.singleSelectWithOther(select: field, options: options, other: other))
+        } else {
+            items.append(.field(field))
+        }
+    }
+    return items
 }
 
 /// 質問ごとにフィールドをページへまとめる。
 /// agy の `ask_question` が生成する `qN` と `qN_other` のペアは 1 つの質問として同一ページに収める。
 nonisolated func groupElicitationFields(_ fields: [ElicitationField]) -> [ElicitationPage] {
-    let otherSuffix = "_other"
     let names = Set(fields.map(\.name))
     var grouped: [[ElicitationField]] = []
     var indexByBaseName: [String: Int] = [:]
 
     for field in fields {
-        if field.name.hasSuffix(otherSuffix) {
-            let baseName = String(field.name.dropLast(otherSuffix.count))
-            if names.contains(baseName), let pageIndex = indexByBaseName[baseName] {
-                grouped[pageIndex].append(field)
-                continue
-            }
+        if let baseName = otherFieldBaseName(field.name),
+           names.contains(baseName),
+           let pageIndex = indexByBaseName[baseName] {
+            grouped[pageIndex].append(field)
+            continue
         }
         indexByBaseName[field.name] = grouped.count
         grouped.append([field])
@@ -151,8 +211,23 @@ private nonisolated func parseEnumOptions(enumValues: JSONValue?, titled: JSONVa
 
 // MARK: - Form values
 
+private nonisolated func singleSelectOtherPairs(
+    in fields: [ElicitationField]
+) -> [(select: ElicitationField, other: ElicitationField)] {
+    groupElicitationPageItems(fields).compactMap { item in
+        guard case .singleSelectWithOther(let select, _, let other) = item else { return nil }
+        return (select, other)
+    }
+}
+
 /// UI が保持する入力値の初期値。キーがない項目は未入力。数値は入力中のテキストとして .string で持つ
 nonisolated func initialElicitationInputs(for fields: [ElicitationField]) -> [String: JSONValue] {
+    let selectsWithNonEmptyOtherDefault = Set(
+        singleSelectOtherPairs(in: fields)
+            .filter { !($0.other.defaultValue?.stringValue ?? "").isEmpty }
+            .map(\.select.name)
+    )
+
     var inputs: [String: JSONValue] = [:]
     for field in fields {
         switch (field.kind, field.defaultValue) {
@@ -160,6 +235,16 @@ nonisolated func initialElicitationInputs(for fields: [ElicitationField]) -> [St
             inputs[field.name] = .string(number.rounded(.towardZero) == number ? String(Int(number)) : String(number))
         case (.boolean, nil):
             inputs[field.name] = .bool(false)
+        case (.singleSelect(let options), nil):
+            if !selectsWithNonEmptyOtherDefault.contains(field.name),
+               let recommended = options.first(where: isRecommendedElicitationOption) {
+                inputs[field.name] = .string(recommended.value)
+            }
+        case (.multiSelect(let options), nil):
+            let recommended = options.filter(isRecommendedElicitationOption).map { JSONValue.string($0.value) }
+            if !recommended.isEmpty {
+                inputs[field.name] = .array(recommended)
+            }
         case (.number, _):
             break
         case (_, let value?):
@@ -171,14 +256,43 @@ nonisolated func initialElicitationInputs(for fields: [ElicitationField]) -> [St
     return inputs
 }
 
+/// `singleSelectWithOther` ペアのうち、初期状態で「その他」を選択状態にする `select` フィールド名の集合
+nonisolated func initialElicitationOtherSelections(
+    for fields: [ElicitationField],
+    inputs: [String: JSONValue]
+) -> Set<String> {
+    Set(
+        singleSelectOtherPairs(in: fields)
+            .filter { inputs[$0.select.name] == nil && !(inputs[$0.other.name]?.stringValue ?? "").isEmpty }
+            .map(\.select.name)
+    )
+}
+
+nonisolated func singleSelectChoice(
+    for selectFieldName: String,
+    inputs: [String: JSONValue],
+    otherSelectedFields: Set<String>
+) -> ElicitationSingleSelectChoice? {
+    if otherSelectedFields.contains(selectFieldName) {
+        return .other
+    }
+    return inputs[selectFieldName]?.stringValue.map(ElicitationSingleSelectChoice.option)
+}
+
 /// 入力値を schema に沿った `content` に変換する。必須項目の未入力や数値として読めない値があれば nil
 nonisolated func elicitationContent(
     fields: [ElicitationField],
     inputs: [String: JSONValue]
 ) -> [String: JSONValue]? {
+    let suppressedOtherNames = Set(
+        singleSelectOtherPairs(in: fields)
+            .filter { inputs[$0.select.name] != nil }
+            .map(\.other.name)
+    )
+
     var content: [String: JSONValue] = [:]
     for field in fields {
-        var value = inputs[field.name]
+        var value = suppressedOtherNames.contains(field.name) ? nil : inputs[field.name]
         switch (field.kind, value) {
         case (.text, .string("")?):
             value = nil
