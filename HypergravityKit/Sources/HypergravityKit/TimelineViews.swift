@@ -776,6 +776,7 @@ private struct MarkdownTableView: View {
             fontWeight: isHeader ? .semibold : .regular,
             alignment: nsTextAlignment(for: alignment)
         )
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: frameAlignment(for: alignment))
@@ -3086,5 +3087,26 @@ private struct ToolCallImageThumbnailsPreview: View {
         .padding(20)
         .frame(width: 680)
         .preferredColorScheme(.dark)
+}
+
+#Preview("Markdown Table Long Cells") {
+    ScrollView {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            AgentMessageView(
+                text: """
+                | 案 | ポイント設計 | プレイ感 (目安) | 特徴 |
+                | --- | :---: | --- | ---: |
+                | A. 初回 / 再訪で分ける (おすすめ) | 初回 100 pt / 再訪 30 pt (または 50 pt) | 初回チェックイン1回で Lv 1→2 (30 pt達成)。街歩きで新規5スポット回ると 500 pt でしっかり貯まる | レポートの「初回 / 再訪」設計と揃う。新しい場所に行く動機が強まる |
+                | B. シンプルに一律 100 pt | 一律 100 pt | 2回で Lv 3、5回で Lv 4。1日の上限 (50回) まで回ると 5,000 pt | ルールが最も分かりやすい。ただし6時間おきの再チェックインで自宅でも稼げてしまう |
+                | C. 控えめに一律 50 pt | 一律 50 pt | 初回1回で Lv 2、4回で Lv 3、10回で初回レポート1本分 | My Land コインのインフレを最も抑えられる。「現地に行ったご褒美」としてちょうどよい |
+                | D. インラインコード付き | `100 pt` / `30 pt` | `checkIn()` を初回実行すると `Lv 1→2` になり、さらに新規5スポット回ると `500 pt` に到達する | `MarkdownTableView` の `InlineMarkdownText` が折り返されても省略されないことの確認 |
+                """,
+                timestamp: Date()
+            )
+        }
+        .padding(20)
+    }
+    .frame(width: 560, height: 680)
+    .preferredColorScheme(.dark)
 }
 #endif
