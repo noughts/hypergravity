@@ -1082,12 +1082,12 @@ private struct ComposerAreaView: View {
                         } label: {
                             Image(systemName: "stop.fill")
                                 .font(.body.weight(.semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                                 .frame(width: 36, height: 36)
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(.red).interactive(), in: .circle)
+                        .glassEffect(.regular.interactive(), in: .circle)
                         .accessibilityLabel("Stop Generation")
                         .help("Stop Generation")
                     } else {
