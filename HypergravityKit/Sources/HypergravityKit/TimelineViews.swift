@@ -292,10 +292,10 @@ private struct MarkdownCodeBlockView: View {
     }
 }
 
-/// インラインコードを含む `AttributedString` を描画するビュー。
-/// SwiftUI の `.textSelection(.enabled)` はカスタム `TextRenderer` をバイパスするため、
-/// インラインコードを含む場合のみ `NSTextView` + カスタム `NSLayoutManager` で GitHub 風の角丸背景を描画しつつ
-/// テキスト選択・コピーとリンククリックを両立させる。
+/// `AttributedString` を TextKit 1 (`NSTextView` + `NSLayoutManager`) で描画するビュー。
+/// SwiftUI の `Text` は内部で TextKit 2 を使うため、macOS 26 で複数行の折り返しが全行均等割りになり
+/// 右側に不自然な余白が空く。また `.textSelection(.enabled)` はカスタム `TextRenderer` をバイパスするため、
+/// 常に `MarkdownTextView` を使うことで自然な右端折り返し・インラインコード背景・テキスト選択・リンククリックを両立させる。
 private struct InlineMarkdownText: View {
     let attributed: AttributedString
     let textStyle: NSFont.TextStyle
@@ -321,53 +321,16 @@ private struct InlineMarkdownText: View {
     }
 
     var body: some View {
-        if containsInlineCode(attributed) {
-            MarkdownTextView(
-                content: .inline(
-                    attributed: attributed,
-                    textStyle: textStyle,
-                    fontWeight: fontWeight,
-                    lineSpacing: lineSpacing,
-                    foregroundColor: foregroundColor,
-                    alignment: alignment
-                )
+        MarkdownTextView(
+            content: .inline(
+                attributed: attributed,
+                textStyle: textStyle,
+                fontWeight: fontWeight,
+                lineSpacing: lineSpacing,
+                foregroundColor: foregroundColor,
+                alignment: alignment
             )
-        } else {
-            Text(attributed)
-                .font(swiftUIFont)
-                .foregroundStyle(Color(nsColor: foregroundColor))
-                .lineSpacing(lineSpacing)
-                .multilineTextAlignment(swiftUITextAlignment)
-                .textSelection(.enabled)
-        }
-    }
-
-    private var swiftUIFont: Font {
-        let base: Font = switch textStyle {
-        case .largeTitle: .largeTitle
-        case .title1: .title
-        case .title2: .title2
-        case .title3: .title3
-        case .body: .body
-        case .callout: .callout
-        case .subheadline: .subheadline
-        case .caption1: .caption
-        default: .title3
-        }
-        if fontWeight == .bold {
-            return base.bold()
-        } else if fontWeight == .semibold {
-            return base.weight(.semibold)
-        }
-        return base
-    }
-
-    private var swiftUITextAlignment: TextAlignment {
-        switch alignment {
-        case .center: .center
-        case .right: .trailing
-        default: .leading
-        }
+        )
     }
 }
 
@@ -557,7 +520,7 @@ private final class MarkdownRenderCache {
                     horizontalPadding: InlineCodeStyle.horizontalPadding,
                     outerSpacing: InlineCodeStyle.outerSpacing
                 )
-                hasInlineCode = true
+                hasInlineCode = Self.containsTrueAttribute(.inlineCode, in: rendered)
                 hasThematicBreaks = false
             case .markdownBlocks(let blocks, let listIndentWidth):
                 rendered = makeMarkdownNSAttributedString(
@@ -2784,11 +2747,6 @@ private nonisolated func appendNewlinePreservingTrailingStyle(to attributed: NSM
         }
     }
     attributed.append(NSAttributedString(string: "\n", attributes: attrs))
-}
-
-/// `AttributedString` にインラインコード（`.code`）のランが含まれるかを返す。
-nonisolated func containsInlineCode(_ attributed: AttributedString) -> Bool {
-    attributed.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true }
 }
 
 /// インラインコードの背景描画用に、パディングと末尾カーニングを考慮した矩形を返す。
