@@ -605,10 +605,12 @@ struct ContentView: View {
                 }
                 ComposerAreaView(
                     store: store,
+                    workspacePath: session.cwd.isEmpty ? store.selectedWorkspacePath : session.cwd,
                     isRunning: session.isRunning,
                     errorMessage: store.activeErrorMessage,
                     isFocused: $isComposerFocused
                 )
+                .zIndex(10)
             } else {
                 newSessionView
             }
@@ -683,10 +685,12 @@ struct ContentView: View {
 
             ComposerAreaView(
                 store: store,
+                workspacePath: store.selectedWorkspacePath,
                 isRunning: false,
                 errorMessage: store.activeErrorMessage,
                 isFocused: $isComposerFocused
             )
+            .zIndex(10)
         }
         .task(id: store.isConnected) {
             if store.isConnected {
@@ -806,12 +810,19 @@ struct ContentView: View {
 /// `ContentView`（タイムライン・サイドバー・セッションレール）全体が再評価されるのを防ぐ。
 private struct ComposerAreaView: View {
     @Bindable var store: HypergravityStore
+    let workspacePath: String
     let isRunning: Bool
     let errorMessage: String?
     var isFocused: FocusState<Bool>.Binding
 
     @State private var isImageDropTargeted = false
     @State private var keyDownMonitor: Any?
+    @State private var composerSelection: TextSelection?
+    @State private var workspaceFiles: [String] = []
+    @State private var loadedWorkspacePath: String = ""
+    @State private var isLoadingWorkspaceFiles = false
+    @State private var selectedMentionIndex = 0
+    @State private var dismissedMentionStartOffset: Int?
 
     private var canSend: Bool {
         canSendPrompt(
@@ -821,8 +832,63 @@ private struct ComposerAreaView: View {
         )
     }
 
+    private var currentActiveMention: ActiveFileMention? {
+        let text = store.composerText
+        let cursor: String.Index? = {
+            guard let selection = composerSelection,
+                  case .selection(let range) = selection.indices,
+                  range.lowerBound == range.upperBound,
+                  range.upperBound <= text.endIndex else {
+                return nil
+            }
+            return range.upperBound
+        }()
+        return activeFileMention(in: text, cursor: cursor)
+    }
+
+    private func visibleMentionCandidates(for mention: ActiveFileMention?) -> [FileMentionCandidate] {
+        guard let mention else { return [] }
+        let startOffset = store.composerText.distance(
+            from: store.composerText.startIndex,
+            to: mention.range.lowerBound
+        )
+        if dismissedMentionStartOffset == startOffset {
+            return []
+        }
+        return matchFileMentionCandidates(query: mention.query, paths: workspaceFiles)
+    }
+
+    private func selectFileMention(_ candidate: FileMentionCandidate) {
+        guard let mention = currentActiveMention else { return }
+        let replacement = applyingFileMention(
+            candidate.relativePath,
+            replacing: mention,
+            in: store.composerText
+        )
+        store.composerText = replacement.text
+        let safeOffset = min(replacement.cursorOffset, replacement.text.count)
+        let cursorIndex = replacement.text.index(replacement.text.startIndex, offsetBy: safeOffset)
+        composerSelection = TextSelection(insertionPoint: cursorIndex)
+        selectedMentionIndex = 0
+        dismissedMentionStartOffset = nil
+        isFocused.wrappedValue = true
+    }
+
     var body: some View {
         let filteredCommands = store.filteredSlashCommands
+        let activeMention = currentActiveMention
+        let mentionStartOffset: Int? = activeMention.map {
+            store.composerText.distance(from: store.composerText.startIndex, to: $0.range.lowerBound)
+        }
+        let isMentionDismissed = mentionStartOffset != nil && dismissedMentionStartOffset == mentionStartOffset
+        let isMentionActive = activeMention != nil && !isMentionDismissed
+        let mentionCandidates = visibleMentionCandidates(for: activeMention)
+        let clampedMentionIndex = mentionCandidates.isEmpty
+            ? 0
+            : min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
+        let shouldShowFileMentionPicker = isMentionActive && (!mentionCandidates.isEmpty || isLoadingWorkspaceFiles)
+        let mentionLoadTrigger = isMentionActive ? workspacePath : ""
+
         let queuedPrompts = store.activeQueuedPrompts
         let fieldShape = RoundedRectangle(cornerRadius: 19, style: .continuous)
         let isDropHighlighted = isImageDropTargeted && store.supportsImagePrompt
@@ -913,14 +979,16 @@ private struct ComposerAreaView: View {
                                 .allowsHitTesting(false)
                                 .opacity(store.composerText.isEmpty ? 1 : 0)
 
-                            TextField("", text: $store.composerText, axis: .vertical)
+                            TextField("", text: $store.composerText, selection: $composerSelection, axis: .vertical)
                                 .labelsHidden()
                                 .textFieldStyle(.plain)
                                 .lineLimit(1...8)
                                 .focused(isFocused)
                                 .accessibilityLabel(Text(placeholderText))
                                 .onSubmit {
-                                    if canSend {
+                                    if shouldShowFileMentionPicker, !mentionCandidates.isEmpty {
+                                        selectFileMention(mentionCandidates[clampedMentionIndex])
+                                    } else if canSend {
                                         store.sendCurrentPrompt()
                                     } else if isRunning, !queuedPrompts.isEmpty {
                                         store.steerNextQueuedPrompt()
@@ -997,10 +1065,47 @@ private struct ComposerAreaView: View {
                     }
                 }
             }
+            .overlay(alignment: .top) {
+                Color.clear
+                    .frame(height: 0)
+                    .overlay(alignment: .bottom) {
+                        if shouldShowFileMentionPicker {
+                            FileMentionPickerView(
+                                candidates: mentionCandidates,
+                                selectedIndex: clampedMentionIndex,
+                                isLoading: isLoadingWorkspaceFiles,
+                                onSelect: { selectFileMention($0) },
+                                onHover: { selectedMentionIndex = $0 }
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 8)
+                        }
+                    }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 14)
+        .onChange(of: activeMention?.query) { _, _ in
+            selectedMentionIndex = 0
+        }
+        .onChange(of: mentionStartOffset) { _, newOffset in
+            if newOffset != dismissedMentionStartOffset {
+                dismissedMentionStartOffset = nil
+            }
+        }
+        .task(id: mentionLoadTrigger) {
+            guard !mentionLoadTrigger.isEmpty else { return }
+            let needsSpinner = workspaceFiles.isEmpty || loadedWorkspacePath != mentionLoadTrigger
+            if needsSpinner {
+                isLoadingWorkspaceFiles = true
+            }
+            let files = await listWorkspaceFiles(in: mentionLoadTrigger)
+            guard !Task.isCancelled else { return }
+            workspaceFiles = files
+            loadedWorkspacePath = mentionLoadTrigger
+            isLoadingWorkspaceFiles = false
+        }
         .onDrop(of: [.fileURL, .image], isTargeted: $isImageDropTargeted) { providers in
             store.handleDroppedImageProviders(providers)
         }
@@ -1019,6 +1124,38 @@ private struct ComposerAreaView: View {
             guard isFocused.wrappedValue else {
                 return event
             }
+            if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+               textView.hasMarkedText() {
+                return event
+            }
+
+            let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            let isEscape = flags.isEmpty && event.keyCode == 53
+            let isMoveDown = (flags.isEmpty && event.keyCode == 125) || (flags == .control && keyChar == "n")
+            let isMoveUp = (flags.isEmpty && event.keyCode == 126) || (flags == .control && keyChar == "p")
+            let isConfirm = flags.isEmpty && (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 48)
+
+            if isEscape || isMoveDown || isMoveUp || isConfirm {
+                let mention = currentActiveMention
+                let candidates = visibleMentionCandidates(for: mention)
+                if let mention, !candidates.isEmpty {
+                    let clampedIndex = min(max(selectedMentionIndex, 0), candidates.count - 1)
+                    if isEscape {
+                        dismissedMentionStartOffset = store.composerText.distance(
+                            from: store.composerText.startIndex,
+                            to: mention.range.lowerBound
+                        )
+                    } else if isMoveDown {
+                        selectedMentionIndex = (clampedIndex + 1) % candidates.count
+                    } else if isMoveUp {
+                        selectedMentionIndex = (clampedIndex - 1 + candidates.count) % candidates.count
+                    } else if isConfirm {
+                        selectFileMention(candidates[clampedIndex])
+                    }
+                    return nil
+                }
+            }
+
             if flags.isEmpty,
                (event.keyCode == 36 || event.keyCode == 76),
                isRunning,
@@ -1690,6 +1827,7 @@ private struct SidebarPullRequestRow: View {
         Spacer()
         ComposerAreaView(
             store: store,
+            workspacePath: "/tmp/demo-workspace",
             isRunning: true,
             errorMessage: nil,
             isFocused: $isFocused

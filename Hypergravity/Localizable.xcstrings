@@ -4302,6 +4302,23 @@
         }
       }
     },
+    "Searching files..." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Searching files..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルを検索中..."
+          }
+        }
+      }
+    },
     "Select Workspace" : {
       "extractionState" : "stale",
       "localizations" : {
