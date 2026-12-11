@@ -191,6 +191,159 @@ struct ElicitationTests {
         #expect(groupElicitationFields([]).isEmpty)
     }
 
+    @Test func initialElicitationInputsSelectsRecommendedOptionsByDefault() {
+        let fields = [
+            ElicitationField(
+                name: "q1",
+                title: "Q1",
+                description: nil,
+                isRequired: false,
+                kind: .singleSelect([
+                    ElicitationOption(value: "a", title: "(Recommended) Option A"),
+                    ElicitationOption(value: "b", title: "Option B"),
+                ]),
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q1_other",
+                title: "Other",
+                description: nil,
+                isRequired: false,
+                kind: .text,
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q2",
+                title: "Q2",
+                description: nil,
+                isRequired: false,
+                kind: .singleSelect([
+                    ElicitationOption(value: "x", title: "(Recommended) X"),
+                    ElicitationOption(value: "y", title: "Y"),
+                ]),
+                defaultValue: .string("y")
+            ),
+            ElicitationField(
+                name: "q3",
+                title: "Q3",
+                description: nil,
+                isRequired: false,
+                kind: .multiSelect([
+                    ElicitationOption(value: "m1", title: "M1 (recommended)"),
+                    ElicitationOption(value: "m2", title: "M2"),
+                ]),
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q4",
+                title: "Q4",
+                description: nil,
+                isRequired: false,
+                kind: .singleSelect([
+                    ElicitationOption(value: "p", title: "(Recommended) P"),
+                    ElicitationOption(value: "q", title: "Q"),
+                ]),
+                defaultValue: nil
+            ),
+            ElicitationField(
+                name: "q4_other",
+                title: "Other",
+                description: nil,
+                isRequired: false,
+                kind: .text,
+                defaultValue: .string("custom")
+            ),
+        ]
+
+        let inputs = initialElicitationInputs(for: fields)
+        #expect(inputs == [
+            "q1": .string("a"),
+            "q2": .string("y"),
+            "q3": .array([.string("m1")]),
+            "q4_other": .string("custom"),
+        ])
+        #expect(initialElicitationOtherSelections(for: fields, inputs: inputs) == ["q4"])
+    }
+
+    @Test func singleSelectWithOtherPairsFieldsAndSuppressesOtherWhenOptionSelected() {
+        let q1 = ElicitationField(
+            name: "q1",
+            title: "Q1",
+            description: nil,
+            isRequired: false,
+            kind: .singleSelect([
+                ElicitationOption(value: "a", title: "(Recommended) A"),
+                ElicitationOption(value: "b", title: "B"),
+            ]),
+            defaultValue: nil
+        )
+        let q1Other = ElicitationField(
+            name: "q1_other",
+            title: "Other",
+            description: nil,
+            isRequired: false,
+            kind: .text,
+            defaultValue: nil
+        )
+        let requiredSelect = ElicitationField(
+            name: "req",
+            title: "Required",
+            description: nil,
+            isRequired: true,
+            kind: .singleSelect([ElicitationOption(value: "r", title: "R")]),
+            defaultValue: nil
+        )
+        let requiredOther = ElicitationField(
+            name: "req_other",
+            title: "Other",
+            description: nil,
+            isRequired: false,
+            kind: .text,
+            defaultValue: nil
+        )
+        let multi = ElicitationField(
+            name: "m",
+            title: "Multi",
+            description: nil,
+            isRequired: false,
+            kind: .multiSelect([ElicitationOption(value: "x", title: "X")]),
+            defaultValue: nil
+        )
+        let multiOther = ElicitationField(
+            name: "m_other",
+            title: "Other",
+            description: nil,
+            isRequired: false,
+            kind: .text,
+            defaultValue: nil
+        )
+
+        let pages = groupElicitationFields([q1, q1Other, requiredSelect, requiredOther, multi, multiOther])
+        #expect(pages[0].items == [
+            .singleSelectWithOther(
+                select: q1,
+                options: [
+                    ElicitationOption(value: "a", title: "(Recommended) A"),
+                    ElicitationOption(value: "b", title: "B"),
+                ],
+                other: q1Other
+            )
+        ])
+        #expect(pages[1].items == [.field(requiredSelect), .field(requiredOther)])
+        #expect(pages[2].items == [.field(multi), .field(multiOther)])
+
+        // 通常選択肢が選ばれているときは、Other の下書きが残っていても送信しない
+        var inputs = initialElicitationInputs(for: [q1, q1Other])
+        inputs["q1_other"] = .string("draft")
+        #expect(singleSelectChoice(for: "q1", inputs: inputs, otherSelectedFields: []) == .option("a"))
+        #expect(elicitationContent(fields: [q1, q1Other], inputs: inputs) == ["q1": .string("a")])
+
+        // Other を選ぶと select が外れ、Other の値だけが送信される
+        inputs.removeValue(forKey: "q1")
+        #expect(singleSelectChoice(for: "q1", inputs: inputs, otherSelectedFields: ["q1"]) == .other)
+        #expect(elicitationContent(fields: [q1, q1Other], inputs: inputs) == ["q1_other": .string("draft")])
+    }
+
     @Test func encodeElicitationResultMatchesACPResponseShape() {
         #expect(encodeElicitationResult(.accept(["a": .string("b")])) == .object([
             "action": .string("accept"),

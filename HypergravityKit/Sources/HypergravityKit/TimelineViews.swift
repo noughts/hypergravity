@@ -1435,7 +1435,9 @@ struct ElicitationCardView: View {
     let onRespond: (ElicitationResponse) -> Void
     private let pages: [ElicitationPage]
     @State private var inputs: [String: JSONValue]
+    @State private var otherSelectedFields: Set<String>
     @State private var currentPageIndex: Int
+    @FocusState private var focusedOtherField: String?
 
     init(
         request: ACPElicitationRequest,
@@ -1446,7 +1448,11 @@ struct ElicitationCardView: View {
         self.onRespond = onRespond
         let grouped = groupElicitationFields(request.fields)
         self.pages = grouped
-        _inputs = State(initialValue: initialElicitationInputs(for: request.fields))
+        let initialInputs = initialElicitationInputs(for: request.fields)
+        _inputs = State(initialValue: initialInputs)
+        _otherSelectedFields = State(
+            initialValue: initialElicitationOtherSelections(for: request.fields, inputs: initialInputs)
+        )
         let maxIndex = max(grouped.count - 1, 0)
         _currentPageIndex = State(initialValue: min(max(initialPageIndex, 0), maxIndex))
     }
@@ -1513,8 +1519,8 @@ struct ElicitationCardView: View {
             }
 
             if pages.indices.contains(safePageIndex) {
-                ForEach(pages[safePageIndex].fields) { field in
-                    fieldView(field)
+                ForEach(pages[safePageIndex].items) { item in
+                    pageItemView(item)
                 }
             }
 
@@ -1560,6 +1566,53 @@ struct ElicitationCardView: View {
     }
 
     @ViewBuilder
+    private func pageItemView(_ item: ElicitationPageItem) -> some View {
+        switch item {
+        case .field(let field):
+            fieldView(field)
+        case .singleSelectWithOther(let select, let options, let other):
+            singleSelectWithOtherView(select: select, options: options, other: other)
+        }
+    }
+
+    @ViewBuilder
+    private func singleSelectWithOtherView(
+        select: ElicitationField,
+        options: [ElicitationOption],
+        other: ElicitationField
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            fieldLabel(select)
+            Picker(select.label, selection: singleSelectWithOtherBinding(selectName: select.name, otherName: other.name)) {
+                ForEach(options) { option in
+                    Text(option.title)
+                        .tag(Optional(ElicitationSingleSelectChoice.option(option.value)))
+                }
+                Text(other.label)
+                    .tag(Optional(ElicitationSingleSelectChoice.other))
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+
+            VStack(alignment: .leading, spacing: 4) {
+                TextField(other.label, text: otherTextBinding(selectName: select.name, otherName: other.name))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .focused($focusedOtherField, equals: other.name)
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            selectOther(selectName: select.name)
+                        }
+                    )
+                fieldDescription(other.description)
+            }
+            .padding(.leading, 20)
+
+            fieldDescription(select.description)
+        }
+    }
+
+    @ViewBuilder
     private func fieldView(_ field: ElicitationField) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             switch field.kind {
@@ -1587,11 +1640,16 @@ struct ElicitationCardView: View {
                         .toggleStyle(.checkbox)
                 }
             }
-            if let description = field.description, !description.isEmpty {
-                Text(description)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            }
+            fieldDescription(field.description)
+        }
+    }
+
+    @ViewBuilder
+    private func fieldDescription(_ description: String?) -> some View {
+        if let description, !description.isEmpty {
+            Text(description)
+                .font(.body)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -1602,6 +1660,59 @@ struct ElicitationCardView: View {
             Text(field.isRequired ? "\(field.label) *" : field.label)
                 .font(.title3.weight(.medium))
         }
+    }
+
+    private func selectOther(selectName: String) {
+        if !otherSelectedFields.contains(selectName) {
+            otherSelectedFields.insert(selectName)
+        }
+        if inputs[selectName] != nil {
+            inputs.removeValue(forKey: selectName)
+        }
+    }
+
+    private func singleSelectWithOtherBinding(
+        selectName: String,
+        otherName: String
+    ) -> Binding<ElicitationSingleSelectChoice?> {
+        Binding(
+            get: {
+                singleSelectChoice(
+                    for: selectName,
+                    inputs: inputs,
+                    otherSelectedFields: otherSelectedFields
+                )
+            },
+            set: { choice in
+                switch choice {
+                case .option(let value):
+                    otherSelectedFields.remove(selectName)
+                    inputs[selectName] = .string(value)
+                    if focusedOtherField == otherName {
+                        focusedOtherField = nil
+                    }
+                case .other:
+                    selectOther(selectName: selectName)
+                    focusedOtherField = otherName
+                case nil:
+                    otherSelectedFields.remove(selectName)
+                    inputs.removeValue(forKey: selectName)
+                }
+            }
+        )
+    }
+
+    private func otherTextBinding(selectName: String, otherName: String) -> Binding<String> {
+        Binding(
+            get: { inputs[otherName]?.stringValue ?? "" },
+            set: { newValue in
+                let current = inputs[otherName]?.stringValue ?? ""
+                if newValue != current {
+                    selectOther(selectName: selectName)
+                }
+                inputs[otherName] = .string(newValue)
+            }
+        )
     }
 
     private func textBinding(_ name: String) -> Binding<String> {
