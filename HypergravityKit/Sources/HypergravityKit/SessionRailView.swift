@@ -783,65 +783,41 @@ private struct SessionContextSection: View {
     let lastPromptUsage: ACPPromptUsage?
     let breakdown: SessionContextBreakdown?
 
+    @State private var isShowingBreakdownPopover = false
+    @State private var isHoveringBreakdownTrigger = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Context")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                if let usage, usage.size > 0 {
-                    let fraction = usageFraction(usage)
-                    Text("\(usagePercent(usage))%")
-                        .font(.title3.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    if breakdown == nil {
-                        ContextUsageBar(fraction: fraction)
-                    }
-                } else {
-                    Text("—")
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            if let usage, usage.size > 0 {
-                Text("\(formatTokenCountPair(usage)) tokens")
-                    .font(.body.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("No context usage reported yet")
-                    .font(.body)
-                    .foregroundStyle(.tertiary)
-            }
-
             if let breakdown {
-                VStack(alignment: .leading, spacing: 6) {
-                    ContextBreakdownBar(breakdown: breakdown)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(breakdown.segments) { segment in
-                            contextBreakdownRow(segment: segment, breakdown: breakdown)
-                        }
+                Button {
+                    isShowingBreakdownPopover.toggle()
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        contextSummaryContent
+                        ContextBreakdownBar(breakdown: breakdown)
                     }
-
-                    if breakdown.compactionCount > 0 {
-                        HStack(spacing: 8) {
-                            Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 16, alignment: .center)
-                            Text("Compactions")
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text("\(breakdown.compactionCount)")
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        .font(.callout)
-                    }
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(
+                                isHoveringBreakdownTrigger || isShowingBreakdownPopover
+                                    ? Color.primary.opacity(0.06)
+                                    : Color.clear
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(-6)
+                .onHover { hovering in
+                    isHoveringBreakdownTrigger = hovering
                 }
                 .help(String(localized: "Estimated context breakdown from session transcript"))
+                .popover(isPresented: $isShowingBreakdownPopover, arrowEdge: .leading) {
+                    SessionContextBreakdownPopoverView(breakdown: breakdown)
+                }
+            } else {
+                contextSummaryContent
             }
 
             if let lastPromptUsage,
@@ -870,10 +846,103 @@ private struct SessionContextSection: View {
         }
     }
 
-    private func contextBreakdownRow(
-        segment: ContextBreakdownSegment,
-        breakdown: SessionContextBreakdown
-    ) -> some View {
+    @ViewBuilder
+    private var contextSummaryContent: some View {
+        HStack(spacing: 8) {
+            Text("Context")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if let usage, usage.size > 0 {
+                let fraction = usageFraction(usage)
+                Text("\(usagePercent(usage))%")
+                    .font(.title3.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if breakdown == nil {
+                    ContextUsageBar(fraction: fraction)
+                }
+            } else {
+                Text("—")
+                    .foregroundStyle(.tertiary)
+            }
+        }
+
+        if let usage, usage.size > 0 {
+            Text("\(formatTokenCountPair(usage)) tokens")
+                .font(.body.monospacedDigit())
+                .foregroundStyle(.secondary)
+        } else {
+            Text("No context usage reported yet")
+                .font(.body)
+                .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+private struct SessionContextBreakdownPopoverView: View {
+    let breakdown: SessionContextBreakdown
+
+    private var summaryUsage: ACPUsage? {
+        guard breakdown.contextWindowSize > 0 else { return nil }
+        return ACPUsage(used: breakdown.totalUsedTokens, size: breakdown.contextWindowSize)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let summaryUsage {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("Context")
+                            .font(.headline)
+                        Spacer(minLength: 8)
+                        Text("\(usagePercent(summaryUsage))%")
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("\(formatTokenCountPair(summaryUsage)) tokens")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Context")
+                    .font(.headline)
+            }
+
+            ContextBreakdownBar(breakdown: breakdown)
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(breakdown.segments) { segment in
+                    contextBreakdownRow(segment: segment)
+                }
+            }
+
+            if breakdown.compactionCount > 0 {
+                Divider()
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, alignment: .center)
+                    Text("Compactions")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("\(breakdown.compactionCount)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .font(.callout)
+            }
+
+            Text("Estimated context breakdown from session transcript")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .frame(width: 300, alignment: .leading)
+    }
+
+    private func contextBreakdownRow(segment: ContextBreakdownSegment) -> some View {
         let sharePercent = Int((breakdown.shareOfUsed(for: segment.category) * 100.0).rounded())
         return HStack(spacing: 8) {
             Circle()
@@ -1982,4 +2051,20 @@ private struct SubagentStepRow: View {
         onSelectConfigOption: { _, _ in }
     )
     .frame(width: 280, height: 500)
+}
+
+#Preview("Context Breakdown Popover") {
+    SessionContextBreakdownPopoverView(
+        breakdown: SessionContextBreakdown(
+            totalUsedTokens: 168_000,
+            contextWindowSize: 1_048_576,
+            segments: [
+                ContextBreakdownSegment(category: .systemAndTools, tokens: 18_400),
+                ContextBreakdownSegment(category: .toolCalls, tokens: 121_500),
+                ContextBreakdownSegment(category: .agentResponses, tokens: 24_200),
+                ContextBreakdownSegment(category: .userMessages, tokens: 3_900),
+            ],
+            compactionCount: 1
+        )
+    )
 }
