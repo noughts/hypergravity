@@ -484,23 +484,21 @@ private struct QueuedPromptsStripView: View {
             ForEach(prompts) { item in
                 HStack(spacing: 8) {
                     Image(systemName: "clock")
-                        .font(.caption)
+                        .font(.body)
                         .foregroundStyle(.secondary)
 
                     if !item.text.isEmpty {
                         Text(item.text)
-                            .font(.callout)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     } else {
                         Text("Image attachment")
-                            .font(.callout)
                             .foregroundStyle(.secondary)
                     }
 
                     if !item.images.isEmpty {
                         Label("\(item.images.count)", systemImage: "photo")
-                            .font(.caption)
+                            .font(.body)
                             .foregroundStyle(.secondary)
                     }
 
@@ -510,7 +508,7 @@ private struct QueuedPromptsStripView: View {
                         onSteer(item.id)
                     } label: {
                         Image(systemName: "arrow.turn.down.right")
-                            .font(.caption.weight(.semibold))
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -521,7 +519,7 @@ private struct QueuedPromptsStripView: View {
                         onRemove(item.id)
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.caption.weight(.semibold))
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -633,6 +631,7 @@ private struct ComposerImageThumbnailView: View {
             isFocused: $isFocused
         )
     }
+    .font(.title2)
     .frame(width: 680, height: 220)
 }
 
