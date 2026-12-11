@@ -3,6 +3,20 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// `NSTextView` の UTF-16 カーソル位置を `String.Index` へ安全に変換する。
+nonisolated func composerCursorIndex(in text: String, utf16Offset: Int?) -> String.Index? {
+    guard let utf16Offset,
+          utf16Offset >= 0,
+          let utf16Index = text.utf16.index(
+              text.utf16.startIndex,
+              offsetBy: utf16Offset,
+              limitedBy: text.utf16.endIndex
+          ) else {
+        return nil
+    }
+    return utf16Index.samePosition(in: text)
+}
+
 /// 入力欄だけを独立した View に分離し、`composerText` の更新で
 /// `ContentView`（タイムライン・サイドバー・セッションレール）全体が再評価されるのを防ぐ。
 struct ComposerAreaView: View {
@@ -22,7 +36,7 @@ struct ComposerAreaView: View {
 
     @State private var isImageDropTargeted = false
     @State private var keyDownMonitor: Any?
-    @State private var composerSelection: TextSelection?
+    @State private var composerCursorUTF16Offset: Int?
     @State private var workspaceFileIndex: FileMentionIndex = .empty
     @State private var mentionCandidates: [FileMentionCandidate] = []
     @State private var loadedWorkspacePath: String = ""
@@ -51,14 +65,7 @@ struct ComposerAreaView: View {
 
     private var currentActiveMention: ActiveFileMention? {
         let text = store.composerText
-        let cursor: String.Index? = {
-            guard let selection = composerSelection,
-                  case .selection(let range) = selection.indices,
-                  range.lowerBound == range.upperBound else {
-                return nil
-            }
-            return range.upperBound
-        }()
+        let cursor = composerCursorIndex(in: text, utf16Offset: composerCursorUTF16Offset)
         return activeFileMention(in: text, cursor: cursor)
     }
 
@@ -73,6 +80,23 @@ struct ComposerAreaView: View {
         return dismissedMentionStartOffset == startOffset
     }
 
+    private func moveComposerCaret(toCharacterOffset offset: Int, in text: String) {
+        let safeOffset = min(max(offset, 0), text.count)
+        let cursorIndex = text.index(text.startIndex, offsetBy: safeOffset)
+        let utf16Offset = cursorIndex.utf16Offset(in: text)
+        composerCursorUTF16Offset = text.utf8.contains(UInt8(ascii: "@")) ? utf16Offset : nil
+        DispatchQueue.main.async {
+            guard let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+                  textView.isEditable,
+                  !textView.hasMarkedText() else {
+                return
+            }
+            let maxLength = textView.textStorage?.length ?? textView.string.utf16.count
+            let clamped = min(utf16Offset, maxLength)
+            textView.setSelectedRange(NSRange(location: clamped, length: 0))
+        }
+    }
+
     private func selectFileMention(_ candidate: FileMentionCandidate) {
         guard let mention = currentActiveMention else { return }
         let replacement = applyingFileMention(
@@ -81,12 +105,10 @@ struct ComposerAreaView: View {
             in: store.composerText
         )
         store.composerText = replacement.text
-        let safeOffset = min(replacement.cursorOffset, replacement.text.count)
-        let cursorIndex = replacement.text.index(replacement.text.startIndex, offsetBy: safeOffset)
-        composerSelection = TextSelection(insertionPoint: cursorIndex)
         selectedMentionIndex = 0
         dismissedMentionStartOffset = nil
         isFocused.wrappedValue = true
+        moveComposerCaret(toCharacterOffset: replacement.cursorOffset, in: replacement.text)
     }
 
     var body: some View {
@@ -140,7 +162,7 @@ struct ComposerAreaView: View {
                         ForEach(filteredCommands) { cmd in
                             Button {
                                 store.applySlashCommand(cmd)
-                                composerSelection = TextSelection(insertionPoint: store.composerText.endIndex)
+                                moveComposerCaret(toCharacterOffset: store.composerText.count, in: store.composerText)
                             } label: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("/\(cmd.name)")
@@ -217,7 +239,7 @@ struct ComposerAreaView: View {
                                     .opacity(store.composerText.isEmpty ? 1 : 0)
                             }
 
-                            TextField("", text: $store.composerText, selection: $composerSelection, axis: .vertical)
+                            TextField("", text: $store.composerText, axis: .vertical)
                                 .labelsHidden()
                                 .textFieldStyle(.plain)
                                 .lineLimit(1...8)
@@ -326,7 +348,23 @@ struct ComposerAreaView: View {
         .padding(.bottom, 14)
         .onChange(of: store.composerText) { _, newText in
             if newText.isEmpty {
-                composerSelection = nil
+                composerCursorUTF16Offset = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
+            guard isFocused.wrappedValue,
+                  let textView = notification.object as? NSTextView,
+                  textView.isEditable,
+                  textView.window?.firstResponder === textView,
+                  !textView.hasMarkedText() else {
+                return
+            }
+            let range = textView.selectedRange()
+            let nextOffset: Int? = (range.length == 0 && textView.string.utf8.contains(UInt8(ascii: "@")))
+                ? range.location
+                : nil
+            if composerCursorUTF16Offset != nextOffset {
+                composerCursorUTF16Offset = nextOffset
             }
         }
         .onChange(of: activeMention?.query) { _, _ in
@@ -443,7 +481,7 @@ struct ComposerAreaView: View {
                ),
                case .some(.some(let suggestion)) = replySuggestionCache.cachedSuggestion(for: source) {
                 store.composerText = suggestion
-                composerSelection = TextSelection(insertionPoint: suggestion.endIndex)
+                moveComposerCaret(toCharacterOffset: suggestion.count, in: suggestion)
                 return nil
             }
 
