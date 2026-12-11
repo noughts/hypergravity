@@ -1009,7 +1009,8 @@ private nonisolated func resolvedWorkspaceRoot(
 }
 
 /// セッション一覧をプロジェクト（フォルダ）ごとにグルーピングする。
-/// グループとグループ内セッションの順序は、元のセッション一覧の出現順（最新順）を保つ。
+/// グループはフォルダ名のアルファベット順（フォルダ未設定グループは末尾）で固定し、
+/// グループ内セッションの順序は元のセッション一覧の出現順（最新順）を保つ。
 nonisolated func groupSessionsByProject(
     _ sessions: [ACPSessionSummary],
     resolvedRoots: [String: String] = [:],
@@ -1034,8 +1035,7 @@ nonisolated func groupSessionsByProject(
         }
     }
 
-    var groupIndexById: [String: Int] = [:]
-    var groups: [(id: String, displayName: String, workspacePath: String?, sessions: [ACPSessionSummary])] = []
+    var groupsById: [String: (displayName: String, workspacePath: String?, sessions: [ACPSessionSummary])] = [:]
 
     for session in sessions {
         let normalizedCwd = normalizeWorkspacePath(session.cwd)
@@ -1074,22 +1074,32 @@ nonisolated func groupSessionsByProject(
             }
         }
 
-        if let index = groupIndexById[id] {
-            groups[index].sessions.append(session)
+        if groupsById[id] != nil {
+            groupsById[id]?.sessions.append(session)
         } else {
-            groupIndexById[id] = groups.count
-            groups.append((id: id, displayName: displayName, workspacePath: workspacePath, sessions: [session]))
+            groupsById[id] = (displayName: displayName, workspacePath: workspacePath, sessions: [session])
         }
     }
 
-    return groups.map {
+    var result = groupsById.map { id, group in
         SessionProjectGroup(
-            id: $0.id,
-            displayName: $0.displayName,
-            workspacePath: $0.workspacePath,
-            sessions: $0.sessions
+            id: id,
+            displayName: group.displayName,
+            workspacePath: group.workspacePath,
+            sessions: group.sessions
         )
     }
+    result.sort { lhs, rhs in
+        if lhs.displayName.isEmpty != rhs.displayName.isEmpty {
+            return !lhs.displayName.isEmpty
+        }
+        let nameOrder = lhs.displayName.localizedStandardCompare(rhs.displayName)
+        if nameOrder != .orderedSame {
+            return nameOrder == .orderedAscending
+        }
+        return lhs.id < rhs.id
+    }
+    return result
 }
 
 nonisolated func configOption(
