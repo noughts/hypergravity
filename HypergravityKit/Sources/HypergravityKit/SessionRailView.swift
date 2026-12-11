@@ -11,6 +11,7 @@ struct SessionRailView: View {
     var previewCost: SessionCostSummary? = nil
     var previewContextBreakdown: SessionContextBreakdown? = nil
     var previewDuration: SessionDurationSummary? = nil
+    var previewBackgroundTasks: [BackgroundTaskInfo]? = nil
     let onSelectConfigOption: (String, String) -> Void
 
     @Environment(\.locale) private var locale
@@ -20,6 +21,7 @@ struct SessionRailView: View {
     @State private var fetchedCost: (sessionId: String, summary: SessionCostSummary)?
     @State private var fetchedContextBreakdown: (sessionId: String, breakdown: SessionContextBreakdown)?
     @State private var fetchedDuration: (sessionId: String, summary: SessionDurationSummary)?
+    @State private var fetchedBackgroundTasks: (sessionId: String, tasks: [BackgroundTaskInfo])?
     @State private var changesRefreshTrigger = 0
     @State private var appActivationTrigger = 0
 
@@ -67,6 +69,16 @@ struct SessionRailView: View {
         return nil
     }
 
+    private var displayedBackgroundTasks: [BackgroundTaskInfo] {
+        if let previewBackgroundTasks {
+            return previewBackgroundTasks
+        }
+        if let fetchedBackgroundTasks, fetchedBackgroundTasks.sessionId == session.sessionId {
+            return fetchedBackgroundTasks.tasks
+        }
+        return []
+    }
+
     private var sessionWatchIdentity: String {
         "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")"
     }
@@ -95,6 +107,11 @@ struct SessionRailView: View {
     private var durationTaskID: String {
         "\(session.sessionId)|\(session.isRunning)|\(session.updatedAt ?? "")|\(appActivationTrigger)"
     }
+
+    private var backgroundTasksTaskID: String {
+        "\(session.sessionId)|\(session.isRunning)|\(appActivationTrigger)"
+    }
+
     private var activeSubagents: [AgySubagentInvocation] {
         activeTurnSubagents(in: session.timeline, isRunning: session.isRunning)
     }
@@ -127,6 +144,14 @@ struct SessionRailView: View {
                     SessionSubagentsSection(
                         sessionId: session.sessionId,
                         subagents: activeSubagents
+                    )
+                }
+
+                if !displayedBackgroundTasks.isEmpty {
+                    Divider()
+
+                    SessionBackgroundTasksSection(
+                        tasks: displayedBackgroundTasks
                     )
                 }
 
@@ -246,6 +271,39 @@ struct SessionRailView: View {
                     fetchedDuration = nil
                 }
                 guard isRunning else { return }
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
+        }
+        .task(id: backgroundTasksTaskID) {
+            guard previewBackgroundTasks == nil else { return }
+            let sessionId = session.sessionId
+            let isRunning = session.isRunning
+            var lastStamp: BackgroundTasksPollStamp?
+            var hasActiveTasks = fetchedBackgroundTasks?.sessionId == sessionId
+                && !(fetchedBackgroundTasks?.tasks.isEmpty ?? true)
+            while !Task.isCancelled {
+                let currentStamp = lastStamp
+                let worker = Task.detached(priority: .utility) {
+                    loadRunningBackgroundTasksIfChanged(
+                        sessionId: sessionId,
+                        previousStamp: currentStamp
+                    )
+                }
+                let updated = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard !Task.isCancelled else { return }
+                if let updated {
+                    lastStamp = updated.stamp
+                    hasActiveTasks = !updated.tasks.isEmpty
+                    if fetchedBackgroundTasks?.sessionId != sessionId
+                        || fetchedBackgroundTasks?.tasks != updated.tasks {
+                        fetchedBackgroundTasks = (sessionId: sessionId, tasks: updated.tasks)
+                    }
+                }
+                guard isRunning || hasActiveTasks else { return }
                 try? await Task.sleep(for: .milliseconds(1500))
             }
         }
@@ -1569,16 +1627,7 @@ struct SubagentActivityPopoverView: View {
     private func lastUpdatedRow(now: Date) -> some View {
         HStack(spacing: 6) {
             if let lastUpdatedAt = displayedSnapshot?.lastUpdatedAt {
-                let isStale = now.timeIntervalSince(lastUpdatedAt) >= 60
-                Circle()
-                    .fill(isStale ? Color.orange : Color.green)
-                    .frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-
-                Text("Last updated \(formattedClockTime(lastUpdatedAt, locale: locale)) (\(subagentLastUpdatedRelativeText(since: lastUpdatedAt, now: now, locale: locale)))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(isStale ? .orange : .secondary)
-                    .lineLimit(1)
+                LastUpdatedStatusLabel(lastUpdatedAt: lastUpdatedAt, now: now, locale: locale)
             } else {
                 ProgressView()
                     .controlSize(.mini)
@@ -1644,6 +1693,25 @@ private func formattedClockTime(_ date: Date, locale: Locale) -> String {
             .minute(.twoDigits)
             .second(.twoDigits)
     )
+}
+
+private struct LastUpdatedStatusLabel: View {
+    let lastUpdatedAt: Date
+    let now: Date
+    let locale: Locale
+
+    var body: some View {
+        let isStale = now.timeIntervalSince(lastUpdatedAt) >= 60
+        Circle()
+            .fill(isStale ? Color.orange : Color.green)
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
+
+        Text("Last updated \(formattedClockTime(lastUpdatedAt, locale: locale)) (\(subagentLastUpdatedRelativeText(since: lastUpdatedAt, now: now, locale: locale)))")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(isStale ? .orange : .secondary)
+            .lineLimit(1)
+    }
 }
 
 private struct SubagentStepRow: View {
@@ -1721,6 +1789,306 @@ private struct SubagentStepRow: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
         )
+    }
+}
+
+// MARK: - Background Tasks Section
+
+private struct SessionBackgroundTasksSection: View {
+    let tasks: [BackgroundTaskInfo]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Background Tasks")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.75)
+                Text("\(tasks.count)")
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(tasks) { task in
+                    SessionBackgroundTaskRow(task: task)
+                }
+            }
+        }
+    }
+}
+
+private struct SessionBackgroundTaskRow: View {
+    let task: BackgroundTaskInfo
+
+    @Environment(\.locale) private var locale
+    @State private var isShowingPopover = false
+    @State private var isHovering = false
+
+    var body: some View {
+        Button {
+            isShowingPopover.toggle()
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: backgroundTaskIconName(for: task.kind))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, alignment: .center)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title)
+                        .font(.title3)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    HStack(spacing: 6) {
+                        Text(metadataLabel)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if let startedAt = task.startedAt {
+                            Spacer(minLength: 4)
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                Text(formatSessionDuration(context.date.timeIntervalSince(startedAt)))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                                    .fixedSize()
+                            }
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 5)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovering || isShowingPopover ? Color.primary.opacity(0.06) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .help(task.detail ?? task.title)
+        .popover(isPresented: $isShowingPopover, arrowEdge: .leading) {
+            BackgroundTaskLogPopoverView(task: task)
+        }
+    }
+
+    private var metadataLabel: String {
+        if let badge = backgroundTaskKindBadge(for: task.kind, locale: locale) {
+            return "\(task.shortId) · \(badge)"
+        }
+        return task.shortId
+    }
+}
+
+struct BackgroundTaskLogPopoverView: View {
+    let task: BackgroundTaskInfo
+    var previewSnapshot: BackgroundTaskLogSnapshot? = nil
+
+    @State private var snapshot: BackgroundTaskLogSnapshot?
+    @Environment(\.locale) private var locale
+
+    private var displayedSnapshot: BackgroundTaskLogSnapshot? {
+        previewSnapshot ?? snapshot
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(12)
+
+            Divider()
+
+            contentBody
+        }
+        .frame(width: 460, height: 420)
+        .task(id: task.id) {
+            guard previewSnapshot == nil, let logURL = task.logFileURL else { return }
+            var lastStamp: BackgroundTaskFileStamp?
+            while !Task.isCancelled {
+                let currentStamp = lastStamp
+                let updated = await Task.detached(priority: .utility) {
+                    loadBackgroundTaskLogSnapshotIfChanged(
+                        at: logURL,
+                        previousStamp: currentStamp
+                    )
+                }.value
+                guard !Task.isCancelled else { return }
+                if let updated {
+                    snapshot = updated.snapshot
+                    lastStamp = updated.stamp
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: backgroundTaskIconName(for: task.kind))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Text(task.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 8)
+
+                Text(task.shortId)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+
+            if let detail = task.detail, detail != task.title {
+                Text(detail)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .truncationMode(.tail)
+                    .textSelection(.enabled)
+            }
+
+            statusRow
+        }
+    }
+
+    private var statusRow: some View {
+        HStack(spacing: 6) {
+            if let lastUpdatedAt = displayedSnapshot?.lastUpdatedAt {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    LastUpdatedStatusLabel(
+                        lastUpdatedAt: lastUpdatedAt,
+                        now: context.date,
+                        locale: locale
+                    )
+                }
+            } else if let startedAt = task.startedAt {
+                ProgressView()
+                    .controlSize(.mini)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("Running (\(formatSessionDuration(context.date.timeIntervalSince(startedAt))))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("Waiting for output…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            if let fileSize = displayedSnapshot?.fileSize, fileSize > 0 {
+                Text(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var contentBody: some View {
+        if let log = displayedSnapshot, !log.text.isEmpty {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if log.isTruncated {
+                            Text("Showing latest log output")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+
+                        Text(log.text)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Color.clear
+                            .frame(height: 1)
+                            .id("background-task-log-bottom")
+                    }
+                    .padding(12)
+                }
+                .onAppear {
+                    proxy.scrollTo("background-task-log-bottom", anchor: .bottom)
+                }
+                .onChange(of: log.text.utf8.count) { _, _ in
+                    proxy.scrollTo("background-task-log-bottom", anchor: .bottom)
+                }
+            }
+        } else {
+            VStack(spacing: 8) {
+                if task.logFileURL != nil {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Text(placeholderMessage)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(16)
+        }
+    }
+
+    private var placeholderMessage: LocalizedStringKey {
+        if task.logFileURL == nil {
+            return "No log file for this task."
+        }
+        return displayedSnapshot != nil ? "Waiting for output…" : "Loading task log…"
+    }
+}
+
+private func backgroundTaskIconName(for kind: BackgroundTaskKind) -> String {
+    switch kind {
+    case .command: "terminal"
+    case .daemon: "server.rack"
+    case .timer: "timer"
+    case .cron: "clock.arrow.2.circlepath"
+    case .workflow: "flowchart"
+    case .other: "gearshape"
+    }
+}
+
+private func backgroundTaskKindBadge(
+    for kind: BackgroundTaskKind,
+    locale: Locale
+) -> String? {
+    switch kind {
+    case .command: nil
+    case .daemon: String(localized: "Daemon", locale: locale)
+    case .timer: String(localized: "Timer", locale: locale)
+    case .cron: String(localized: "Cron", locale: locale)
+    case .workflow: String(localized: "Workflow", locale: locale)
+    case .other(let name): name
     }
 }
 
@@ -2066,5 +2434,80 @@ private struct SubagentStepRow: View {
             ],
             compactionCount: 1
         )
+    )
+}
+
+#Preview("Session Rail - Background Tasks") {
+    let now = Date()
+    let session = SessionState(
+        sessionId: "sess-bg-001",
+        cwd: "/Users/noughts/Developer/hypergravity",
+        title: "Optimize Session Rail Resizing",
+        isRunning: true,
+        gitBranch: "hypergravity/silver-falcon-dc7e",
+        isWorktree: true
+    )
+
+    SessionRailView(
+        session: session,
+        repositoryName: "hypergravity",
+        skipPermissionPrompts: false,
+        previewChanges: SessionChangesSummary(files: []),
+        previewBackgroundTasks: [
+            BackgroundTaskInfo(
+                taskId: "sess-bg-001/task-164",
+                kind: .command,
+                title: "Profile resize benchmark with xctrace",
+                detail: "xcrun xctrace record --template 'Time Profiler' --attach 6060 --time-limit 5s",
+                startedAt: now.addingTimeInterval(-42),
+                logFileURL: URL(fileURLWithPath: "/tmp/task-164.log")
+            ),
+            BackgroundTaskInfo(
+                taskId: "sess-bg-001/task-165",
+                kind: .daemon,
+                title: "Dev server startup",
+                detail: "npm run dev",
+                startedAt: now.addingTimeInterval(-320),
+                logFileURL: URL(fileURLWithPath: "/tmp/task-165.log")
+            ),
+            BackgroundTaskInfo(
+                taskId: "sess-bg-001/task-166",
+                kind: .cron,
+                title: "Check CI status every 5 minutes",
+                detail: "Cron: */5 * * * *, Prompt: Check CI status every 5 minutes",
+                startedAt: now.addingTimeInterval(-125),
+                logFileURL: nil
+            )
+        ],
+        onSelectConfigOption: { _, _ in }
+    )
+    .frame(width: 280, height: 640)
+}
+
+#Preview("Background Task Log Popover") {
+    let now = Date()
+    let sampleTask = BackgroundTaskInfo(
+        taskId: "sess-bg-001/task-164",
+        kind: .command,
+        title: "Profile resize benchmark with xctrace",
+        detail: "xcrun xctrace record --template 'Time Profiler' --attach 6060 --time-limit 5s --output bench.trace",
+        startedAt: now.addingTimeInterval(-42),
+        logFileURL: URL(fileURLWithPath: "/tmp/task-164.log")
+    )
+    let sampleSnapshot = BackgroundTaskLogSnapshot(
+        text: """
+        Attaching xctrace to PID=6060
+        Starting recording with the Time Profiler template.
+        BENCH_INFO pid=6060 materializedNSTextViews=149
+        BENCH_STEP 10/40 avg=18.2ms
+        BENCH_STEP 20/40 avg=17.9ms
+        """,
+        isTruncated: false,
+        lastUpdatedAt: now.addingTimeInterval(-3),
+        fileSize: 1842
+    )
+    BackgroundTaskLogPopoverView(
+        task: sampleTask,
+        previewSnapshot: sampleSnapshot
     )
 }
