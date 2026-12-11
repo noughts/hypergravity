@@ -3,20 +3,6 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// `NSTextView` の UTF-16 カーソル位置を `String.Index` へ安全に変換する。
-nonisolated func composerCursorIndex(in text: String, utf16Offset: Int?) -> String.Index? {
-    guard let utf16Offset,
-          utf16Offset >= 0,
-          let utf16Index = text.utf16.index(
-              text.utf16.startIndex,
-              offsetBy: utf16Offset,
-              limitedBy: text.utf16.endIndex
-          ) else {
-        return nil
-    }
-    return utf16Index.samePosition(in: text)
-}
-
 /// 入力欄だけを独立した View に分離し、`composerText` の更新で
 /// `ContentView`（タイムライン・サイドバー・セッションレール）全体が再評価されるのを防ぐ。
 struct ComposerAreaView: View {
@@ -36,7 +22,7 @@ struct ComposerAreaView: View {
 
     @State private var isImageDropTargeted = false
     @State private var keyDownMonitor: Any?
-    @State private var composerCursorUTF16Offset: Int?
+    @State private var composerSelection: TextSelection?
     @State private var workspaceFileIndex: FileMentionIndex = .empty
     @State private var mentionCandidates: [FileMentionCandidate] = []
     @State private var loadedWorkspacePath: String = ""
@@ -65,7 +51,14 @@ struct ComposerAreaView: View {
 
     private var currentActiveMention: ActiveFileMention? {
         let text = store.composerText
-        let cursor = composerCursorIndex(in: text, utf16Offset: composerCursorUTF16Offset)
+        let cursor: String.Index? = {
+            guard let selection = composerSelection,
+                  case .selection(let range) = selection.indices,
+                  range.lowerBound == range.upperBound else {
+                return nil
+            }
+            return range.upperBound
+        }()
         return activeFileMention(in: text, cursor: cursor)
     }
 
@@ -80,23 +73,6 @@ struct ComposerAreaView: View {
         return dismissedMentionStartOffset == startOffset
     }
 
-    private func moveComposerCaret(toCharacterOffset offset: Int, in text: String) {
-        let safeOffset = min(max(offset, 0), text.count)
-        let cursorIndex = text.index(text.startIndex, offsetBy: safeOffset)
-        let utf16Offset = cursorIndex.utf16Offset(in: text)
-        composerCursorUTF16Offset = text.utf8.contains(UInt8(ascii: "@")) ? utf16Offset : nil
-        DispatchQueue.main.async {
-            guard let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
-                  textView.isEditable,
-                  !textView.hasMarkedText() else {
-                return
-            }
-            let maxLength = textView.textStorage?.length ?? textView.string.utf16.count
-            let clamped = min(utf16Offset, maxLength)
-            textView.setSelectedRange(NSRange(location: clamped, length: 0))
-        }
-    }
-
     private func selectFileMention(_ candidate: FileMentionCandidate) {
         guard let mention = currentActiveMention else { return }
         let replacement = applyingFileMention(
@@ -105,10 +81,12 @@ struct ComposerAreaView: View {
             in: store.composerText
         )
         store.composerText = replacement.text
+        let safeOffset = min(replacement.cursorOffset, replacement.text.count)
+        let cursorIndex = replacement.text.index(replacement.text.startIndex, offsetBy: safeOffset)
+        composerSelection = TextSelection(insertionPoint: cursorIndex)
         selectedMentionIndex = 0
         dismissedMentionStartOffset = nil
         isFocused.wrappedValue = true
-        moveComposerCaret(toCharacterOffset: replacement.cursorOffset, in: replacement.text)
     }
 
     var body: some View {
@@ -131,12 +109,12 @@ struct ComposerAreaView: View {
         let queuedPrompts = store.activeQueuedPrompts
         let fieldShape = RoundedRectangle(cornerRadius: 19, style: .continuous)
         let isDropHighlighted = isImageDropTargeted && store.supportsImagePrompt
-        let placeholderText: LocalizedStringKey = if !isRunning {
-            "Ask anything..."
+        let placeholderString: String = if !isRunning {
+            String(localized: "Ask anything...")
         } else if !queuedPrompts.isEmpty {
-            "Press Return to steer, or type to queue..."
+            String(localized: "Press Return to steer, or type to queue...")
         } else {
-            "Queue a follow-up..."
+            String(localized: "Queue a follow-up...")
         }
 
         VStack(alignment: .leading, spacing: 8) {
@@ -162,7 +140,7 @@ struct ComposerAreaView: View {
                         ForEach(filteredCommands) { cmd in
                             Button {
                                 store.applySlashCommand(cmd)
-                                moveComposerCaret(toCharacterOffset: store.composerText.count, in: store.composerText)
+                                composerSelection = TextSelection(insertionPoint: store.composerText.endIndex)
                             } label: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("/\(cmd.name)")
@@ -231,7 +209,7 @@ struct ComposerAreaView: View {
                                 }
                                 .allowsHitTesting(false)
                             } else {
-                                Text(placeholderText)
+                                Text(verbatim: placeholderString)
                                     .foregroundStyle(.tertiary)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
@@ -239,13 +217,14 @@ struct ComposerAreaView: View {
                                     .opacity(store.composerText.isEmpty ? 1 : 0)
                             }
 
-                            TextField("", text: $store.composerText, axis: .vertical)
-                                .labelsHidden()
-                                .textFieldStyle(.plain)
-                                .lineLimit(1...8)
-                                .focused(isFocused)
-                                .accessibilityLabel(Text(placeholderText))
-                                .onSubmit {
+                            ComposerTextView(
+                                text: $store.composerText,
+                                selection: $composerSelection,
+                                isFocused: isFocused,
+                                accessibilityLabel: placeholderString,
+                                minLines: 1,
+                                maxLines: 8,
+                                onSubmit: {
                                     if shouldShowFileMentionPicker, !activeCandidates.isEmpty {
                                         selectFileMention(activeCandidates[clampedMentionIndex])
                                     } else if canSend {
@@ -254,6 +233,7 @@ struct ComposerAreaView: View {
                                         store.steerNextQueuedPrompt()
                                     }
                                 }
+                            )
                         }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 20, alignment: .leading)
@@ -348,23 +328,7 @@ struct ComposerAreaView: View {
         .padding(.bottom, 14)
         .onChange(of: store.composerText) { _, newText in
             if newText.isEmpty {
-                composerCursorUTF16Offset = nil
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
-            guard isFocused.wrappedValue,
-                  let textView = notification.object as? NSTextView,
-                  textView.isEditable,
-                  textView.window?.firstResponder === textView,
-                  !textView.hasMarkedText() else {
-                return
-            }
-            let range = textView.selectedRange()
-            let nextOffset: Int? = (range.length == 0 && textView.string.utf8.contains(UInt8(ascii: "@")))
-                ? range.location
-                : nil
-            if composerCursorUTF16Offset != nextOffset {
-                composerCursorUTF16Offset = nextOffset
+                composerSelection = nil
             }
         }
         .onChange(of: activeMention?.query) { _, _ in
@@ -481,7 +445,7 @@ struct ComposerAreaView: View {
                ),
                case .some(.some(let suggestion)) = replySuggestionCache.cachedSuggestion(for: source) {
                 store.composerText = suggestion
-                moveComposerCaret(toCharacterOffset: suggestion.count, in: suggestion)
+                composerSelection = TextSelection(insertionPoint: suggestion.endIndex)
                 return nil
             }
 
@@ -509,6 +473,315 @@ struct ComposerAreaView: View {
             NSEvent.removeMonitor(monitor)
             keyDownMonitor = nil
         }
+    }
+}
+
+/// 入力欄の高さを最小行数〜最大行数の範囲に収める純粋関数。
+nonisolated func composerTextViewHeight(
+    usedHeight: CGFloat,
+    lineHeight: CGFloat,
+    minLines: Int = 1,
+    maxLines: Int = 8
+) -> CGFloat {
+    let safeLineHeight = max(lineHeight, 1)
+    let minHeight = ceil(safeLineHeight * CGFloat(max(minLines, 1)))
+    let maxHeight = ceil(safeLineHeight * CGFloat(max(maxLines, minLines)))
+    return min(max(ceil(usedHeight), minHeight), maxHeight)
+}
+
+/// `NSTextView` の UTF-16 `NSRange` を SwiftUI の `TextSelection` へ変換する純粋関数。
+nonisolated func composerTextSelection(from nsRange: NSRange, in text: String) -> TextSelection? {
+    guard nsRange.location != NSNotFound,
+          let range = Range(nsRange, in: text) else {
+        return nil
+    }
+    return TextSelection(range: range)
+}
+
+/// SwiftUI の `TextSelection` を `NSTextView` の UTF-16 `NSRange` へ変換する純粋関数。
+/// `selection` が古い文字列由来の範囲外インデックスや異なるエンコーディング（UTF-8 / UTF-16）の
+/// `String.Index` を持っていても安全に正規化し、無効な場合は `nil` を返す。
+nonisolated func composerNSRange(from selection: TextSelection?, in text: String) -> NSRange? {
+    guard let selection,
+          case .selection(let range) = selection.indices,
+          let lower = normalizedStringIndex(range.lowerBound, in: text) else {
+        return nil
+    }
+    let upper: String.Index
+    if range.upperBound == range.lowerBound {
+        upper = lower
+    } else if let normalizedUpper = normalizedStringIndex(range.upperBound, in: text),
+              lower <= normalizedUpper {
+        upper = normalizedUpper
+    } else {
+        return nil
+    }
+    return NSRange(lower..<upper, in: text)
+}
+
+/// TextKit 1 (`NSLayoutManager`) を使うプロンプト入力欄。
+/// SwiftUI の `TextField(axis: .vertical)` は内部で TextKit 2 を使うため、macOS 26 で複数行になると
+/// 各行を均等幅に縮めて右側に不自然な余白を作る。TextKit 1 の `NSTextView` を使うことで、
+/// 単語境界と禁則処理を守りつつ右端まで自然に埋めて折り返す。
+private struct ComposerTextView: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var selection: TextSelection?
+    var isFocused: FocusState<Bool>.Binding
+    let accessibilityLabel: String
+    let minLines: Int
+    let maxLines: Int
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.widthTracksTextView = true
+        textContainer.lineFragmentPadding = 0
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+
+        let font = NSFont.preferredFont(forTextStyle: .title2)
+        let initialLineHeight = ceil(layoutManager.defaultLineHeight(for: font))
+        let textView = ComposerNSTextView(
+            frame: NSRect(x: 0, y: 0, width: 1, height: initialLineHeight),
+            textContainer: textContainer
+        )
+        textView.font = font
+        textView.textColor = .labelColor
+        textView.drawsBackground = false
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isHorizontallyResizable = false
+        textView.isVerticallyResizable = true
+        textView.minSize = NSSize(width: 0, height: initialLineHeight)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.autoresizingMask = [.width]
+        textView.textContainerInset = .zero
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.unregisterDraggedTypes()
+        textView.setAccessibilityLabel(accessibilityLabel)
+        textView.delegate = context.coordinator
+        textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
+            coordinator?.handleFocusChange(focused)
+        }
+        textView.string = text
+
+        let scrollView = ComposerScrollView()
+        scrollView.documentView = textView
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        guard let textView = scrollView.documentView as? ComposerNSTextView else { return }
+
+        if textView.accessibilityLabel() != accessibilityLabel {
+            textView.setAccessibilityLabel(accessibilityLabel)
+        }
+
+        let font = NSFont.preferredFont(forTextStyle: .title2)
+        if textView.font != font {
+            textView.font = font
+            coordinator.lastReportedHeight = nil
+            scrollView.invalidateIntrinsicContentSize()
+        }
+
+        if !textView.hasMarkedText() {
+            coordinator.isApplyingExternalUpdate = true
+            defer { coordinator.isApplyingExternalUpdate = false }
+            if textView.string != text {
+                textView.string = text
+                coordinator.lastReportedHeight = nil
+                scrollView.invalidateIntrinsicContentSize()
+            }
+            if let targetRange = composerNSRange(from: selection, in: textView.string),
+               textView.selectedRange() != targetRange {
+                textView.setSelectedRange(targetRange)
+                textView.scrollRangeToVisible(targetRange)
+            }
+        }
+
+        if isFocused.wrappedValue,
+           let window = textView.window,
+           window.firstResponder !== textView,
+           !coordinator.pendingFocusRequest {
+            coordinator.pendingFocusRequest = true
+            DispatchQueue.main.async {
+                coordinator.pendingFocusRequest = false
+                guard coordinator.parent.isFocused.wrappedValue,
+                      let window = textView.window,
+                      window.firstResponder !== textView else {
+                    return
+                }
+                window.makeFirstResponder(textView)
+            }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView scrollView: NSScrollView, context: Context) -> CGSize? {
+        guard let textView = scrollView.documentView as? NSTextView,
+              let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer else {
+            return nil
+        }
+        let font = textView.font ?? NSFont.preferredFont(forTextStyle: .title2)
+        let lineHeight = layoutManager.defaultLineHeight(for: font)
+        let proposedWidth = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let targetWidth = proposedWidth ?? scrollView.contentSize.width
+        guard targetWidth > 0 else {
+            let minHeight = composerTextViewHeight(usedHeight: 0, lineHeight: lineHeight, minLines: minLines, maxLines: maxLines)
+            return CGSize(width: 1, height: minHeight)
+        }
+
+        let previousSize = textContainer.containerSize
+        if abs(previousSize.width - targetWidth) > 0.01 || previousSize.height != .greatestFiniteMagnitude {
+            textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let usedHeight = layoutManager.usedRect(for: textContainer).height
+        if abs(textContainer.containerSize.width - previousSize.width) > 0.01
+            || textContainer.containerSize.height != previousSize.height {
+            textContainer.containerSize = previousSize
+        }
+
+        let height = composerTextViewHeight(
+            usedHeight: usedHeight,
+            lineHeight: lineHeight,
+            minLines: minLines,
+            maxLines: maxLines
+        )
+        context.coordinator.lastReportedHeight = height
+        return CGSize(width: targetWidth, height: height)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ComposerTextView
+        var pendingFocusRequest = false
+        var isApplyingExternalUpdate = false
+        var lastReportedHeight: CGFloat?
+
+        init(parent: ComposerTextView) {
+            self.parent = parent
+        }
+
+        func handleFocusChange(_ focused: Bool) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.parent.isFocused.wrappedValue != focused {
+                    self.parent.isFocused.wrappedValue = focused
+                }
+            }
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            let currentText = textView.string
+            if parent.text != currentText {
+                parent.text = currentText
+            }
+            if !textView.hasMarkedText() {
+                let nextSelection = composerTextSelection(from: textView.selectedRange(), in: currentText)
+                if parent.selection != nextSelection {
+                    parent.selection = nextSelection
+                }
+            }
+            if let layoutManager = textView.layoutManager,
+               let textContainer = textView.textContainer {
+                layoutManager.ensureLayout(for: textContainer)
+                let usedHeight = layoutManager.usedRect(for: textContainer).height
+                let font = textView.font ?? NSFont.preferredFont(forTextStyle: .title2)
+                let nextHeight = composerTextViewHeight(
+                    usedHeight: usedHeight,
+                    lineHeight: layoutManager.defaultLineHeight(for: font),
+                    minLines: parent.minLines,
+                    maxLines: parent.maxLines
+                )
+                if lastReportedHeight != nextHeight {
+                    lastReportedHeight = nextHeight
+                    textView.enclosingScrollView?.invalidateIntrinsicContentSize()
+                }
+            }
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isApplyingExternalUpdate,
+                  let textView = notification.object as? NSTextView,
+                  !textView.hasMarkedText() else { return }
+            let nextSelection = composerTextSelection(from: textView.selectedRange(), in: textView.string)
+            if parent.selection != nextSelection {
+                parent.selection = nextSelection
+            }
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard commandSelector == #selector(NSResponder.insertNewline(_:)),
+                  !textView.hasMarkedText() else {
+                return false
+            }
+            let modifiers = NSApp.currentEvent?.modifierFlags.intersection([.shift, .option, .control, .command]) ?? []
+            if modifiers.isEmpty {
+                parent.onSubmit()
+                return true
+            }
+            textView.insertNewlineIgnoringFieldEditor(nil)
+            return true
+        }
+    }
+}
+
+private final class ComposerScrollView: NSScrollView {
+    override func layout() {
+        super.layout()
+        guard let textView = documentView as? NSTextView else { return }
+        let width = contentSize.width
+        let minHeight = contentSize.height
+        if width > 0, abs(textView.frame.width - width) > 0.01 {
+            textView.frame.size.width = width
+        }
+        if minHeight > 0, abs(textView.minSize.height - minHeight) > 0.01 {
+            textView.minSize = NSSize(width: 0, height: minHeight)
+        }
+        if minHeight > 0, textView.frame.height < minHeight {
+            textView.frame.size.height = minHeight
+        }
+    }
+}
+
+private final class ComposerNSTextView: NSTextView {
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let result = super.becomeFirstResponder()
+        if result {
+            onFocusChange?(true)
+        }
+        return result
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let result = super.resignFirstResponder()
+        if result {
+            onFocusChange?(false)
+        }
+        return result
     }
 }
 
@@ -703,4 +976,31 @@ private struct ComposerImageThumbnailView: View {
         )
     }
     .frame(width: 680, height: 140)
+}
+
+#Preview("Composer Multiline Wrapping") {
+    @Previewable @FocusState var isFocused: Bool
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.27",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    store.composerText = "これ、なんでこんな中途半端な場所で改行してるんだろう？プロンプトのテキスト入力ボックスでも同様に、まだ右に隙間があるのに改行するケースがある気がする。原因わかる？問題再現して修正してください。"
+
+    return VStack(spacing: 0) {
+        Spacer()
+        ComposerAreaView(
+            store: store,
+            workspacePath: "/tmp/demo-workspace",
+            isRunning: false,
+            errorMessage: nil,
+            replySuggestionSource: nil,
+            isFocused: $isFocused
+        )
+    }
+    .font(.title2)
+    .frame(width: 780, height: 180)
+    .preferredColorScheme(.dark)
 }

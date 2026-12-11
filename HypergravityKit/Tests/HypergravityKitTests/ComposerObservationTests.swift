@@ -82,6 +82,223 @@ struct ComposerObservationTests {
         #expect(store.filteredSlashCommands.map(\.name) == ["compact"])
     }
 
+    @Test func composerTextViewHeightClampsBetweenMinAndMaxLines() {
+        #expect(composerTextViewHeight(usedHeight: 0, lineHeight: 20, minLines: 1, maxLines: 8) == 20)
+        #expect(composerTextViewHeight(usedHeight: 12.2, lineHeight: 20, minLines: 1, maxLines: 8) == 20)
+        #expect(composerTextViewHeight(usedHeight: 60.4, lineHeight: 20, minLines: 1, maxLines: 8) == 61)
+        #expect(composerTextViewHeight(usedHeight: 240, lineHeight: 20, minLines: 1, maxLines: 8) == 160)
+    }
+
+    @Test func composerSelectionRoundTripsUTF16RangesIncludingEmoji() {
+        let text = "こんにちは🚀世界"
+        let rocketEndUTF16 = (text as NSString).range(of: "世界").location
+        let range = NSRange(location: rocketEndUTF16, length: 2)
+
+        let selection = composerTextSelection(from: range, in: text)
+        #expect(selection != nil)
+        #expect(composerNSRange(from: selection, in: text) == range)
+
+        #expect(composerTextSelection(from: NSRange(location: NSNotFound, length: 0), in: text) == nil)
+        #expect(composerTextSelection(from: NSRange(location: 999, length: 1), in: text) == nil)
+        #expect(composerNSRange(from: nil, in: text) == nil)
+    }
+
+    @Test func composerNSRangeHandlesStaleAndCrossEncodingSelectionsWithoutCrashing() {
+        // 送信直後など: text が空になった瞬間に、直前の非空文字列由来の selection が残っているケース
+        let previousText = "こんにちは世界"
+        let staleEndSelection = TextSelection(insertionPoint: previousText.endIndex)
+        #expect(composerNSRange(from: staleEndSelection, in: "") == nil)
+
+        // 古い長い文字列（UTF-16 bridged NSString）の selection が短い文字列へ渡されるケース
+        let olderNSText = NSString(string: "あいうえおかきくけこ") as String
+        let staleNSSelection = TextSelection(insertionPoint: olderNSText.endIndex)
+        #expect(composerNSRange(from: staleNSSelection, in: "") == nil)
+        #expect(composerNSRange(from: staleNSSelection, in: "あいう") == nil)
+        #expect(composerNSRange(from: staleNSSelection, in: NSString(string: "あいう") as String) == nil)
+
+        // ネイティブ UTF-8 文字列由来の selection（返信サジェスト・ファイルメンション挿入等）を
+        // NSTextView.string（UTF-16 bridged NSString）へ適用するケース
+        let nativeJP = "こんにちは🚀世界"
+        let bridgedJP = NSString(string: nativeJP) as String
+        let nativeEndSelection = TextSelection(insertionPoint: nativeJP.endIndex)
+        #expect(
+            composerNSRange(from: nativeEndSelection, in: bridgedJP)
+                == NSRange(location: bridgedJP.utf16.count, length: 0)
+        )
+
+        let nativeRangeStart = nativeJP.index(nativeJP.startIndex, offsetBy: 5) // "🚀" の先頭
+        let nativeRangeSelection = TextSelection(range: nativeRangeStart..<nativeJP.endIndex)
+        let expectedRange = (nativeJP as NSString).range(of: "🚀世界")
+        #expect(composerNSRange(from: nativeRangeSelection, in: bridgedJP) == expectedRange)
+
+        // 逆方向: UTF-16 bridged NSString 由来の selection をネイティブ UTF-8 文字列へ適用するケース
+        let bridgedRange = Range(expectedRange, in: bridgedJP)!
+        let bridgedSelection = TextSelection(range: bridgedRange)
+        #expect(composerNSRange(from: bridgedSelection, in: nativeJP) == expectedRange)
+    }
+
+    @MainActor
+    @Test func composerAreaViewClearingTextAfterSelectionDoesNotCrash() throws {
+        struct HostWrapper: View {
+            @Bindable var store: HypergravityStore
+            @FocusState var isFocused: Bool
+
+            var body: some View {
+                ComposerAreaView(
+                    store: store,
+                    workspacePath: "/tmp/test-workspace",
+                    isRunning: false,
+                    errorMessage: nil,
+                    replySuggestionSource: nil,
+                    isFocused: $isFocused
+                )
+                .font(.title2)
+                .frame(width: 680)
+            }
+        }
+
+        let defaults = UserDefaults(suiteName: "HypergravityComposerClear.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.27",
+            promptCapabilities: ACPPromptCapabilities(image: true)
+        )
+        store.composerText = "こんにちは🚀世界"
+
+        let hosting = NSHostingView(rootView: HostWrapper(store: store))
+        hosting.frame = NSRect(origin: .zero, size: CGSize(width: 680, height: 120))
+        let window = NSWindow(
+            contentRect: hosting.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+
+        func findTextView(in view: NSView) -> NSTextView? {
+            if let tv = view as? NSTextView { return tv }
+            for sub in view.subviews {
+                if let found = findTextView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        let textView = try #require(findTextView(in: hosting))
+        // ユーザーがテキスト末尾にキャレットを動かして選択状態を更新した状況を再現
+        let endRange = NSRange(location: (textView.string as NSString).length, length: 0)
+        textView.setSelectedRange(endRange)
+        NotificationCenter.default.post(
+            name: NSTextView.didChangeSelectionNotification,
+            object: textView
+        )
+
+        // プロンプト送信時と同様に store.composerText を空にして即時再レイアウトしてもクラッシュしないこと
+        store.composerText = ""
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        #expect(textView.string == "")
+    }
+
+    @MainActor
+    @Test func composerAreaViewUsesTextKit1AndFillsAvailableWidth() throws {
+        struct HostWrapper: View {
+            @Bindable var store: HypergravityStore
+            @FocusState var isFocused: Bool
+
+            var body: some View {
+                VStack(spacing: 12) {
+                    TimelineItemView(
+                        item: .agentThought(
+                            id: "t1",
+                            text: """
+                            **パフォーマンスと視覚品質の測定**
+
+                            リリースビルドを準備し、二段階評価を実施しています。まず、空白行やレイアウトの欠陥がゼロであることを視覚的に確認するために、複数のスクロールスクリーンショットを撮ります。同時に、xctrace を利用してパフォーマンス指標をプロファイルし、現実的なユーザー操作条件下でスムーズなレンダリングを実現します。
+                            """,
+                            timestamp: Date()
+                        ),
+                        thoughtTranslationStrategy: .highFidelity
+                    )
+                    .padding(.horizontal, 16)
+
+                    ComposerAreaView(
+                        store: store,
+                        workspacePath: "/tmp/test-workspace",
+                        isRunning: false,
+                        errorMessage: nil,
+                        replySuggestionSource: nil,
+                        isFocused: $isFocused
+                    )
+                }
+                .font(.title2)
+                .frame(width: 820)
+                .padding(.vertical, 12)
+                .background(Color(white: 0.12))
+                .preferredColorScheme(.dark)
+            }
+        }
+
+        let defaults = UserDefaults(suiteName: "HypergravityComposerLayout.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.27",
+            promptCapabilities: ACPPromptCapabilities(image: true)
+        )
+        store.composerText = "これ、なんでこんな中途半端な場所で改行してるんだろう？プロンプトのテキスト入力ボックスでも同様に、まだ右に隙間があるのに改行するケースがある気がする。原因わかる？問題再現して修正してください。"
+
+        let hosting = NSHostingView(rootView: HostWrapper(store: store))
+        let fitting = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: CGSize(width: 820, height: max(fitting.height, 260)))
+        let window = NSWindow(
+            contentRect: hosting.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+
+        func collectTextViews(in view: NSView) -> [NSTextView] {
+            var result: [NSTextView] = []
+            if let tv = view as? NSTextView {
+                result.append(tv)
+            }
+            for sub in view.subviews {
+                result.append(contentsOf: collectTextViews(in: sub))
+            }
+            return result
+        }
+
+        let textViews = collectTextViews(in: hosting)
+        #expect(textViews.count == 2)
+
+        for tv in textViews {
+            let layoutManager = try #require(tv.layoutManager)
+            let textContainer = try #require(tv.textContainer)
+            layoutManager.ensureLayout(for: textContainer)
+            let containerWidth = textContainer.containerSize.width
+            #expect(containerWidth > 500)
+
+            var lineWidths: [CGFloat] = []
+            layoutManager.enumerateLineFragments(
+                forGlyphRange: NSRange(location: 0, length: layoutManager.numberOfGlyphs)
+            ) { _, usedRect, _, _, _ in
+                if usedRect.width > 1 {
+                    lineWidths.append(usedRect.width)
+                }
+            }
+            // 複数行段落の非最終行が右端付近（85% 以上）まで埋まっていること
+            let maxLineWidth = try #require(lineWidths.max())
+            #expect(maxLineWidth > containerWidth * 0.85)
+        }
+    }
+
     @MainActor
     @Test func updatingSiblingNSTextViewPreservesComposerMarkedTextAndCaret() async throws {
         let app = NSApplication.shared
@@ -120,11 +337,10 @@ struct ComposerObservationTests {
 
         try await Task.sleep(for: .milliseconds(150))
 
-        let textField = try #require(findEditableTextField(in: hostingView))
-        _ = window.makeFirstResponder(textField)
+        let composerTextView = try #require(findEditableTextView(in: hostingView))
+        _ = window.makeFirstResponder(composerTextView)
         try await Task.sleep(for: .milliseconds(50))
 
-        let composerTextView = try #require(window.firstResponder as? NSTextView)
         composerTextView.insertText("どうかな？これはテストです。", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await Task.sleep(for: .milliseconds(50))
 
@@ -153,20 +369,6 @@ struct ComposerObservationTests {
         #expect(composerTextView.hasMarkedText(), "Empty sibling NSTextView update committed composer marked text")
         #expect(composerTextView.markedRange() == NSRange(location: 14, length: 14))
         #expect(composerTextView.selectedRange() == NSRange(location: 28, length: 0))
-    }
-
-    @Test func composerCursorIndexConvertsUTF16OffsetsSafely() {
-        let text = "あ😀@foo"
-        // UTF-16: "あ"(1) + "😀"(2) + "@"(1) + "f"(1) + "o"(1) + "o"(1) = 7
-        #expect(composerCursorIndex(in: text, utf16Offset: nil) == nil)
-        #expect(composerCursorIndex(in: text, utf16Offset: -1) == nil)
-        #expect(composerCursorIndex(in: text, utf16Offset: 8) == nil)
-        #expect(composerCursorIndex(in: text, utf16Offset: 0) == text.startIndex)
-        #expect(composerCursorIndex(in: text, utf16Offset: 7) == text.endIndex)
-        // サロゲートペアの途中（オフセット 2）は文字境界ではないため nil
-        #expect(composerCursorIndex(in: text, utf16Offset: 2) == nil)
-        let atIndex = composerCursorIndex(in: text, utf16Offset: 3)
-        #expect(atIndex.map { text[$0] } == "@")
     }
 }
 
@@ -198,12 +400,12 @@ private struct SiblingTextViewBox: NSViewRepresentable {
 }
 
 @MainActor
-private func findEditableTextField(in view: NSView) -> NSTextField? {
-    if let textField = view as? NSTextField, textField.isEditable {
-        return textField
+private func findEditableTextView(in view: NSView) -> NSTextView? {
+    if let textView = view as? NSTextView, textView.isEditable {
+        return textView
     }
     for subview in view.subviews {
-        if let found = findEditableTextField(in: subview) {
+        if let found = findEditableTextView(in: subview) {
             return found
         }
     }

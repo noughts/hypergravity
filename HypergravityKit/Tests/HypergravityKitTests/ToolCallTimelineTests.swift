@@ -261,6 +261,31 @@ struct ToolCallTimelineTests {
         #expect(coordinator.configuration?.version == 1)
     }
 
+    @Test @MainActor func thoughtTranslationCacheEntryIsolatesUpdatesAndCachesRenderedText() {
+        let cache = ThoughtTranslationCache()
+        let japanese = Locale.Language(identifier: "ja-JP")
+        let entryA = cache.entry(for: "Hello **world**", strategy: .highFidelity, target: japanese)
+
+        nonisolated(unsafe) var didInvalidateEntryA = false
+        withObservationTracking {
+            _ = entryA.hasTranslations
+            _ = entryA.renderedText(showsOriginal: false)
+        } onChange: {
+            didInvalidateEntryA = true
+        }
+
+        // 別ブロックの翻訳を保存しても entryA の監視は無効化されない
+        cache.store(["Other": AttributedString("別ブロック")], for: "Other", strategy: .highFidelity, target: japanese)
+        #expect(!didInvalidateEntryA)
+
+        // entryA 自身の翻訳を保存すると無効化され、訳文と原文を切り替えられる
+        cache.store(["Hello **world**": AttributedString("こんにちは世界")], for: "Hello **world**", strategy: .highFidelity, target: japanese)
+        #expect(didInvalidateEntryA)
+        #expect(entryA.hasTranslations)
+        #expect(String(entryA.renderedText(showsOriginal: false).characters) == "こんにちは世界")
+        #expect(String(entryA.renderedText(showsOriginal: true).characters) == "Hello world")
+    }
+
     @Test func nextTranslationConfigurationInvalidatesMatchingKeyAndResetsOnChange() {
         let english = Locale.Language(identifier: "en-US")
         let french = Locale.Language(identifier: "fr-FR")
