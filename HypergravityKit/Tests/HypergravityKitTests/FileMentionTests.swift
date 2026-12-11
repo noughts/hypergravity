@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import HypergravityKit
@@ -177,5 +178,64 @@ struct FileMentionTests {
 
         let files = await listWorkspaceFiles(in: tempDir.path)
         #expect(files == ["notes.md"])
+    }
+
+    @Test func fileMentionPickerKeyActionHandlesArrowKeysWithSystemModifierFlags() {
+        // macOS の矢印キーは常に .numericPad と .function が付与される
+        let arrowFlags: NSEvent.ModifierFlags = [.numericPad, .function]
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 125, charactersIgnoringModifiers: nil, modifierFlags: arrowFlags)
+                == .moveDown
+        )
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 126, charactersIgnoringModifiers: nil, modifierFlags: arrowFlags)
+                == .moveUp
+        )
+
+        // Caps Lock 有効時やテンキー Enter (.numericPad) でも動作する
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 125, charactersIgnoringModifiers: nil, modifierFlags: [arrowFlags, .capsLock])
+                == .moveDown
+        )
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 76, charactersIgnoringModifiers: "\r", modifierFlags: .numericPad)
+                == .confirm
+        )
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 36, charactersIgnoringModifiers: "\r", modifierFlags: [])
+                == .confirm
+        )
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 48, charactersIgnoringModifiers: "\t", modifierFlags: [])
+                == .confirm
+        )
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 53, charactersIgnoringModifiers: nil, modifierFlags: [])
+                == .dismiss
+        )
+
+        // Control+N / Control+P
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 45, charactersIgnoringModifiers: "n", modifierFlags: .control)
+                == .moveDown
+        )
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 35, charactersIgnoringModifiers: "p", modifierFlags: [.control, .capsLock])
+                == .moveUp
+        )
+
+        // Shift / Option / Command を伴う矢印キーはピッカー操作として奪わない
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 125, charactersIgnoringModifiers: nil, modifierFlags: [arrowFlags, .shift])
+                == nil
+        )
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 126, charactersIgnoringModifiers: nil, modifierFlags: [arrowFlags, .command])
+                == nil
+        )
+        #expect(
+            fileMentionPickerKeyAction(keyCode: 125, charactersIgnoringModifiers: nil, modifierFlags: [arrowFlags, .option])
+                == nil
+        )
     }
 }

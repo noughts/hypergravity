@@ -1241,7 +1241,7 @@ private struct ComposerAreaView: View {
     private func installPasteMonitor() {
         removePasteMonitor()
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
             guard isFocused.wrappedValue else {
                 return event
             }
@@ -1250,33 +1250,34 @@ private struct ComposerAreaView: View {
                 return event
             }
 
-            let keyChar = event.charactersIgnoringModifiers?.lowercased()
-            let isEscape = flags.isEmpty && event.keyCode == 53
-            let isMoveDown = (flags.isEmpty && event.keyCode == 125) || (flags == .control && keyChar == "n")
-            let isMoveUp = (flags.isEmpty && event.keyCode == 126) || (flags == .control && keyChar == "p")
-            let isConfirm = flags.isEmpty && (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 48)
-
-            if isEscape || isMoveDown || isMoveUp || isConfirm {
-                let mention = currentActiveMention
-                if let mention, !isMentionDismissed(mention) {
-                    if isEscape && (!mentionCandidates.isEmpty || isLoadingWorkspaceFiles) {
-                        dismissedMentionStartOffset = store.composerText.distance(
-                            from: store.composerText.startIndex,
-                            to: mention.range.lowerBound
-                        )
-                        return nil
-                    }
-                    if !mentionCandidates.isEmpty {
-                        let clampedIndex = min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
-                        if isMoveDown {
-                            selectedMentionIndex = (clampedIndex + 1) % mentionCandidates.count
-                        } else if isMoveUp {
-                            selectedMentionIndex = (clampedIndex - 1 + mentionCandidates.count) % mentionCandidates.count
-                        } else if isConfirm {
-                            selectFileMention(mentionCandidates[clampedIndex])
-                        }
-                        return nil
-                    }
+            if let action = fileMentionPickerKeyAction(
+                keyCode: event.keyCode,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                modifierFlags: event.modifierFlags
+            ),
+               let mention = currentActiveMention,
+               !isMentionDismissed(mention) {
+                let clampedIndex = mentionCandidates.isEmpty
+                    ? nil
+                    : min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
+                switch (action, clampedIndex) {
+                case (.dismiss, _) where !mentionCandidates.isEmpty || isLoadingWorkspaceFiles:
+                    dismissedMentionStartOffset = store.composerText.distance(
+                        from: store.composerText.startIndex,
+                        to: mention.range.lowerBound
+                    )
+                    return nil
+                case (.moveDown, let index?):
+                    selectedMentionIndex = (index + 1) % mentionCandidates.count
+                    return nil
+                case (.moveUp, let index?):
+                    selectedMentionIndex = (index - 1 + mentionCandidates.count) % mentionCandidates.count
+                    return nil
+                case (.confirm, let index?):
+                    selectFileMention(mentionCandidates[index])
+                    return nil
+                default:
+                    break
                 }
             }
 

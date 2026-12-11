@@ -1,4 +1,37 @@
+import AppKit
 import SwiftUI
+
+nonisolated enum FileMentionPickerKeyAction: Equatable, Sendable {
+    case moveDown
+    case moveUp
+    case confirm
+    case dismiss
+}
+
+/// キーイベントからファイルメンションピッカーの操作を判定する純粋関数。
+/// 矢印キーやテンキー Enter では `.numericPad` / `.function` が自動的に付与されるため、
+/// ユーザー修飾キー（Shift / Control / Option / Command）のみを評価する。
+nonisolated func fileMentionPickerKeyAction(
+    keyCode: UInt16,
+    charactersIgnoringModifiers: String?,
+    modifierFlags: NSEvent.ModifierFlags
+) -> FileMentionPickerKeyAction? {
+    let modifiers = modifierFlags.intersection([.shift, .control, .option, .command])
+    let keyChar = charactersIgnoringModifiers?.lowercased()
+    if modifiers.isEmpty && keyCode == 53 {
+        return .dismiss
+    }
+    if (modifiers.isEmpty && keyCode == 125) || (modifiers == .control && keyChar == "n") {
+        return .moveDown
+    }
+    if (modifiers.isEmpty && keyCode == 126) || (modifiers == .control && keyChar == "p") {
+        return .moveUp
+    }
+    if modifiers.isEmpty && (keyCode == 36 || keyCode == 76 || keyCode == 48) {
+        return .confirm
+    }
+    return nil
+}
 
 /// 入力欄の `@` メンション候補を表示するフローティングピッカー。
 struct FileMentionPickerView: View {
