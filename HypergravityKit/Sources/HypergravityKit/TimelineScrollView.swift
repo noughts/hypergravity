@@ -94,9 +94,10 @@ nonisolated struct TimelineScrollState: Equatable, Sendable {
 
     func shouldFollowContentHeightGrowth(
         from oldHeight: Double,
-        to newHeight: Double
+        to newHeight: Double,
+        widthChanged: Bool = false
     ) -> Bool {
-        isPinnedToBottom && oldHeight > 0 && newHeight > oldHeight + 0.5
+        !widthChanged && isPinnedToBottom && oldHeight > 0 && newHeight > oldHeight + 0.5
     }
 }
 
@@ -152,12 +153,16 @@ struct TimelineScrollView: View {
     var body: some View {
         let entries = groupTimelineItems(session.timeline, groupToolCalls: groupToolCalls)
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if session.timeline.isEmpty {
-                        emptyConversationPlaceholder(cwd: session.cwd)
-                    } else {
-                        ForEach(entries) { entry in
+            List {
+                if session.timeline.isEmpty {
+                    emptyConversationPlaceholder(cwd: session.cwd)
+                        .timelineListRow(top: 16, bottom: 16)
+                } else {
+                    let firstId = entries.first?.id
+                    let lastId = entries.last?.id
+                    ForEach(entries) { entry in
+                        let isLast = entry.id == lastId
+                        Group {
                             switch entry {
                             case .item(let item):
                                 TimelineItemView(
@@ -165,44 +170,53 @@ struct TimelineScrollView: View {
                                     thoughtTranslationStrategy: thoughtTranslationStrategy,
                                     cwd: session.cwd
                                 )
-                                .id(entry.id)
                             case .toolCallGroup(_, let toolCalls):
                                 ToolCallGroupView(toolCalls: toolCalls, cwd: session.cwd)
-                                    .id(entry.id)
                             }
                         }
-                    }
-
-                    if session.isRunning {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("Thinking...")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                            if let startedAt = thinkingStartedAt(for: session) {
-                                LiveDurationText(startDate: startedAt)
+                        .onGeometryChange(for: CGSize.self) { geometry in
+                            isLast ? geometry.size : .zero
+                        } action: { oldSize, newSize in
+                            guard isLast, oldSize != .zero, newSize != .zero else { return }
+                            let widthChanged = abs(newSize.width - oldSize.width) > 0.5
+                            if !tracker.isUserScrolling
+                                && tracker.state.shouldFollowContentHeightGrowth(
+                                    from: Double(oldSize.height),
+                                    to: Double(newSize.height),
+                                    widthChanged: widthChanged
+                                )
+                            {
+                                scheduleFollowScrollToBottom(using: proxy)
                             }
                         }
-                        .padding(.top, 4)
-                        .id("running-indicator")
+                        .id(entry.id)
+                        .timelineListRow(top: entry.id == firstId ? 16 : 6, bottom: 6)
                     }
+                }
 
-                    Color.clear
-                        .frame(height: 1)
-                        .id("bottom-anchor")
-                }
-                .padding(16)
-                .onGeometryChange(for: Double.self) { geometry in
-                    Double(geometry.size.height)
-                } action: { oldHeight, newHeight in
-                    if !tracker.isUserScrolling
-                        && tracker.state.shouldFollowContentHeightGrowth(from: oldHeight, to: newHeight)
-                    {
-                        scheduleFollowScrollToBottom(using: proxy)
+                if session.isRunning {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Thinking...")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                        if let startedAt = thinkingStartedAt(for: session) {
+                            LiveDurationText(startDate: startedAt)
+                        }
                     }
+                    .padding(.top, 4)
+                    .id("running-indicator")
+                    .timelineListRow(top: 6, bottom: 6)
                 }
+
+                Color.clear
+                    .frame(height: 1)
+                    .id("bottom-anchor")
+                    .timelineListRow(top: 0, bottom: 10)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .onScrollPhaseChange { oldPhase, newPhase, context in
                 let wasUserScrolling = oldPhase == .interacting || oldPhase == .decelerating
@@ -300,6 +314,14 @@ struct TimelineScrollView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 80)
+    }
+}
+
+private extension View {
+    func timelineListRow(top: CGFloat, bottom: CGFloat) -> some View {
+        listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: bottom, trailing: 16))
+            .listRowBackground(Color.clear)
     }
 }
 

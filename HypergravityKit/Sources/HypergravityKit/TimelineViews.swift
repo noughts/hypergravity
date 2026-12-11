@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import os
 import QuickLook
 import SwiftUI
 import Translation
@@ -278,26 +279,28 @@ private struct InlineMarkdownText: View {
 
     var body: some View {
         if containsInlineCode(attributed) {
-            InlineCodeTextView(
-                attributed: attributed,
-                textStyle: textStyle,
-                fontWeight: fontWeight,
-                lineSpacing: lineSpacing,
-                foregroundColor: foregroundColor,
-                alignment: alignment
-            )
-            // lineFragmentPadding 分の水平オフセットを相殺し、通常テキストと左端を揃える
-            .padding(.horizontal, -InlineCodeStyle.horizontalInset)
-            .alignmentGuide(.firstTextBaseline) { _ in
-                let font = inlineMarkdownNSFont(
+            let baselineOffset = InlineCodeStyle.verticalInset + ceil(
+                inlineMarkdownNSFont(
                     textStyle: textStyle,
                     weight: fontWeight,
                     isCode: false,
                     isBold: false,
                     isItalic: false
+                ).ascender
+            )
+            InlineCodeTextView(
+                content: .inline(
+                    attributed: attributed,
+                    textStyle: textStyle,
+                    fontWeight: fontWeight,
+                    lineSpacing: lineSpacing,
+                    foregroundColor: foregroundColor,
+                    alignment: alignment
                 )
-                return InlineCodeStyle.verticalInset + ceil(font.ascender)
-            }
+            )
+            // lineFragmentPadding 分の水平オフセットを相殺し、通常テキストと左端を揃える
+            .padding(.horizontal, -InlineCodeStyle.horizontalInset)
+            .alignmentGuide(.firstTextBaseline) { _ in baselineOffset }
         } else {
             Text(attributed)
                 .font(swiftUIFont)
@@ -356,12 +359,28 @@ private enum InlineCodeStyle {
 }
 
 private struct InlineCodeTextView: NSViewRepresentable {
-    let attributed: AttributedString
-    let textStyle: NSFont.TextStyle
-    let fontWeight: NSFont.Weight
-    let lineSpacing: CGFloat
-    let foregroundColor: NSColor
-    let alignment: NSTextAlignment
+    enum Content: Equatable {
+        case inline(
+            attributed: AttributedString,
+            textStyle: NSFont.TextStyle,
+            fontWeight: NSFont.Weight,
+            lineSpacing: CGFloat,
+            foregroundColor: NSColor,
+            alignment: NSTextAlignment
+        )
+        case markdownList(items: [MarkdownListItem], indentWidth: CGFloat)
+
+        var isLeadingAligned: Bool {
+            switch self {
+            case .inline(_, _, _, _, _, let alignment):
+                alignment == .natural || alignment == .left
+            case .markdownList:
+                true
+            }
+        }
+    }
+
+    let content: Content
 
     @Environment(\.openURL) private var openURL
 
@@ -374,11 +393,11 @@ private struct InlineCodeTextView: NSViewRepresentable {
         let layoutManager = InlineCodeLayoutManager()
         let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         textContainer.lineFragmentPadding = InlineCodeStyle.horizontalInset
-        textContainer.widthTracksTextView = true
+        textContainer.widthTracksTextView = false
         layoutManager.addTextContainer(textContainer)
         textStorage.addLayoutManager(layoutManager)
 
-        let textView = NSTextView(frame: .zero, textContainer: textContainer)
+        let textView = InlineCodeNSTextView(frame: .zero, textContainer: textContainer)
         textView.delegate = context.coordinator
         textView.isEditable = false
         textView.isSelectable = true
@@ -388,18 +407,20 @@ private struct InlineCodeTextView: NSViewRepresentable {
         textView.allowsUndo = false
         textView.usesFindPanel = false
         textView.isAutomaticLinkDetectionEnabled = false
+        textView.postsFrameChangedNotifications = false
+        textView.postsBoundsChangedNotifications = false
         textView.textContainerInset = NSSize(width: 0, height: InlineCodeStyle.verticalInset)
         textView.linkTextAttributes = [
             .foregroundColor: NSColor.linkColor,
             .cursor: NSCursor.pointingHand,
         ]
-        applyContent(to: textView)
+        applyContent(to: textView, coordinator: context.coordinator)
         return textView
     }
 
     func updateNSView(_ textView: NSTextView, context: Context) {
         context.coordinator.openURL = openURL
-        applyContent(to: textView)
+        applyContent(to: textView, coordinator: context.coordinator)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView textView: NSTextView, context: Context) -> CGSize? {
@@ -407,26 +428,112 @@ private struct InlineCodeTextView: NSViewRepresentable {
               let textContainer = textView.textContainer else {
             return nil
         }
-        let targetWidth = proposal.width.map { max($0, 1) } ?? .greatestFiniteMagnitude
-        textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
-        layoutManager.ensureLayout(for: textContainer)
-        let used = layoutManager.usedRect(for: textContainer)
-        let width = proposal.width ?? ceil(used.width + textContainer.lineFragmentPadding * 2)
-        let height = ceil(used.height + textView.textContainerInset.height * 2)
-        return CGSize(width: max(width, 1), height: max(height, 1))
+        let coordinator = context.coordinator
+        let verticalInset = textView.textContainerInset.height * 2
+
+        guard let rawWidth = proposal.width else {
+            if let unconstrained = coordinator.unconstrainedSize {
+                return unconstrained
+            }
+            let measured = measureSize(
+                width: .greatestFiniteMagnitude,
+                layoutManager: layoutManager,
+                textContainer: textContainer,
+                verticalInset: verticalInset
+            )
+            coordinator.unconstrainedSize = measured.size
+            return measured.size
+        }
+
+        let targetWidth = max(rawWidth, 1)
+        if let last = coordinator.lastMeasurement {
+            if abs(last.size.width - targetWidth) < 0.01 {
+                return last.size
+            }
+            // 左揃えテキストを幅 last.size.width で折り返したときの最長行幅が last.usedWidth なら、
+            // last.usedWidth <= targetWidth <= last.size.width の範囲では折り返し位置も高さも不変
+            if content.isLeadingAligned,
+               targetWidth <= last.size.width,
+               targetWidth >= last.usedWidth {
+                return CGSize(width: targetWidth, height: last.size.height)
+            }
+        }
+
+        // 1 行に収まるテキストは、提案幅が理想幅以上である限り折り返しが発生せず高さが不変
+        if let unconstrained = coordinator.unconstrainedSize,
+           targetWidth >= unconstrained.width {
+            let size = CGSize(width: targetWidth, height: unconstrained.height)
+            coordinator.lastMeasurement = (size: size, usedWidth: unconstrained.width)
+            return size
+        }
+
+        let measured = measureSize(
+            width: targetWidth,
+            layoutManager: layoutManager,
+            textContainer: textContainer,
+            verticalInset: verticalInset
+        )
+        let size = CGSize(width: targetWidth, height: measured.size.height)
+        coordinator.lastMeasurement = (size: size, usedWidth: measured.usedWidth)
+        if measured.isSingleLine && measured.usedWidth < targetWidth {
+            coordinator.unconstrainedSize = CGSize(width: max(measured.usedWidth, 1), height: measured.size.height)
+        }
+        return size
     }
 
-    private func applyContent(to textView: NSTextView) {
-        let rendered = makeInlineCodeNSAttributedString(
-            from: attributed,
-            textStyle: textStyle,
-            fontWeight: fontWeight,
-            lineSpacing: lineSpacing,
-            foregroundColor: foregroundColor,
-            alignment: alignment,
-            horizontalPadding: InlineCodeStyle.horizontalPadding,
-            outerSpacing: InlineCodeStyle.outerSpacing
-        )
+    private func measureSize(
+        width targetWidth: CGFloat,
+        layoutManager: NSLayoutManager,
+        textContainer: NSTextContainer,
+        verticalInset: CGFloat
+    ) -> (size: CGSize, usedWidth: CGFloat, isSingleLine: Bool) {
+        if abs(textContainer.containerSize.width - targetWidth) > 0.01
+            || textContainer.containerSize.height != .greatestFiniteMagnitude {
+            textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        let usedWidth = ceil(used.maxX + textContainer.lineFragmentPadding)
+        let measuredWidth = targetWidth.isFinite ? targetWidth : usedWidth
+        let measuredHeight = ceil(used.height + verticalInset)
+        let glyphCount = layoutManager.numberOfGlyphs
+        let isSingleLine: Bool
+        if glyphCount == 0 {
+            isSingleLine = true
+        } else {
+            var effectiveRange = NSRange()
+            _ = layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: &effectiveRange)
+            isSingleLine = NSMaxRange(effectiveRange) >= glyphCount
+        }
+        return (CGSize(width: max(measuredWidth, 1), height: max(measuredHeight, 1)), usedWidth, isSingleLine)
+    }
+
+    private func applyContent(to textView: NSTextView, coordinator: Coordinator) {
+        guard coordinator.lastContent != content else { return }
+        coordinator.lastContent = content
+        coordinator.invalidateSizeCache()
+
+        let rendered: NSAttributedString
+        switch content {
+        case .inline(let attributed, let textStyle, let fontWeight, let lineSpacing, let foregroundColor, let alignment):
+            rendered = makeInlineCodeNSAttributedString(
+                from: attributed,
+                textStyle: textStyle,
+                fontWeight: fontWeight,
+                lineSpacing: lineSpacing,
+                foregroundColor: foregroundColor,
+                alignment: alignment,
+                horizontalPadding: InlineCodeStyle.horizontalPadding,
+                outerSpacing: InlineCodeStyle.outerSpacing
+            )
+        case .markdownList(let items, let indentWidth):
+            rendered = makeMarkdownListNSAttributedString(
+                items: items,
+                indentWidth: indentWidth,
+                horizontalPadding: InlineCodeStyle.horizontalPadding,
+                outerSpacing: InlineCodeStyle.outerSpacing
+            )
+        }
         if textView.textStorage?.isEqual(to: rendered) != true {
             textView.textStorage?.setAttributedString(rendered)
             textView.invalidateIntrinsicContentSize()
@@ -435,9 +542,17 @@ private struct InlineCodeTextView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var openURL: OpenURLAction
+        var lastContent: Content?
+        var unconstrainedSize: CGSize?
+        var lastMeasurement: (size: CGSize, usedWidth: CGFloat)?
 
         init(openURL: OpenURLAction) {
             self.openURL = openURL
+        }
+
+        func invalidateSizeCache() {
+            unconstrainedSize = nil
+            lastMeasurement = nil
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -450,6 +565,17 @@ private struct InlineCodeTextView: NSViewRepresentable {
                 return true
             }
             return false
+        }
+    }
+}
+
+private final class InlineCodeNSTextView: NSTextView {
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if let textContainer,
+           newSize.width > 0,
+           abs(textContainer.containerSize.width - newSize.width) > 0.01 {
+            textContainer.containerSize = NSSize(width: newSize.width, height: .greatestFiniteMagnitude)
         }
     }
 }
@@ -527,37 +653,45 @@ private struct MarkdownListView: View {
     @ScaledMetric(relativeTo: .title3) private var indentWidth = 18.0
 
     var body: some View {
-        // 同じ深さで最も幅の広いマーカーに揃え、番号の桁数が違っても本文の開始位置をそろえる
-        let widestMarkers = Dictionary(items.map { ($0.depth, markerText(for: $0)) }) { $0.count >= $1.count ? $0 : $1 }
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    ZStack(alignment: .trailing) {
-                        Text(widestMarkers[item.depth] ?? "").hidden()
-                        Text(markerText(for: item))
+        // インラインコードを含むリストは 1 つの NSTextView に統合し、
+        // 項目ごとの NSTextView 乱立によるレイアウト負荷を防ぐ
+        if items.contains(where: { $0.text.contains("`") }) {
+            InlineCodeTextView(content: .markdownList(items: items, indentWidth: indentWidth))
+                .padding(.horizontal, -InlineCodeStyle.horizontalInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            // 同じ深さで最も幅の広いマーカーに揃え、番号の桁数が違っても本文の開始位置をそろえる
+            let widestMarkers = Dictionary(items.map { ($0.depth, markdownListMarkerText(for: $0)) }) { $0.count >= $1.count ? $0 : $1 }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        ZStack(alignment: .trailing) {
+                            Text(widestMarkers[item.depth] ?? "").hidden()
+                            Text(markdownListMarkerText(for: item))
+                        }
+                        .font(.title3)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        inlineMarkdownText(item.text, lineSpacing: 3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .font(.title3)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    inlineMarkdownText(item.text, lineSpacing: 3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, CGFloat(item.depth) * indentWidth)
                 }
-                .padding(.leading, CGFloat(item.depth) * indentWidth)
             }
         }
     }
+}
 
-    private func markerText(for item: MarkdownListItem) -> String {
-        switch item.marker {
-        case .ordered(let number): number
-        case .bullet:
-            switch item.depth % 3 {
-            case 0: "•"
-            case 1: "◦"
-            default: "▪"
-            }
+private nonisolated func markdownListMarkerText(for item: MarkdownListItem) -> String {
+    switch item.marker {
+    case .ordered(let number): number
+    case .bullet:
+        switch item.depth % 3 {
+        case 0: "•"
+        case 1: "◦"
+        default: "▪"
         }
     }
 }
@@ -2030,11 +2164,18 @@ nonisolated func makeInlineCodeNSAttributedString(
     foregroundColor: NSColor = .labelColor,
     alignment: NSTextAlignment = .natural,
     horizontalPadding: CGFloat = 4,
-    outerSpacing: CGFloat = 1.5
+    outerSpacing: CGFloat = 1.5,
+    paragraphStyle customParagraphStyle: NSParagraphStyle? = nil
 ) -> NSAttributedString {
-    let paragraphStyle = NSMutableParagraphStyle()
-    paragraphStyle.lineSpacing = lineSpacing
-    paragraphStyle.alignment = alignment
+    let paragraphStyle: NSParagraphStyle
+    if let customParagraphStyle {
+        paragraphStyle = customParagraphStyle
+    } else {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
+        style.alignment = alignment
+        paragraphStyle = style
+    }
 
     let result = NSMutableAttributedString()
     var codeRanges: [NSRange] = []
@@ -2114,13 +2255,123 @@ nonisolated func makeInlineCodeNSAttributedString(
     return result
 }
 
+/// 箇条書き／番号付きリスト全体を 1 つの `NSAttributedString` に組み立てる。
+/// ネストされたインデントとマーカー揃えを `NSParagraphStyle` で表現し、インラインコードの装飾も保つ。
+nonisolated func makeMarkdownListNSAttributedString(
+    items: [MarkdownListItem],
+    indentWidth: CGFloat = 18.0,
+    textStyle: NSFont.TextStyle = .title3,
+    lineSpacing: CGFloat = 3,
+    itemSpacing: CGFloat = 4,
+    markerSpacing: CGFloat = 6,
+    horizontalPadding: CGFloat = 4,
+    outerSpacing: CGFloat = 1.5
+) -> NSAttributedString {
+    guard !items.isEmpty else { return NSAttributedString() }
+
+    let markerFont = inlineMarkdownNSFont(
+        textStyle: textStyle,
+        weight: .regular,
+        isCode: false,
+        isBold: false,
+        isItalic: false,
+        monospacedDigits: true
+    )
+
+    // 同じ深さで最も幅の広いマーカーに合わせて本文開始位置を揃える
+    var widthByMarker: [String: CGFloat] = [:]
+    var maxMarkerWidthByDepth: [Int: CGFloat] = [:]
+    for item in items {
+        let marker = markdownListMarkerText(for: item)
+        let width: CGFloat
+        if let cached = widthByMarker[marker] {
+            width = cached
+        } else {
+            let measured = ceil((marker as NSString).size(withAttributes: [.font: markerFont]).width)
+            widthByMarker[marker] = measured
+            width = measured
+        }
+        maxMarkerWidthByDepth[item.depth] = max(maxMarkerWidthByDepth[item.depth] ?? 0, width)
+    }
+
+    let result = NSMutableAttributedString()
+    for (index, item) in items.enumerated() {
+        if index > 0 {
+            result.append(NSAttributedString(string: "\n"))
+        }
+        let leading = CGFloat(item.depth) * indentWidth
+        let markerColumnWidth = maxMarkerWidthByDepth[item.depth] ?? 0
+        let bodyIndent = leading + markerColumnWidth + markerSpacing
+
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineSpacing = lineSpacing
+        paragraphStyle.paragraphSpacing = index < items.count - 1 ? itemSpacing : 0
+        paragraphStyle.firstLineHeadIndent = leading
+        paragraphStyle.headIndent = bodyIndent
+        paragraphStyle.tabStops = [NSTextTab(textAlignment: .left, location: bodyIndent)]
+
+        let markerString = markdownListMarkerText(for: item) + "\t"
+        result.append(NSAttributedString(
+            string: markerString,
+            attributes: [
+                .font: markerFont,
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: paragraphStyle,
+            ]
+        ))
+
+        // 項目内の改行は Line Separator (U+2028) にし、同じぶら下げインデントと段落間余白を維持する
+        let normalizedBodyText = item.text.replacingOccurrences(of: "\n", with: "\u{2028}")
+        let bodyAttributed = inlineMarkdown(normalizedBodyText)
+        let bodyNS = makeInlineCodeNSAttributedString(
+            from: bodyAttributed,
+            textStyle: textStyle,
+            fontWeight: .regular,
+            lineSpacing: lineSpacing,
+            foregroundColor: .labelColor,
+            alignment: .natural,
+            horizontalPadding: horizontalPadding,
+            outerSpacing: outerSpacing,
+            paragraphStyle: paragraphStyle
+        )
+        if bodyNS.length > 0 {
+            result.append(bodyNS)
+        }
+    }
+
+    return result
+}
+
+private nonisolated struct InlineMarkdownFontKey: Hashable, Sendable {
+    let textStyleRaw: String
+    let weightRaw: CGFloat
+    let isCode: Bool
+    let isBold: Bool
+    let isItalic: Bool
+    let monospacedDigits: Bool
+}
+
+private nonisolated let inlineMarkdownFontCache = OSAllocatedUnfairLock<[InlineMarkdownFontKey: NSFont]>(initialState: [:])
+
 private nonisolated func inlineMarkdownNSFont(
     textStyle: NSFont.TextStyle,
     weight: NSFont.Weight,
     isCode: Bool,
     isBold: Bool,
-    isItalic: Bool
+    isItalic: Bool,
+    monospacedDigits: Bool = false
 ) -> NSFont {
+    let key = InlineMarkdownFontKey(
+        textStyleRaw: textStyle.rawValue,
+        weightRaw: weight.rawValue,
+        isCode: isCode,
+        isBold: isBold,
+        isItalic: isItalic,
+        monospacedDigits: monospacedDigits
+    )
+    if let cached = inlineMarkdownFontCache.withLock({ $0[key] }) {
+        return cached
+    }
     let effectiveStyle: NSFont.TextStyle = (isCode && textStyle == .title3) ? .body : textStyle
     let baseFont = NSFont.preferredFont(forTextStyle: effectiveStyle)
     var descriptor = baseFont.fontDescriptor
@@ -2140,7 +2391,17 @@ private nonisolated func inlineMarkdownNSFont(
             .traits: [NSFontDescriptor.TraitKey.weight: weight]
         ])
     }
-    return NSFont(descriptor: descriptor, size: 0) ?? NSFont.preferredFont(forTextStyle: effectiveStyle)
+    if monospacedDigits {
+        descriptor = descriptor.addingAttributes([
+            .featureSettings: [[
+                NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector,
+            ]]
+        ])
+    }
+    let font = NSFont(descriptor: descriptor, size: 0) ?? NSFont.preferredFont(forTextStyle: effectiveStyle)
+    inlineMarkdownFontCache.withLock { $0[key] = font }
+    return font
 }
 
 nonisolated enum TimelineLinkAction: Equatable, Sendable {
