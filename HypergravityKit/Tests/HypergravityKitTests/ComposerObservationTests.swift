@@ -298,4 +298,116 @@ struct ComposerObservationTests {
             #expect(maxLineWidth > containerWidth * 0.85)
         }
     }
+
+    @MainActor
+    @Test func updatingSiblingNSTextViewPreservesComposerMarkedTextAndCaret() async throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let defaults = UserDefaults(suiteName: "HypergravityIMETest.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.27",
+            promptCapabilities: ACPPromptCapabilities(image: true)
+        )
+
+        let siblingTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
+        siblingTextView.isEditable = false
+        siblingTextView.isSelectable = true
+        siblingTextView.textStorage?.setAttributedString(NSAttributedString(string: "初期テキスト"))
+
+        let rootView = IMEReproHostView(store: store, siblingTextView: siblingTextView)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.frame = NSRect(x: 0, y: 0, width: 680, height: 320)
+
+        let window = NSWindow(
+            contentRect: hostingView.frame,
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hostingView
+        window.orderBack(nil)
+        window.layoutIfNeeded()
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(150))
+
+        let composerTextView = try #require(findEditableTextView(in: hostingView))
+        _ = window.makeFirstResponder(composerTextView)
+        try await Task.sleep(for: .milliseconds(50))
+
+        composerTextView.insertText("どうかな？これはテストです。", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(50))
+
+        composerTextView.setMarkedText(
+            "はやくさいげんするといいけど",
+            selectedRange: NSRange(location: 14, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(composerTextView.hasMarkedText())
+        #expect(composerTextView.selectedRange() == NSRange(location: 28, length: 0))
+
+        // タイムライン側の NSTextView がストリーミングで更新された状況を再現
+        siblingTextView.textStorage?.setAttributedString(NSAttributedString(string: "エージェント応答チャンク1234567890"))
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(composerTextView.hasMarkedText(), "Sibling NSTextView update committed composer marked text")
+        #expect(composerTextView.markedRange() == NSRange(location: 14, length: 14))
+        #expect(composerTextView.selectedRange() == NSRange(location: 28, length: 0))
+
+        // タイムライン側の NSTextView が空になって選択位置が 0 になっても、コンポーザーの変換・キャレットは壊れない
+        siblingTextView.textStorage?.setAttributedString(NSAttributedString(string: ""))
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(composerTextView.hasMarkedText(), "Empty sibling NSTextView update committed composer marked text")
+        #expect(composerTextView.markedRange() == NSRange(location: 14, length: 14))
+        #expect(composerTextView.selectedRange() == NSRange(location: 28, length: 0))
+    }
+}
+
+private struct IMEReproHostView: View {
+    @Bindable var store: HypergravityStore
+    let siblingTextView: NSTextView
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SiblingTextViewBox(textView: siblingTextView)
+                .frame(height: 120)
+            ComposerAreaView(
+                store: store,
+                workspacePath: "/tmp/ime-workspace",
+                isRunning: true,
+                errorMessage: nil,
+                replySuggestionSource: nil,
+                isFocused: $isFocused
+            )
+        }
+    }
+}
+
+private struct SiblingTextViewBox: NSViewRepresentable {
+    let textView: NSTextView
+    func makeNSView(context: Context) -> NSTextView { textView }
+    func updateNSView(_ nsView: NSTextView, context: Context) {}
+}
+
+@MainActor
+private func findEditableTextView(in view: NSView) -> NSTextView? {
+    if let textView = view as? NSTextView, textView.isEditable {
+        return textView
+    }
+    for subview in view.subviews {
+        if let found = findEditableTextView(in: subview) {
+            return found
+        }
+    }
+    return nil
 }
