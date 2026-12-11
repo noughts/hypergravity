@@ -186,7 +186,6 @@ private struct AgentMessageView: View {
 private struct AgentMessageContentView: View {
     let text: String
 
-    @Environment(\.sessionTerminalManager) private var sessionTerminalManager
     @ScaledMetric(relativeTo: .title3) private var listIndentWidth = 18.0
 
     var body: some View {
@@ -199,45 +198,7 @@ private struct AgentMessageContentView: View {
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                 case .code(let language, let code):
-                    VStack(alignment: .leading, spacing: 0) {
-                        if !language.isEmpty {
-                            HStack(spacing: 8) {
-                                Text(language)
-                                    .font(.callout.monospaced())
-                                    .foregroundStyle(.secondary)
-                                Spacer(minLength: 8)
-                                if isExecutableShellLanguage(language),
-                                   code.contains(where: { !$0.isWhitespace }),
-                                   let sessionTerminalManager {
-                                    Button {
-                                        sessionTerminalManager.requestRun(command: code)
-                                    } label: {
-                                        Label("Run", systemImage: "play.fill")
-                                            .font(.caption.weight(.medium))
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .foregroundStyle(.secondary)
-                                    .help(LocalizedStringKey("Run in Terminal"))
-                                    .accessibilityLabel(Text("Run in Terminal"))
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.primary.opacity(0.05))
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            Text(code)
-                                .font(.system(.title3, design: .monospaced))
-                                .textSelection(.enabled)
-                                .padding(10)
-                        }
-                    }
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-                    )
+                    MarkdownCodeBlockView(language: language, code: code)
                 case .table(let table):
                     MarkdownTableView(table: table)
                 case .image(let alt, let url):
@@ -245,6 +206,89 @@ private struct AgentMessageContentView: View {
                 }
             }
         }
+    }
+}
+
+private struct MarkdownCodeBlockView: View {
+    let language: String
+    let code: String
+
+    @Environment(\.sessionTerminalManager) private var sessionTerminalManager
+    @State private var didCopy = false
+
+    private var hasNonWhitespaceContent: Bool {
+        code.contains(where: { !$0.isWhitespace })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !language.isEmpty || hasNonWhitespaceContent {
+                HStack(spacing: 12) {
+                    if !language.isEmpty {
+                        Text(language)
+                            .font(.callout.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if hasNonWhitespaceContent {
+                        if isExecutableShellLanguage(language),
+                           let sessionTerminalManager {
+                            Button {
+                                sessionTerminalManager.requestRun(command: code)
+                            } label: {
+                                Label("Run", systemImage: "play.fill")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help(LocalizedStringKey("Run in Terminal"))
+                            .accessibilityLabel(Text("Run in Terminal"))
+                        }
+                        Button {
+                            copyCodeToPasteboard()
+                        } label: {
+                            Label(
+                                LocalizedStringKey(didCopy ? "Copied" : "Copy"),
+                                systemImage: didCopy ? "checkmark" : "doc.on.doc"
+                            )
+                            .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(didCopy ? .green : .secondary)
+                        .help(LocalizedStringKey("Copy Code"))
+                        .accessibilityLabel(Text("Copy Code"))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.05))
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(.system(.title3, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(10)
+            }
+        }
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+        )
+        .task(id: didCopy) {
+            guard didCopy else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            didCopy = false
+        }
+    }
+
+    /// コードブロック内のテキストのみをクリップボードにコピーする（副作用: NSPasteboard 書き込み）。
+    private func copyCodeToPasteboard() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+        didCopy = true
     }
 }
 
@@ -3218,6 +3262,36 @@ private struct ToolCallImageThumbnailsPreview: View {
         .padding(20)
     }
     .frame(width: 560, height: 680)
+    .preferredColorScheme(.dark)
+}
+#Preview("Markdown Code Block Copy") {
+    ScrollView {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            AgentMessageView(
+                text: """
+                そのままコピーして使えるプロンプトです。
+
+                ```markdown
+                Hypergravity の Git worktree 作成機能を、リポジトリルートの `.worktreeinclude` に対応させてください。
+
+                ## 背景・目的
+                現在、Hypergravity で worktree を作成すると Git 管理下のファイルのみが展開されます。
+                ```
+
+                ```bash
+                git status
+                ```
+
+                ```
+                plain code block without language
+                ```
+                """,
+                timestamp: Date()
+            )
+        }
+        .padding(20)
+    }
+    .frame(width: 640, height: 480)
     .preferredColorScheme(.dark)
 }
 #endif
