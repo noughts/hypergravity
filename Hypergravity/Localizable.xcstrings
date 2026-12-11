@@ -739,6 +739,17 @@
         }
       }
     },
+    "Background Tasks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドタスク"
+          }
+        }
+      }
+    },
     "Backup" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1443,6 +1454,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このセッション用に独立した Git ワークツリーを作成"
+          }
+        }
+      }
+    },
+    "Cron" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cron"
+          }
+        }
+      }
+    },
+    "Daemon" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デーモン"
           }
         }
       }
@@ -2944,6 +2977,17 @@
         }
       }
     },
+    "Loading task log…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タスクのログを読み込み中…"
+          }
+        }
+      }
+    },
     "Local" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3390,6 +3434,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "変更されたファイルはありません"
+          }
+        }
+      }
+    },
+    "No log file for this task." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このタスクのログファイルはありません。"
           }
         }
       }
@@ -4540,6 +4595,17 @@
         }
       }
     },
+    "Running (%@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中 (%@)"
+          }
+        }
+      }
+    },
     "Running agy..." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4804,6 +4870,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "翻訳を表示"
+          }
+        }
+      }
+    },
+    "Showing latest log output" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最新のログ出力を表示中"
           }
         }
       }
@@ -5233,6 +5310,17 @@
         }
       }
     },
+    "Timer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タイマー"
+          }
+        }
+      }
+    },
     "Tokens per second" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5563,6 +5651,17 @@
         }
       }
     },
+    "Waiting for output…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出力を待機中…"
+          }
+        }
+      }
+    },
     "Waiting for subagent log…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5587,6 +5686,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "週間の上限"
+          }
+        }
+      }
+    },
+    "Workflow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークフロー"
           }
         }
       }
