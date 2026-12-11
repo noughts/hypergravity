@@ -71,30 +71,200 @@ nonisolated func applyingFileMention(
     return FileMentionReplacement(text: updated, cursorOffset: cursorOffset)
 }
 
-// MARK: - Pure Fuzzy Matching
+// MARK: - Precomputed Search Index
 
-/// ワークスペース内の相対パス一覧をクエリでファジー検索・スコア順に並べて返す。
-nonisolated func matchFileMentionCandidates(
-    query: String,
-    paths: [String],
-    limit: Int = 30
-) -> [FileMentionCandidate] {
-    guard limit > 0, !paths.isEmpty else { return [] }
+/// ワークスペースのファイル一覧から事前構築する検索用インデックス。
+/// パス分割・ASCII バイト列・境界ボーナス・文字ビットマスク・空クエリ用候補を事前計算し、
+/// キー入力ごとの検索コストを最小化する。
+nonisolated struct FileMentionIndex: Sendable {
+    static let empty = FileMentionIndex(paths: [])
 
-    let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmedQuery.isEmpty {
-        return paths
+    let id: UUID
+    let isEmpty: Bool
+
+    private let entries: [IndexedEntry]
+    private let lowerPathBytes: [UInt8]
+    private let bonusBytes: [UInt8]
+    private let defaultCandidates: [FileMentionCandidate]
+
+    private struct IndexedEntry: Sendable {
+        let relativePath: String
+        let pathLength: Int
+        let fileNameLength: Int
+        let pathOffset: Int
+        let fileNameByteOffset: Int
+        let pathCharMask: UInt64
+        let fileNameCharMask: UInt64
+        let isASCII: Bool
+    }
+
+    init(paths: [String], defaultLimit: Int = 64) {
+        self.id = UUID()
+        self.isEmpty = paths.isEmpty
+        guard !paths.isEmpty else {
+            self.entries = []
+            self.lowerPathBytes = []
+            self.bonusBytes = []
+            self.defaultCandidates = []
+            return
+        }
+
+        var entries: [IndexedEntry] = []
+        entries.reserveCapacity(paths.count)
+
+        var totalASCIIBytes = 0
+        for path in paths {
+            totalASCIIBytes += path.utf8.count
+        }
+        var lowerPathBytes: [UInt8] = []
+        lowerPathBytes.reserveCapacity(totalASCIIBytes)
+        var bonusBytes: [UInt8] = []
+        bonusBytes.reserveCapacity(totalASCIIBytes)
+
+        var depthBuckets: [[Int]] = []
+
+        for (index, path) in paths.enumerated() {
+            var isASCII = true
+            var depth = 0
+            var lastSlashByteOffset = -1
+            var bytePos = 0
+            for byte in path.utf8 {
+                if byte >= 0x80 {
+                    isASCII = false
+                } else if byte == 0x2F { // '/'
+                    depth += 1
+                    lastSlashByteOffset = bytePos
+                }
+                bytePos &+= 1
+            }
+
+            if depth >= depthBuckets.count {
+                depthBuckets.append(contentsOf: repeatElement([], count: depth - depthBuckets.count + 1))
+            }
+            depthBuckets[depth].append(index)
+
+            if isASCII {
+                let pathOffset = lowerPathBytes.count
+                let pathLength = bytePos
+                let fileNameByteOffset = lastSlashByteOffset >= 0 ? (lastSlashByteOffset + 1) : 0
+                let fileNameLength = pathLength - fileNameByteOffset
+
+                var pathMask: UInt64 = 0
+                var fileNameMask: UInt64 = 0
+                var prevByte: UInt8 = 0
+                var pos = 0
+
+                for byte in path.utf8 {
+                    let lower = asciiLowercase(byte)
+                    lowerPathBytes.append(lower)
+
+                    let bonus: UInt8
+                    if pos == 0 {
+                        bonus = 24
+                    } else if prevByte == 0x2F { // '/'
+                        bonus = 22
+                    } else if prevByte == 0x2D || prevByte == 0x5F || prevByte == 0x2E || prevByte == 0x20 {
+                        // '-', '_', '.', ' '
+                        bonus = 16
+                    } else if isASCIILowercase(prevByte) && isASCIIUppercase(byte) {
+                        bonus = 16
+                    } else {
+                        bonus = 0
+                    }
+                    bonusBytes.append(bonus)
+
+                    let bit = asciiCharBit(lower)
+                    pathMask |= bit
+                    if pos >= fileNameByteOffset {
+                        fileNameMask |= bit
+                    }
+
+                    prevByte = byte
+                    pos &+= 1
+                }
+
+                entries.append(
+                    IndexedEntry(
+                        relativePath: path,
+                        pathLength: pathLength,
+                        fileNameLength: fileNameLength,
+                        pathOffset: pathOffset,
+                        fileNameByteOffset: fileNameByteOffset,
+                        pathCharMask: pathMask,
+                        fileNameCharMask: fileNameMask,
+                        isASCII: true
+                    )
+                )
+            } else {
+                let (_, fileName) = splitRelativePath(path)
+                entries.append(
+                    IndexedEntry(
+                        relativePath: path,
+                        pathLength: path.count,
+                        fileNameLength: fileName.count,
+                        pathOffset: -1,
+                        fileNameByteOffset: 0,
+                        pathCharMask: 0,
+                        fileNameCharMask: 0,
+                        isASCII: false
+                    )
+                )
+            }
+        }
+
+        // 空クエリ表示用の上位候補を浅い階層から順に構築（全件ソートを回避）
+        var defaultCandidates: [FileMentionCandidate] = []
+        defaultCandidates.reserveCapacity(min(defaultLimit, entries.count))
+        for bucket in depthBuckets where !bucket.isEmpty {
+            let sortedIndices = bucket.sorted { lhs, rhs in
+                entries[lhs].relativePath.localizedStandardCompare(entries[rhs].relativePath) == .orderedAscending
+            }
+            for entryIndex in sortedIndices {
+                let path = entries[entryIndex].relativePath
+                let (dir, name) = splitRelativePath(path)
+                defaultCandidates.append(
+                    FileMentionCandidate(
+                        relativePath: path,
+                        fileName: name,
+                        directoryPath: dir,
+                        fileNameMatchedIndices: [],
+                        directoryMatchedIndices: [],
+                        score: 0
+                    )
+                )
+                if defaultCandidates.count >= defaultLimit {
+                    break
+                }
+            }
+            if defaultCandidates.count >= defaultLimit {
+                break
+            }
+        }
+
+        self.entries = entries
+        self.lowerPathBytes = lowerPathBytes
+        self.bonusBytes = bonusBytes
+        self.defaultCandidates = defaultCandidates
+    }
+
+    /// 空クエリ時のデフォルト候補を O(limit) で返す。
+    private func initialCandidates(limit: Int) -> [FileMentionCandidate] {
+        guard limit > 0, !entries.isEmpty else { return [] }
+        if limit <= defaultCandidates.count || entries.count <= defaultCandidates.count {
+            return Array(defaultCandidates.prefix(limit))
+        }
+        return entries
             .sorted { lhs, rhs in
-                let lhsDepth = lhs.count { $0 == "/" }
-                let rhsDepth = rhs.count { $0 == "/" }
+                let lhsDepth = lhs.relativePath.count { $0 == "/" }
+                let rhsDepth = rhs.relativePath.count { $0 == "/" }
                 if lhsDepth != rhsDepth { return lhsDepth < rhsDepth }
-                return lhs.localizedStandardCompare(rhs) == .orderedAscending
+                return lhs.relativePath.localizedStandardCompare(rhs.relativePath) == .orderedAscending
             }
             .prefix(limit)
-            .map { path in
-                let (dir, name) = splitRelativePath(path)
+            .map { entry in
+                let (dir, name) = splitRelativePath(entry.relativePath)
                 return FileMentionCandidate(
-                    relativePath: path,
+                    relativePath: entry.relativePath,
                     fileName: name,
                     directoryPath: dir,
                     fileNameMatchedIndices: [],
@@ -104,67 +274,475 @@ nonisolated func matchFileMentionCandidates(
             }
     }
 
-    let queryChars = Array(trimmedQuery.lowercased())
-    let queryHasSlash = queryChars.contains("/")
-    var candidates: [FileMentionCandidate] = []
-    candidates.reserveCapacity(min(paths.count, 64))
+    /// インデックスに対してクエリをファジー検索し、上位 `limit` 件をスコア順で返す。
+    func matchCandidates(query: String, limit: Int = 30) -> [FileMentionCandidate] {
+        guard limit > 0, !entries.isEmpty else { return [] }
 
-    for path in paths {
-        let (directoryPath, fileName) = splitRelativePath(path)
-
-        if !queryHasSlash, let nameMatch = bestFuzzyMatch(queryChars: queryChars, target: fileName) {
-            // ファイル名だけで一致する場合は高優先度
-            let score = nameMatch.score + 200 - min(path.count, 100) / 4
-            candidates.append(
-                FileMentionCandidate(
-                    relativePath: path,
-                    fileName: fileName,
-                    directoryPath: directoryPath,
-                    fileNameMatchedIndices: nameMatch.indices,
-                    directoryMatchedIndices: [],
-                    score: score
-                )
-            )
-            continue
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedQuery.isEmpty {
+            return initialCandidates(limit: limit)
         }
 
-        if let pathMatch = bestFuzzyMatch(queryChars: queryChars, target: path) {
-            let dirCount = directoryPath.count
-            let fileNameOffset = directoryPath.isEmpty ? 0 : dirCount + 1
-            var dirIndices: [Int] = []
-            var nameIndices: [Int] = []
-            for idx in pathMatch.indices {
-                if !directoryPath.isEmpty && idx < dirCount {
-                    dirIndices.append(idx)
-                } else if idx >= fileNameOffset {
-                    nameIndices.append(idx - fileNameOffset)
+        let isQueryASCII = trimmedQuery.utf8.allSatisfy { $0 < 0x80 }
+        let queryBytes: [UInt8]
+        let queryMask: UInt64
+        let queryHasSlash: Bool
+
+        if isQueryASCII {
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(trimmedQuery.utf8.count)
+            var mask: UInt64 = 0
+            var hasSlash = false
+            for byte in trimmedQuery.utf8 {
+                let lower = asciiLowercase(byte)
+                bytes.append(lower)
+                mask |= asciiCharBit(lower)
+                if lower == 0x2F { hasSlash = true }
+            }
+            queryBytes = bytes
+            queryMask = mask
+            queryHasSlash = hasSlash
+        } else {
+            queryBytes = []
+            queryMask = 0
+            queryHasSlash = trimmedQuery.contains("/")
+        }
+
+        var lazyQueryChars: [Character]?
+        func getQueryChars() -> [Character] {
+            if let existing = lazyQueryChars { return existing }
+            let chars = Array(trimmedQuery.lowercased())
+            lazyQueryChars = chars
+            return chars
+        }
+
+        struct RankedMatch {
+            let entryIndex: Int
+            let score: Int
+            let matchedFileNameOnly: Bool
+        }
+
+        var topMatches: [RankedMatch] = []
+        topMatches.reserveCapacity(min(limit, entries.count))
+
+        func isBetter(_ lhs: RankedMatch, than rhs: RankedMatch) -> Bool {
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            let lhsEntry = entries[lhs.entryIndex]
+            let rhsEntry = entries[rhs.entryIndex]
+            if lhsEntry.fileNameLength != rhsEntry.fileNameLength {
+                return lhsEntry.fileNameLength < rhsEntry.fileNameLength
+            }
+            if lhsEntry.pathLength != rhsEntry.pathLength {
+                return lhsEntry.pathLength < rhsEntry.pathLength
+            }
+            return lhsEntry.relativePath.localizedStandardCompare(rhsEntry.relativePath) == .orderedAscending
+        }
+
+        func insertTopMatch(_ candidate: RankedMatch) {
+            if topMatches.count == limit, let worst = topMatches.last {
+                if candidate.score < worst.score {
+                    return
+                }
+                if !isBetter(candidate, than: worst) {
+                    return
+                }
+                topMatches.removeLast()
+            }
+            var insertIdx = topMatches.count
+            while insertIdx > 0 && isBetter(candidate, than: topMatches[insertIdx - 1]) {
+                insertIdx -= 1
+            }
+            topMatches.insert(candidate, at: insertIdx)
+        }
+
+        // 再利用する DP 2行バッファ（ヒープアロケーションを全件スキャン通じて最小化）
+        var dpPrev = [Int](repeating: 0, count: 256)
+        var dpCurr = [Int](repeating: 0, count: 256)
+
+        let queryLen = isQueryASCII ? queryBytes.count : getQueryChars().count
+        let pathMaxPossibleScore = 44 + max(0, queryLen - 1) * 50
+
+        lowerPathBytes.withUnsafeBufferPointer { pathBuf in
+            bonusBytes.withUnsafeBufferPointer { bonusBuf in
+                queryBytes.withUnsafeBufferPointer { queryBuf in
+                    let pathBase = pathBuf.baseAddress
+                    let bonusBase = bonusBuf.baseAddress
+                    let queryBase = queryBuf.baseAddress
+
+                    // Pass 1: `!queryHasSlash` のときはファイル名一致を優先スキャン（+200 ボーナス）
+                    // ファイル名一致だけで上位 limit 件が埋まり、path 一致の理論上限スコアを上回れば Pass 2 を完全に省略できる。
+                    var pendingPathEntries: [Int] = []
+                    if !queryHasSlash {
+                        pendingPathEntries.reserveCapacity(entries.count)
+                        for entryIndex in entries.indices {
+                            let entry = entries[entryIndex]
+                            if isQueryASCII && entry.isASCII, let pathBase, let bonusBase, let queryBase {
+                                if (entry.pathCharMask & queryMask) != queryMask {
+                                    continue
+                                }
+                                if (entry.fileNameCharMask & queryMask) == queryMask,
+                                   let nameResult = bestASCIIFuzzyScore(
+                                       query: queryBase,
+                                       queryLength: queryLen,
+                                       target: pathBase.advanced(by: entry.pathOffset + entry.fileNameByteOffset),
+                                       bonus: bonusBase.advanced(by: entry.pathOffset + entry.fileNameByteOffset),
+                                       length: entry.fileNameLength,
+                                       dpPrev: &dpPrev,
+                                       dpCurr: &dpCurr
+                                   ) {
+                                    let score = nameResult.score + 200 - min(entry.pathLength, 100) / 4
+                                    insertTopMatch(
+                                        RankedMatch(
+                                            entryIndex: entryIndex,
+                                            score: score,
+                                            matchedFileNameOnly: true
+                                        )
+                                    )
+                                    continue
+                                }
+                                pendingPathEntries.append(entryIndex)
+                            } else {
+                                let queryChars = getQueryChars()
+                                let (_, fileName) = splitRelativePath(entry.relativePath)
+                                if let nameMatch = bestFuzzyMatch(queryChars: queryChars, target: fileName) {
+                                    let score = nameMatch.score + 200 - min(entry.pathLength, 100) / 4
+                                    insertTopMatch(
+                                        RankedMatch(
+                                            entryIndex: entryIndex,
+                                            score: score,
+                                            matchedFileNameOnly: true
+                                        )
+                                    )
+                                    continue
+                                }
+                                pendingPathEntries.append(entryIndex)
+                            }
+                        }
+                    }
+
+                    // Pass 2: フルパス一致（理論上限スコアが現在の最下位スコア未満なら完全スキップ）
+                    let shouldSkipPathPass = !queryHasSlash
+                        && topMatches.count == limit
+                        && (topMatches.last?.score ?? Int.min) > pathMaxPossibleScore
+
+                    if !shouldSkipPathPass {
+                        func scanPathEntries<S: Sequence>(_ indices: S) where S.Element == Int {
+                            for entryIndex in indices {
+                                let entry = entries[entryIndex]
+                                if isQueryASCII && entry.isASCII, let pathBase, let bonusBase, let queryBase {
+                                    if queryHasSlash && (entry.pathCharMask & queryMask) != queryMask {
+                                        continue
+                                    }
+                                    if let pathResult = bestASCIIFuzzyScore(
+                                           query: queryBase,
+                                           queryLength: queryLen,
+                                           target: pathBase.advanced(by: entry.pathOffset),
+                                           bonus: bonusBase.advanced(by: entry.pathOffset),
+                                           length: entry.pathLength,
+                                           dpPrev: &dpPrev,
+                                           dpCurr: &dpCurr
+                                       ) {
+                                        let hasFileNameMatch = pathResult.bestEndIdx >= entry.fileNameByteOffset
+                                        let score = pathResult.score + (hasFileNameMatch ? 20 : 0)
+                                        insertTopMatch(
+                                            RankedMatch(
+                                                entryIndex: entryIndex,
+                                                score: score,
+                                                matchedFileNameOnly: false
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    let queryChars = getQueryChars()
+                                    if let pathMatch = bestFuzzyMatch(queryChars: queryChars, target: entry.relativePath) {
+                                        let (dir, _) = splitRelativePath(entry.relativePath)
+                                        let fileNameOffset = dir.isEmpty ? 0 : dir.count + 1
+                                        let hasFileNameMatch = (pathMatch.indices.last ?? -1) >= fileNameOffset
+                                        let score = pathMatch.score + (hasFileNameMatch ? 20 : 0)
+                                        insertTopMatch(
+                                            RankedMatch(
+                                                entryIndex: entryIndex,
+                                                score: score,
+                                                matchedFileNameOnly: false
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if queryHasSlash {
+                            scanPathEntries(entries.indices)
+                        } else {
+                            scanPathEntries(pendingPathEntries)
+                        }
+                    }
                 }
             }
-            let score = pathMatch.score + (nameIndices.isEmpty ? 0 : 20)
+        }
+
+        // 上位 limit 件（最大 30 件）だけ既存の bestFuzzyMatch でハイライト用インデックスを復元する
+        let queryChars = getQueryChars()
+        var candidates: [FileMentionCandidate] = []
+        candidates.reserveCapacity(topMatches.count)
+
+        for match in topMatches {
+            let path = entries[match.entryIndex].relativePath
+            let (directoryPath, fileName) = splitRelativePath(path)
+
+            let fileNameIndices: [Int]
+            let directoryIndices: [Int]
+            if match.matchedFileNameOnly {
+                fileNameIndices = bestFuzzyMatch(queryChars: queryChars, target: fileName)?.indices ?? []
+                directoryIndices = []
+            } else {
+                let pathIndices = bestFuzzyMatch(queryChars: queryChars, target: path)?.indices ?? []
+                let dirCount = directoryPath.count
+                let fileNameOffset = directoryPath.isEmpty ? 0 : dirCount + 1
+                var dirIdx: [Int] = []
+                var nameIdx: [Int] = []
+                for idx in pathIndices {
+                    if !directoryPath.isEmpty && idx < dirCount {
+                        dirIdx.append(idx)
+                    } else if idx >= fileNameOffset {
+                        nameIdx.append(idx - fileNameOffset)
+                    }
+                }
+                fileNameIndices = nameIdx
+                directoryIndices = dirIdx
+            }
+
             candidates.append(
                 FileMentionCandidate(
                     relativePath: path,
                     fileName: fileName,
                     directoryPath: directoryPath,
-                    fileNameMatchedIndices: nameIndices,
-                    directoryMatchedIndices: dirIndices,
-                    score: score
+                    fileNameMatchedIndices: fileNameIndices,
+                    directoryMatchedIndices: directoryIndices,
+                    score: match.score
                 )
             )
         }
+
+        return candidates
+    }
+}
+
+// MARK: - Pure Fuzzy Matching
+
+/// ワークスペース内の相対パス一覧をクエリでファジー検索・スコア順に並べて返す。
+nonisolated func matchFileMentionCandidates(
+    query: String,
+    paths: [String],
+    limit: Int = 30
+) -> [FileMentionCandidate] {
+    guard limit > 0, !paths.isEmpty else { return [] }
+    return FileMentionIndex(paths: paths, defaultLimit: max(limit, 64))
+        .matchCandidates(query: query, limit: limit)
+}
+
+@inline(__always)
+private nonisolated func asciiLowercase(_ byte: UInt8) -> UInt8 {
+    (byte >= 0x41 && byte <= 0x5A) ? (byte &+ 32) : byte
+}
+
+@inline(__always)
+private nonisolated func isASCIILowercase(_ byte: UInt8) -> Bool {
+    byte >= 0x61 && byte <= 0x7A
+}
+
+@inline(__always)
+private nonisolated func isASCIIUppercase(_ byte: UInt8) -> Bool {
+    byte >= 0x41 && byte <= 0x5A
+}
+
+@inline(__always)
+private nonisolated func asciiCharBit(_ lowerByte: UInt8) -> UInt64 {
+    if lowerByte >= 0x61 && lowerByte <= 0x7A {
+        return UInt64(1) &<< UInt64(lowerByte &- 0x61)
+    }
+    if lowerByte >= 0x30 && lowerByte <= 0x39 {
+        return UInt64(1) &<< UInt64(26 &+ (lowerByte &- 0x30))
+    }
+    switch lowerByte {
+    case 0x2F: return UInt64(1) &<< 36 // '/'
+    case 0x2E: return UInt64(1) &<< 37 // '.'
+    case 0x2D: return UInt64(1) &<< 38 // '-'
+    case 0x5F: return UInt64(1) &<< 39 // '_'
+    case 0x20: return UInt64(1) &<< 40 // ' '
+    default:
+        return UInt64(1) &<< UInt64(41 &+ (lowerByte & 15))
+    }
+}
+
+private nonisolated struct ASCIIFuzzyScoreResult {
+    let score: Int
+    let bestEndIdx: Int
+}
+
+/// ASCII バイト列に対して最適部分列マッチのスコアと終端位置のみを計算する（ゼロアロケーション）。
+private nonisolated func bestASCIIFuzzyScore(
+    query: UnsafePointer<UInt8>,
+    queryLength m: Int,
+    target: UnsafePointer<UInt8>,
+    bonus: UnsafePointer<UInt8>,
+    length n: Int,
+    dpPrev: inout [Int],
+    dpCurr: inout [Int]
+) -> ASCIIFuzzyScoreResult? {
+    guard m > 0, n >= m else { return nil }
+
+    // 1文字クエリの高速パス（DP 不要）
+    if m == 1 {
+        let q0 = query[0]
+        var bestScore = Int.min
+        var bestIdx = -1
+        var j = 0
+        while j < n {
+            if target[j] == q0 {
+                let posBonus = j == 0 ? 24 : Int(bonus[j])
+                let s = posBonus &- j
+                if s > bestScore {
+                    bestScore = s
+                    bestIdx = j
+                }
+            }
+            j &+= 1
+        }
+        guard bestIdx >= 0 else { return nil }
+        return ASCIIFuzzyScoreResult(score: bestScore &- (n &- 1) / 3, bestEndIdx: bestIdx)
     }
 
-    candidates.sort { lhs, rhs in
-        if lhs.score != rhs.score { return lhs.score > rhs.score }
-        if lhs.fileName.count != rhs.fileName.count { return lhs.fileName.count < rhs.fileName.count }
-        if lhs.relativePath.count != rhs.relativePath.count { return lhs.relativePath.count < rhs.relativePath.count }
-        return lhs.relativePath.localizedStandardCompare(rhs.relativePath) == .orderedAscending
+    // ゼロアロケーション部分列チェック＋最初の出現位置を同時に記録
+    var qIdx = 0
+    var qByte = query[0]
+    var firstMatchPos = -1
+    var jScan = 0
+    while jScan < n {
+        if target[jScan] == qByte {
+            if qIdx == 0 {
+                firstMatchPos = jScan
+            }
+            qIdx &+= 1
+            if qIdx == m { break }
+            qByte = query[qIdx]
+        }
+        jScan &+= 1
+    }
+    guard qIdx == m else { return nil }
+
+    // 最後の文字の最終出現位置（DP の終端を絞り込む）
+    let qLast = query[m &- 1]
+    var lastMatchPos = n &- 1
+    while lastMatchPos >= jScan && target[lastMatchPos] != qLast {
+        lastMatchPos &-= 1
     }
 
-    if candidates.count > limit {
-        return Array(candidates.prefix(limit))
+    if dpPrev.count < n {
+        let newCap = max(n, 256)
+        dpPrev = [Int](repeating: 0, count: newCap)
+        dpCurr = [Int](repeating: 0, count: newCap)
     }
-    return candidates
+
+    let negInf = Int.min / 4
+    let windowEnd = lastMatchPos &+ 1
+
+    let result: ASCIIFuzzyScoreResult? = dpPrev.withUnsafeMutableBufferPointer { prevBuf in
+        dpCurr.withUnsafeMutableBufferPointer { currBuf in
+            guard var prevPtr = prevBuf.baseAddress,
+                  var currPtr = currBuf.baseAddress else {
+                return nil
+            }
+
+            let q0 = query[0]
+            var j = firstMatchPos
+            while j < windowEnd {
+                if target[j] == q0 {
+                    let posBonus = j == 0 ? 24 : Int(bonus[j])
+                    prevPtr[j] = posBonus &- j
+                } else {
+                    prevPtr[j] = negInf
+                }
+                j &+= 1
+            }
+
+            var rowStart = firstMatchPos
+            var i = 1
+            while i < m {
+                let qc = query[i]
+                let nextRowStart = rowStart &+ 1
+                var bestPrevNonAdjScore = negInf
+
+                // nextRowStart の手前（rowStart）までは参照されないので初期化不要だが、
+                // j == nextRowStart で prevPtr[j - 1] (== prevPtr[rowStart]) を読む。
+                // currPtr[nextRowStart..<windowEnd] を計算する。
+                var firstHitInRow = -1
+                var col = nextRowStart
+                while col < windowEnd {
+                    if col >= rowStart &+ 2 {
+                        let candidateIdx = col &- 2
+                        let candidateScore = prevPtr[candidateIdx]
+                        if candidateScore > negInf {
+                            let adjusted = candidateScore &+ candidateIdx
+                            if adjusted > bestPrevNonAdjScore {
+                                bestPrevNonAdjScore = adjusted
+                            }
+                        }
+                    }
+
+                    if target[col] != qc {
+                        currPtr[col] = negInf
+                        col &+= 1
+                        continue
+                    }
+
+                    let posBonus = Int(bonus[col])
+                    var bestScore = negInf
+
+                    let adjScore = prevPtr[col &- 1]
+                    if adjScore > negInf {
+                        bestScore = adjScore &+ 28 &+ posBonus
+                    }
+
+                    if bestPrevNonAdjScore > negInf {
+                        let nonAdj = bestPrevNonAdjScore &- col &+ posBonus
+                        if nonAdj > bestScore {
+                            bestScore = nonAdj
+                        }
+                    }
+
+                    currPtr[col] = bestScore
+                    if firstHitInRow < 0 && bestScore > negInf {
+                        firstHitInRow = col
+                    }
+                    col &+= 1
+                }
+
+                guard firstHitInRow >= 0 else { return nil }
+                rowStart = firstHitInRow
+                swap(&prevPtr, &currPtr)
+                i &+= 1
+            }
+
+            var bestEndIdx = -1
+            var bestFinalScore = negInf
+            var endJ = rowStart
+            while endJ < windowEnd {
+                let s = prevPtr[endJ]
+                if s > bestFinalScore {
+                    bestFinalScore = s
+                    bestEndIdx = endJ
+                }
+                endJ &+= 1
+            }
+
+            guard bestEndIdx >= 0 else { return nil }
+            let finalScore = bestFinalScore &- (n &- m) / 3
+            return ASCIIFuzzyScoreResult(score: finalScore, bestEndIdx: bestEndIdx)
+        }
+    }
+
+    return result
 }
 
 private nonisolated struct FuzzyMatchResult {

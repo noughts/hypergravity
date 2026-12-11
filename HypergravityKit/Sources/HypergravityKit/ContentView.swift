@@ -868,10 +868,17 @@ private struct ComposerAreaView: View {
     var replySuggestionCache: ReplySuggestionCache = .shared
     var isFocused: FocusState<Bool>.Binding
 
+    private struct MentionSearchTrigger: Equatable {
+        let isActive: Bool
+        let query: String
+        let indexID: UUID
+    }
+
     @State private var isImageDropTargeted = false
     @State private var keyDownMonitor: Any?
     @State private var composerSelection: TextSelection?
-    @State private var workspaceFiles: [String] = []
+    @State private var workspaceFileIndex: FileMentionIndex = .empty
+    @State private var mentionCandidates: [FileMentionCandidate] = []
     @State private var loadedWorkspacePath: String = ""
     @State private var isLoadingWorkspaceFiles = false
     @State private var selectedMentionIndex = 0
@@ -910,16 +917,15 @@ private struct ComposerAreaView: View {
         return activeFileMention(in: text, cursor: cursor)
     }
 
-    private func visibleMentionCandidates(for mention: ActiveFileMention?) -> [FileMentionCandidate] {
-        guard let mention else { return [] }
-        let startOffset = store.composerText.distance(
-            from: store.composerText.startIndex,
-            to: mention.range.lowerBound
-        )
-        if dismissedMentionStartOffset == startOffset {
-            return []
+    private func mentionStartOffset(for mention: ActiveFileMention?) -> Int? {
+        mention.map {
+            store.composerText.distance(from: store.composerText.startIndex, to: $0.range.lowerBound)
         }
-        return matchFileMentionCandidates(query: mention.query, paths: workspaceFiles)
+    }
+
+    private func isMentionDismissed(_ mention: ActiveFileMention?) -> Bool {
+        guard let startOffset = mentionStartOffset(for: mention) else { return false }
+        return dismissedMentionStartOffset == startOffset
     }
 
     private func selectFileMention(_ candidate: FileMentionCandidate) {
@@ -941,17 +947,19 @@ private struct ComposerAreaView: View {
     var body: some View {
         let filteredCommands = store.filteredSlashCommands
         let activeMention = currentActiveMention
-        let mentionStartOffset: Int? = activeMention.map {
-            store.composerText.distance(from: store.composerText.startIndex, to: $0.range.lowerBound)
-        }
-        let isMentionDismissed = mentionStartOffset != nil && dismissedMentionStartOffset == mentionStartOffset
-        let isMentionActive = activeMention != nil && !isMentionDismissed
-        let mentionCandidates = visibleMentionCandidates(for: activeMention)
-        let clampedMentionIndex = mentionCandidates.isEmpty
+        let mentionStartOffset = mentionStartOffset(for: activeMention)
+        let isMentionActive = activeMention != nil && !isMentionDismissed(activeMention)
+        let activeCandidates = isMentionActive ? mentionCandidates : []
+        let clampedMentionIndex = activeCandidates.isEmpty
             ? 0
-            : min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
-        let shouldShowFileMentionPicker = isMentionActive && (!mentionCandidates.isEmpty || isLoadingWorkspaceFiles)
+            : min(max(selectedMentionIndex, 0), activeCandidates.count - 1)
+        let shouldShowFileMentionPicker = isMentionActive && (!activeCandidates.isEmpty || isLoadingWorkspaceFiles)
         let mentionLoadTrigger = isMentionActive ? workspacePath : ""
+        let mentionSearchTrigger = MentionSearchTrigger(
+            isActive: isMentionActive,
+            query: activeMention?.query ?? "",
+            indexID: workspaceFileIndex.id
+        )
 
         let queuedPrompts = store.activeQueuedPrompts
         let fieldShape = RoundedRectangle(cornerRadius: 19, style: .continuous)
@@ -1070,8 +1078,8 @@ private struct ComposerAreaView: View {
                                 .focused(isFocused)
                                 .accessibilityLabel(Text(placeholderText))
                                 .onSubmit {
-                                    if shouldShowFileMentionPicker, !mentionCandidates.isEmpty {
-                                        selectFileMention(mentionCandidates[clampedMentionIndex])
+                                    if shouldShowFileMentionPicker, !activeCandidates.isEmpty {
+                                        selectFileMention(activeCandidates[clampedMentionIndex])
                                     } else if canSend {
                                         store.sendCurrentPrompt()
                                     } else if isRunning, !queuedPrompts.isEmpty {
@@ -1155,7 +1163,7 @@ private struct ComposerAreaView: View {
                     .overlay(alignment: .bottom) {
                         if shouldShowFileMentionPicker {
                             FileMentionPickerView(
-                                candidates: mentionCandidates,
+                                candidates: activeCandidates,
                                 selectedIndex: clampedMentionIndex,
                                 isLoading: isLoadingWorkspaceFiles,
                                 onSelect: { selectFileMention($0) },
@@ -1187,15 +1195,37 @@ private struct ComposerAreaView: View {
         }
         .task(id: mentionLoadTrigger) {
             guard !mentionLoadTrigger.isEmpty else { return }
-            let needsSpinner = workspaceFiles.isEmpty || loadedWorkspacePath != mentionLoadTrigger
+            let needsSpinner = workspaceFileIndex.isEmpty || loadedWorkspacePath != mentionLoadTrigger
             if needsSpinner {
                 isLoadingWorkspaceFiles = true
             }
             let files = await listWorkspaceFiles(in: mentionLoadTrigger)
             guard !Task.isCancelled else { return }
-            workspaceFiles = files
+            let index = await Task.detached(priority: .userInitiated) {
+                FileMentionIndex(paths: files)
+            }.value
+            guard !Task.isCancelled else { return }
+            workspaceFileIndex = index
             loadedWorkspacePath = mentionLoadTrigger
             isLoadingWorkspaceFiles = false
+        }
+        .task(id: mentionSearchTrigger) {
+            guard mentionSearchTrigger.isActive, !workspaceFileIndex.isEmpty else {
+                mentionCandidates = []
+                return
+            }
+            let index = workspaceFileIndex
+            let query = mentionSearchTrigger.query
+            let searchTask = Task.detached(priority: .userInitiated) {
+                index.matchCandidates(query: query)
+            }
+            let results = await withTaskCancellationHandler {
+                await searchTask.value
+            } onCancel: {
+                searchTask.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            mentionCandidates = results
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $isImageDropTargeted) { providers in
             store.handleDroppedImageProviders(providers)
@@ -1228,22 +1258,25 @@ private struct ComposerAreaView: View {
 
             if isEscape || isMoveDown || isMoveUp || isConfirm {
                 let mention = currentActiveMention
-                let candidates = visibleMentionCandidates(for: mention)
-                if let mention, !candidates.isEmpty {
-                    let clampedIndex = min(max(selectedMentionIndex, 0), candidates.count - 1)
-                    if isEscape {
+                if let mention, !isMentionDismissed(mention) {
+                    if isEscape && (!mentionCandidates.isEmpty || isLoadingWorkspaceFiles) {
                         dismissedMentionStartOffset = store.composerText.distance(
                             from: store.composerText.startIndex,
                             to: mention.range.lowerBound
                         )
-                    } else if isMoveDown {
-                        selectedMentionIndex = (clampedIndex + 1) % candidates.count
-                    } else if isMoveUp {
-                        selectedMentionIndex = (clampedIndex - 1 + candidates.count) % candidates.count
-                    } else if isConfirm {
-                        selectFileMention(candidates[clampedIndex])
+                        return nil
                     }
-                    return nil
+                    if !mentionCandidates.isEmpty {
+                        let clampedIndex = min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
+                        if isMoveDown {
+                            selectedMentionIndex = (clampedIndex + 1) % mentionCandidates.count
+                        } else if isMoveUp {
+                            selectedMentionIndex = (clampedIndex - 1 + mentionCandidates.count) % mentionCandidates.count
+                        } else if isConfirm {
+                            selectFileMention(mentionCandidates[clampedIndex])
+                        }
+                        return nil
+                    }
                 }
             }
 

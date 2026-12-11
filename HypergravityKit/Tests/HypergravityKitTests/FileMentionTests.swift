@@ -96,6 +96,47 @@ struct FileMentionTests {
         #expect(!slashResults[0].fileNameMatchedIndices.isEmpty)
     }
 
+    @Test func fileMentionIndexMatchesSingleCharUnicodeAndPathFallbackAccurately() {
+        let paths = [
+            "README.md",
+            "Sources/App.swift",
+            "Sources/日本語ファイル.swift",
+            "docs/仕様書/設計メモ.md",
+            "packages/core/src/alpha.ts",
+            "packages/feature/area/detail.swift",
+        ]
+        let index = FileMentionIndex(paths: paths)
+
+        // 1文字クエリ（m == 1 高速パス）
+        let singleChar = index.matchCandidates(query: "a", limit: 10)
+        #expect(singleChar.first?.fileName == "App.swift")
+        #expect(singleChar.first?.fileNameMatchedIndices == [0])
+
+        // 非 ASCII ファイル名・クエリ
+        let unicodeName = index.matchCandidates(query: "日本語", limit: 10)
+        #expect(unicodeName.map(\.relativePath) == ["Sources/日本語ファイル.swift"])
+        #expect(unicodeName[0].fileNameMatchedIndices == [0, 1, 2])
+        #expect(unicodeName[0].directoryMatchedIndices.isEmpty)
+
+        // 非 ASCII ディレクトリ＋ファイル名パス検索
+        let unicodePath = index.matchCandidates(query: "仕様/設計", limit: 10)
+        #expect(unicodePath.map(\.relativePath) == ["docs/仕様書/設計メモ.md"])
+        #expect(!unicodePath[0].directoryMatchedIndices.isEmpty)
+        #expect(!unicodePath[0].fileNameMatchedIndices.isEmpty)
+
+        // ファイル名一致が limit 未満のときはパス全体一致も結果に含まれる
+        let pathFallback = index.matchCandidates(query: "areadetail", limit: 10)
+        #expect(pathFallback.map(\.relativePath) == ["packages/feature/area/detail.swift"])
+        #expect(!pathFallback[0].directoryMatchedIndices.isEmpty)
+        #expect(!pathFallback[0].fileNameMatchedIndices.isEmpty)
+
+        // defaultLimit を超える空クエリ limit でも順序が保たれる
+        let smallDefaultIndex = FileMentionIndex(paths: paths, defaultLimit: 2)
+        let allEmpty = smallDefaultIndex.matchCandidates(query: "", limit: 10)
+        #expect(allEmpty.count == paths.count)
+        #expect(allEmpty.first?.relativePath == "README.md")
+    }
+
     @Test func parseGitLsFilesZDeduplicatesAndHandlesUnicode() {
         let raw = "README.md\0Sources/日本語ファイル.swift\0README.md\0My Folder/a b.txt\0"
         let parsed = parseGitLsFilesZ(raw)
