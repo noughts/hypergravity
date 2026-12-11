@@ -89,12 +89,12 @@ nonisolated struct GitWorkspaceInspection: Equatable, Sendable {
 
 // MARK: - Pure Helpers
 
-private let worktreeAdjectives = [
+private nonisolated let worktreeAdjectives = [
     "amber", "brisk", "calm", "clear", "crisp", "fern", "gold", "keen",
     "lively", "misty", "north", "pine", "quick", "quiet", "silver", "swift"
 ]
 
-private let worktreeNouns = [
+private nonisolated let worktreeNouns = [
     "brook", "cedar", "crest", "falcon", "fjord", "grove", "harbor", "meadow",
     "otter", "pebble", "ridge", "river", "sparrow", "summit", "trail", "valley"
 ]

@@ -2643,7 +2643,7 @@ private nonisolated struct InlineMarkdownFontKey: Hashable, Sendable {
     let monospacedDigits: Bool
 }
 
-private nonisolated let inlineMarkdownFontCache = OSAllocatedUnfairLock<[InlineMarkdownFontKey: NSFont]>(initialState: [:])
+private nonisolated let inlineMarkdownFontCache = OSAllocatedUnfairLock<[InlineMarkdownFontKey: NSFont]>(uncheckedState: [:])
 
 private nonisolated func inlineMarkdownNSFont(
     textStyle: NSFont.TextStyle,
@@ -2661,7 +2661,7 @@ private nonisolated func inlineMarkdownNSFont(
         isItalic: isItalic,
         monospacedDigits: monospacedDigits
     )
-    if let cached = inlineMarkdownFontCache.withLock({ $0[key] }) {
+    if let cached = inlineMarkdownFontCache.withLockUnchecked({ $0[key] }) {
         return cached
     }
     let effectiveStyle: NSFont.TextStyle = (isCode && textStyle == .title3) ? .body : textStyle
@@ -2692,7 +2692,7 @@ private nonisolated func inlineMarkdownNSFont(
         ])
     }
     let font = NSFont(descriptor: descriptor, size: 0) ?? NSFont.preferredFont(forTextStyle: effectiveStyle)
-    inlineMarkdownFontCache.withLock { $0[key] = font }
+    inlineMarkdownFontCache.withLockUnchecked { $0[key] = font }
     return font
 }
 
