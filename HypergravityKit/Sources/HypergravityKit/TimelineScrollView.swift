@@ -55,8 +55,12 @@ nonisolated struct TimelineScrollState: Equatable, Sendable {
             return next
         }
 
-        // プログラムからのスクロールや LazyVStack のレイアウト再計算では追従を解除しない
+        // プログラムからのスクロールや List のレイアウト再計算では追従を解除しないが、
+        // 自動追従で下方向へ進んだときは基準点を更新しておき、直後の上スクロールを確実にとらえる
         guard isUserScrolling else {
+            if isPinnedToBottom {
+                next.scrollAnchorMinY = max(scrollAnchorMinY ?? metrics.visibleMinY, metrics.visibleMinY)
+            }
             return next
         }
 
@@ -448,7 +452,7 @@ private struct TimelineListScrollObserver: NSViewRepresentable {
         ) -> NSScrollView? {
             if let scrollView = view as? NSScrollView,
                scrollView.documentView is NSTableView,
-               framesApproximatelyEqual(scrollView.convert(scrollView.bounds, to: nil), targetFrame)
+               scrollView.convert(scrollView.bounds, to: nil).insetBy(dx: -2, dy: -2).contains(targetFrame)
             {
                 return scrollView
             }
@@ -458,14 +462,6 @@ private struct TimelineListScrollObserver: NSViewRepresentable {
                 }
             }
             return nil
-        }
-
-        private static func framesApproximatelyEqual(_ lhs: NSRect, _ rhs: NSRect) -> Bool {
-            let tolerance: CGFloat = 2
-            return abs(lhs.origin.x - rhs.origin.x) <= tolerance
-                && abs(lhs.origin.y - rhs.origin.y) <= tolerance
-                && abs(lhs.size.width - rhs.size.width) <= tolerance
-                && abs(lhs.size.height - rhs.size.height) <= tolerance
         }
 
         @objc private func handleWillStartLiveScroll(_ notification: Notification) {

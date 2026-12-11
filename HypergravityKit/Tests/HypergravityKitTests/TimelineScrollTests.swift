@@ -98,6 +98,30 @@ struct TimelineScrollTests {
         #expect(!state.isPinnedToBottom)
     }
 
+    @Test func upwardScrollAfterProgrammaticAutoScrollLandsAboveBottomThresholdStillUnpins() {
+        var state = TimelineScrollState()
+        // 初期位置: 最下部（scrollAnchorMinY = 500）
+        state = state.updatingScrollMetrics(
+            TimelineScrollMetrics(visibleMinY: 500, visibleMaxY: 1000, contentHeight: 1000, bottomInset: 0),
+            isUserScrolling: false
+        )
+        #expect(state.isPinnedToBottom)
+
+        // ストリーミングの自動追従で下にスクロールしたが、List の推定高さなどで最下部しきい値（32pt）手前に着地した
+        state = state.updatingScrollMetrics(
+            TimelineScrollMetrics(visibleMinY: 900, visibleMaxY: 1400, contentHeight: 1480, bottomInset: 0),
+            isUserScrolling: false
+        )
+        #expect(state.isPinnedToBottom)
+
+        // ユーザーが 900 -> 700 へ上スクロールする（旧 anchor 500 よりはまだ大きい）
+        state = state.updatingScrollMetrics(
+            TimelineScrollMetrics(visibleMinY: 700, visibleMaxY: 1200, contentHeight: 1480, bottomInset: 0),
+            isUserScrolling: true
+        )
+        #expect(!state.isPinnedToBottom)
+    }
+
     @Test func scrollingBackToBottomClearsUnreadAndResumesPinning() {
         var state = TimelineScrollState()
         state = state.updatingScrollMetrics(
@@ -211,7 +235,7 @@ struct TimelineScrollTests {
 
         try await Task.sleep(for: .milliseconds(250))
 
-        let scrollView = try #require(findTableScrollView(in: hostingView))
+        let scrollView = try #require(findAllTableScrollViews(in: hostingView).first)
         let initialBottomY = scrollView.contentView.bounds.minY
 
         func appendAgentMessage(id: String, text: String) async throws {
@@ -252,11 +276,7 @@ struct TimelineScrollTests {
         #expect(abs(metricsAfterIncoming.visibleMinY - Double(scrolledUpMinY)) < 120)
 
         // 4. ユーザーが最下部まで戻すと、次の新着メッセージで再び自動追従する
-        let maxScrollY = max(
-            0,
-            (scrollView.documentView?.frame.height ?? 0) + scrollView.contentInsets.bottom - scrollView.contentView.bounds.height
-        )
-        simulateLiveScroll(scrollView, toY: maxScrollY)
+        simulateLiveScroll(scrollView, toY: maxScrollY(for: scrollView))
         try await Task.sleep(for: .milliseconds(200))
 
         let bottomAfterManualReturn = scrollView.contentView.bounds.minY
@@ -266,19 +286,143 @@ struct TimelineScrollTests {
 
         window.contentView = nil
     }
+
+    @Test @MainActor func navigationSplitViewWithToolbarAndStreamingPausesAutoScroll() async throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let initialItems: [TimelineItem] = (1...25).flatMap { index in
+            [
+                TimelineItem.userMessage(id: "u-\(index)", text: "Question \(index)"),
+                TimelineItem.agentMessage(id: "a-\(index)", text: "Answer \(index) with enough text to make the list tall."),
+            ]
+        }
+        var currentSession = SessionState(
+            sessionId: "test-nav-scroll-session",
+            cwd: "/tmp",
+            title: "Scroll Test",
+            timeline: initialItems,
+            isRunning: true
+        )
+
+        func makeRootView(_ session: SessionState) -> some View {
+            NavigationSplitView {
+                List(0..<5, id: \.self) { i in
+                    Text("Sidebar \(i)")
+                }
+            } detail: {
+                VStack(spacing: 0) {
+                    TimelineScrollView(
+                        session: session,
+                        groupToolCalls: true,
+                        thoughtTranslationStrategy: .highFidelity
+                    )
+                    .id(session.sessionId)
+                    Text("Composer")
+                        .frame(height: 80)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Archive") {}
+                    }
+                }
+            }
+            .inspector(isPresented: .constant(true)) {
+                Text("Inspector")
+            }
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 500),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.toolbar = NSToolbar(identifier: "test-toolbar")
+        let hostingView = NSHostingView(rootView: makeRootView(currentSession))
+        hostingView.frame = NSRect(x: 0, y: 0, width: 1100, height: 500)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+
+        try await Task.sleep(for: .milliseconds(350))
+
+        let scrollViews = findAllTableScrollViews(in: hostingView)
+        let scrollView = try #require(scrollViews.max(by: { $0.frame.width < $1.frame.width }))
+        let initialBottomY = scrollView.contentView.bounds.minY
+
+        // 1. ユーザーが上にスクロールして最下部から離れる
+        let targetUpY = max(0, initialBottomY - 280)
+        simulateLiveScroll(scrollView, toY: targetUpY)
+        try await Task.sleep(for: .milliseconds(200))
+
+        let scrolledUpMinY = scrollView.contentView.bounds.minY
+        #expect(scrolledUpMinY < initialBottomY - 50)
+
+        func updateTimeline(_ timeline: [TimelineItem], waitMilliseconds: Int = 250) async throws {
+            currentSession = SessionState(
+                sessionId: currentSession.sessionId,
+                cwd: currentSession.cwd,
+                title: currentSession.title,
+                timeline: timeline,
+                isRunning: true
+            )
+            hostingView.rootView = makeRootView(currentSession)
+            try await Task.sleep(for: .milliseconds(waitMilliseconds))
+        }
+
+        // 2. 新着エージェントメッセージが追加されても強制スクロールしない
+        var streamingText = "Chunk 1\nChunk 2\nChunk 3"
+        try await updateTimeline(currentSession.timeline + [.agentMessage(id: "a-stream", text: streamingText)])
+
+        let metricsAfterAppend = TimelineScrollMetrics.from(scrollView)
+        #expect(!metricsAfterAppend.isAtBottom())
+        #expect(abs(metricsAfterAppend.visibleMinY - Double(scrolledUpMinY)) < 120)
+
+        // 3. 同一メッセージがストリーミングで複数回伸びても強制スクロールしない
+        for chunk in 4...8 {
+            streamingText += "\nChunk \(chunk) with additional streamed lines\nMore text \(chunk)"
+            var updatedTimeline = currentSession.timeline
+            updatedTimeline[updatedTimeline.count - 1] = .agentMessage(id: "a-stream", text: streamingText)
+            try await updateTimeline(updatedTimeline, waitMilliseconds: 100)
+        }
+
+        let metricsAfterStreaming = TimelineScrollMetrics.from(scrollView)
+        #expect(!metricsAfterStreaming.isAtBottom())
+        #expect(abs(metricsAfterStreaming.visibleMinY - Double(scrolledUpMinY)) < 120)
+
+        // 4. 最下部まで手動スクロールして戻ると、再び自動追従する
+        simulateLiveScroll(scrollView, toY: maxScrollY(for: scrollView))
+        try await Task.sleep(for: .milliseconds(200))
+
+        let bottomAfterReturn = scrollView.contentView.bounds.minY
+        try await updateTimeline(
+            currentSession.timeline + [.agentMessage(id: "a-resumed", text: "Resumed 1\nResumed 2\nResumed 3\nResumed 4")]
+        )
+
+        #expect(scrollView.contentView.bounds.minY > bottomAfterReturn)
+
+        window.contentView = nil
+    }
 }
 
 @MainActor
-private func findTableScrollView(in view: NSView) -> NSScrollView? {
+private func findAllTableScrollViews(in view: NSView) -> [NSScrollView] {
+    var result: [NSScrollView] = []
     if let scrollView = view as? NSScrollView, scrollView.documentView is NSTableView {
-        return scrollView
+        result.append(scrollView)
     }
     for subview in view.subviews {
-        if let found = findTableScrollView(in: subview) {
-            return found
-        }
+        result.append(contentsOf: findAllTableScrollViews(in: subview))
     }
-    return nil
+    return result
+}
+
+@MainActor
+private func maxScrollY(for scrollView: NSScrollView) -> CGFloat {
+    max(
+        0,
+        (scrollView.documentView?.frame.height ?? 0) + scrollView.contentInsets.bottom - scrollView.contentView.bounds.height
+    )
 }
 
 @MainActor
