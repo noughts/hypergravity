@@ -895,6 +895,87 @@ struct GitWorktreeTests {
         #expect(try String(contentsOf: destDir.appendingPathComponent("valid.env"), encoding: .utf8) == "VALID=1\n")
     }
 
+    @Test func parseGitDirPointerAndResolveMainRepositoryRootPureHelpers() {
+        #expect(
+            parseGitDirPointer(
+                "gitdir: /Users/me/repo/.git/worktrees/wt-1\n",
+                relativeTo: "/Users/me/worktrees/wt-1"
+            ) == "/Users/me/repo/.git/worktrees/wt-1"
+        )
+        #expect(
+            parseGitDirPointer(
+                "gitdir: ../../repo/.git/worktrees/wt-1\n",
+                relativeTo: "/Users/me/worktrees/wt-1"
+            ) == "/Users/me/repo/.git/worktrees/wt-1"
+        )
+        #expect(parseGitDirPointer("invalid", relativeTo: "/tmp") == nil)
+        #expect(parseGitDirPointer("gitdir:   ", relativeTo: "/tmp") == nil)
+
+        #expect(
+            resolveMainRepositoryRoot(
+                gitDir: "/Users/me/repo/.git/worktrees/wt-1",
+                commonDirContent: "../..\n"
+            ) == "/Users/me/repo"
+        )
+        #expect(
+            resolveMainRepositoryRoot(
+                gitDir: "/Users/me/repo/.git/worktrees/wt-1",
+                commonDirContent: "/Users/me/repo/.git\n"
+            ) == "/Users/me/repo"
+        )
+        #expect(
+            resolveMainRepositoryRoot(
+                gitDir: "/Users/me/repo/.git",
+                commonDirContent: "."
+            ) == nil
+        )
+        #expect(
+            resolveMainRepositoryRoot(
+                gitDir: "/Users/me/bare.git/worktrees/wt-1",
+                commonDirContent: "../.."
+            ) == nil
+        )
+    }
+
+    @Test func resolveLinkedWorktreeMainRepositoryRootWithoutSpawningGit() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hg-resolve-root-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tempRoot.appendingPathComponent("main-repo", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+        let plainDir = tempRoot.appendingPathComponent("not-git", isDirectory: true)
+        let submoduleDir = tempRoot.appendingPathComponent("submodule-like", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plainDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: submoduleDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        try runTestGit(["init", "-b", "main"], in: repoDir)
+        try runTestGit(["config", "user.email", "test@example.com"], in: repoDir)
+        try runTestGit(["config", "user.name", "Test"], in: repoDir)
+        try Data("hello\n".utf8).write(to: repoDir.appendingPathComponent("README.md"))
+        try runTestGit(["add", "README.md"], in: repoDir)
+        try runTestGit(["commit", "-m", "Initial commit"], in: repoDir)
+
+        let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        let nestedDir = URL(fileURLWithPath: worktree.worktreePath, isDirectory: true)
+            .appendingPathComponent("sub/dir", isDirectory: true)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+
+        // Submodule-like .git file points to a gitdir without a commondir file
+        let fakeModuleGitDir = tempRoot.appendingPathComponent("modules/sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeModuleGitDir, withIntermediateDirectories: true)
+        try Data("gitdir: \(fakeModuleGitDir.path)\n".utf8)
+            .write(to: submoduleDir.appendingPathComponent(".git"))
+
+        let expectedMainRoot = repoDir.resolvingSymlinksInPath().standardizedFileURL.path
+        #expect(resolveLinkedWorktreeMainRepositoryRoot(at: worktree.worktreePath) == expectedMainRoot)
+        #expect(resolveLinkedWorktreeMainRepositoryRoot(at: nestedDir.path) == expectedMainRoot)
+        #expect(resolveLinkedWorktreeMainRepositoryRoot(at: repoDir.path) == nil)
+        #expect(resolveLinkedWorktreeMainRepositoryRoot(at: plainDir.path) == nil)
+        #expect(resolveLinkedWorktreeMainRepositoryRoot(at: submoduleDir.path) == nil)
+        #expect(resolveLinkedWorktreeMainRepositoryRoot(at: tempRoot.appendingPathComponent("missing").path) == nil)
+    }
+
     private func runTestGit(_ args: [String], in dir: URL) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")

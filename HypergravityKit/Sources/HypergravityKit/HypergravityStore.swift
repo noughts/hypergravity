@@ -1552,24 +1552,14 @@ final class HypergravityStore {
         ))
         guard !unresolvedPaths.isEmpty else { return }
 
-        let maxConcurrency = 8
-        await withTaskGroup(of: (String, String?).self) { group in
-            var inFlight = 0
-            for path in unresolvedPaths {
-                if inFlight >= maxConcurrency, let (resolvedPath, root) = await group.next() {
-                    resolvedWorkspaceRoots[resolvedPath] = root ?? resolvedPath
-                    inFlight -= 1
-                }
-                inFlight += 1
-                group.addTask {
-                    let info = await inspectGitWorkspace(at: path)
-                    let root = info.isLinkedWorktree ? info.mainRepositoryRoot : nil
-                    return (path, root)
-                }
-            }
-            for await (resolvedPath, root) in group {
-                resolvedWorkspaceRoots[resolvedPath] = root ?? resolvedPath
-            }
+        let resolved = await Task.detached(priority: .utility) {
+            Dictionary(uniqueKeysWithValues: unresolvedPaths.map { path in
+                (path, resolveLinkedWorktreeMainRepositoryRoot(at: path) ?? path)
+            })
+        }.value
+
+        for (path, root) in resolved {
+            resolvedWorkspaceRoots[path] = root
         }
     }
 
