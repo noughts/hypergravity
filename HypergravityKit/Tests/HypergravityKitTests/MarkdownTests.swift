@@ -285,6 +285,100 @@ struct MarkdownTests {
         #expect(edge.attribute(.kern, at: 3, effectiveRange: nil) == nil)
     }
 
+    @Test func groupMarkdownSegmentsMergesAdjacentTextBlocksAndKeepsNonTextSeparate() {
+        let blocks: [MarkdownBlock] = [
+            .heading(level: 2, text: "Title"),
+            .prose("Intro"),
+            .thematicBreak,
+            .list([MarkdownListItem(marker: .bullet, depth: 0, text: "Item")]),
+            .code(language: "swift", content: "let a = 1"),
+            .prose("After code"),
+            .table(MarkdownTable(headers: ["A"], alignments: [.leading], rows: [["1"]])),
+            .prose("After table"),
+            .image(alt: "pic", url: URL(filePath: "/tmp/pic.png")),
+            .prose("End")
+        ]
+
+        let segments = groupMarkdownSegments(blocks)
+        #expect(segments == [
+            .text([
+                .heading(level: 2, text: "Title"),
+                .prose("Intro"),
+                .thematicBreak,
+                .list([MarkdownListItem(marker: .bullet, depth: 0, text: "Item")]),
+            ]),
+            .code(language: "swift", content: "let a = 1"),
+            .text([.prose("After code")]),
+            .table(MarkdownTable(headers: ["A"], alignments: [.leading], rows: [["1"]])),
+            .text([.prose("After table")]),
+            .image(alt: "pic", url: URL(filePath: "/tmp/pic.png")),
+            .text([.prose("End")]),
+        ])
+    }
+
+    @Test func makeMarkdownNSAttributedStringCombinesBlocksIntoSingleSelectableString() {
+        let md = """
+        そのままコピーして送れる形で作成しました。
+
+        ---
+
+        お疲れ様です！ `ugc-map-prototype` の確認です。
+
+        1. **シークレットウィンドウでの再確認**
+           - `https://example.com` を開き直す
+        2. **組織からの継承ロールの確認**
+           - GCP コンソールを開く
+           継続行のテキスト
+
+        よろしくお願いいたします！
+        """
+        let blocks = splitMarkdownBlocks(md)
+        let segments = groupMarkdownSegments(blocks)
+        #expect(segments.count == 1)
+
+        let ns = makeMarkdownNSAttributedString(from: blocks)
+        let expected = [
+            "そのままコピーして送れる形で作成しました。",
+            "",
+            "お疲れ様です！ ugc-map-prototype の確認です。",
+            "1. シークレットウィンドウでの再確認",
+            "◦ https://example.com を開き直す",
+            "2. 組織からの継承ロールの確認",
+            "◦ GCP コンソールを開く",
+            "継続行のテキスト",
+            "よろしくお願いいたします！",
+        ].joined(separator: "\n")
+        #expect(ns.string == expected)
+
+        let nsString = ns.string as NSString
+
+        // 水平線行の改行文字に .thematicBreak 属性が付いていること
+        let firstLineEnd = nsString.range(of: "\n").location
+        let breakIndex = firstLineEnd + 1
+        #expect(ns.attribute(.thematicBreak, at: breakIndex, effectiveRange: nil) as? Bool == true)
+
+        // インラインコード属性が保持されていること
+        let codeRange = nsString.range(of: "ugc-map-prototype")
+        #expect(ns.attribute(.inlineCode, at: codeRange.location, effectiveRange: nil) as? Bool == true)
+
+        // 入れ子リストのインデントが親より深いこと
+        let parentItemLoc = nsString.range(of: "1. シークレット").location
+        let nestedItemLoc = nsString.range(of: "◦ https://example.com").location
+        let continuationLoc = nsString.range(of: "継続行のテキスト").location
+        let parentStyle = ns.attribute(.paragraphStyle, at: parentItemLoc, effectiveRange: nil) as? NSParagraphStyle
+        let nestedStyle = ns.attribute(.paragraphStyle, at: nestedItemLoc, effectiveRange: nil) as? NSParagraphStyle
+        let continuationStyle = ns.attribute(.paragraphStyle, at: continuationLoc, effectiveRange: nil) as? NSParagraphStyle
+
+        #expect(parentStyle != nil)
+        #expect(nestedStyle != nil)
+        #expect(continuationStyle != nil)
+        #expect((nestedStyle?.firstLineHeadIndent ?? 0) > (parentStyle?.firstLineHeadIndent ?? 0))
+        #expect((nestedStyle?.headIndent ?? 0) > (parentStyle?.headIndent ?? 0))
+        // 継続行は 1 行目と同じ本文開始位置（headIndent）に揃うこと
+        #expect(continuationStyle?.firstLineHeadIndent == continuationStyle?.headIndent)
+        #expect(continuationStyle?.firstLineHeadIndent == nestedStyle?.headIndent)
+    }
+
     @Test func parseMarkdownImageLineAcceptsOnlyLocalImages() {
         #expect(parseMarkdownImageLine("![a](images/a.png)") == nil)
         #expect(parseMarkdownImageLine("![a](file:///a.png") == nil)

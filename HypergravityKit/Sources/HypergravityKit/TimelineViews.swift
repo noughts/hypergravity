@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import ImageIO
 import os
 import QuickLook
@@ -106,84 +107,38 @@ private struct AgentMessageView: View {
     let text: String
     let timestamp: Date?
 
-    @Environment(\.sessionTerminalManager) private var sessionTerminalManager
     /// 開く前に確認を求めているリンク
     @State private var pendingLinkURL: URL?
     /// Quick Look でプレビュー表示中のローカルファイル
     @State private var previewURL: URL?
+    @State private var isHovering = false
+    @State private var didCopy = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(splitMarkdownBlocks(text).enumerated()), id: \.offset) { _, block in
-                    switch block {
-                    case .heading(let level, let headingText):
-                        inlineMarkdownText(
-                            headingText,
-                            textStyle: headingTextStyle(for: level),
-                            fontWeight: headingFontWeight(for: level)
-                        )
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, level <= 2 ? 4 : 2)
-                    case .thematicBreak:
-                        Divider()
-                            .padding(.vertical, 4)
-                    case .prose(let prose):
-                        inlineMarkdownText(prose, lineSpacing: 3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    case .code(let language, let code):
-                        VStack(alignment: .leading, spacing: 0) {
-                            if !language.isEmpty {
-                                HStack(spacing: 8) {
-                                    Text(language)
-                                        .font(.callout.monospaced())
-                                        .foregroundStyle(.secondary)
-                                    Spacer(minLength: 8)
-                                    if isExecutableShellLanguage(language),
-                                       code.contains(where: { !$0.isWhitespace }),
-                                       let sessionTerminalManager {
-                                        Button {
-                                            sessionTerminalManager.requestRun(command: code)
-                                        } label: {
-                                            Label("Run", systemImage: "play.fill")
-                                                .font(.caption.weight(.medium))
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .foregroundStyle(.secondary)
-                                        .help(LocalizedStringKey("Run in Terminal"))
-                                        .accessibilityLabel(Text("Run in Terminal"))
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.primary.opacity(0.05))
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                Text(code)
-                                    .font(.system(.title3, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .padding(10)
-                            }
-                        }
-                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-                        )
-                    case .list(let items):
-                        MarkdownListView(items: items)
-                    case .table(let table):
-                        MarkdownTableView(table: table)
-                    case .image(let alt, let url):
-                        MarkdownImageView(alt: alt, url: url)
-                    }
-                }
-            }
+            AgentMessageContentView(text: text)
             Spacer(minLength: 16)
-            TimelineTimestampText(timestamp: timestamp)
-                .padding(.top, 2)
+            HStack(alignment: .center, spacing: 6) {
+                Button {
+                    copyMessageToPasteboard()
+                } label: {
+                    Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                        .font(.callout)
+                        .foregroundStyle(didCopy ? .green : .secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(LocalizedStringKey("Copy Message"))
+                .accessibilityLabel(Text("Copy Message"))
+                .opacity(isHovering || didCopy ? 1 : 0)
+                .allowsHitTesting(isHovering || didCopy)
+
+                TimelineTimestampText(timestamp: timestamp)
+            }
+            .padding(.top, 2)
         }
+        .onHover { isHovering = $0 }
         // http(s) はそのまま開き、読み取り可能なローカルファイルは Quick Look でプレビューする。
         // それ以外のスキームや開けないファイルは ACP の "Rendering Agent Content" に従い確認する。
         .environment(\.openURL, OpenURLAction { url in
@@ -214,39 +169,82 @@ private struct AgentMessageView: View {
         }
     }
 
-    private func headingTextStyle(for level: Int) -> NSFont.TextStyle {
-        switch level {
-        case 1: return .largeTitle
-        case 2: return .title1
-        case 3: return .title2
-        default: return .title3
-        }
-    }
-
-    private func headingFontWeight(for level: Int) -> NSFont.Weight {
-        switch level {
-        case 3: return .semibold
-        default: return .bold
+    /// メッセージ全文をクリップボードにコピーする（副作用: NSPasteboard 書き込み）。
+    private func copyMessageToPasteboard() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        didCopy = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            didCopy = false
         }
     }
 }
 
-private func inlineMarkdownText(
-    _ source: String,
-    textStyle: NSFont.TextStyle = .title3,
-    fontWeight: NSFont.Weight = .regular,
-    lineSpacing: CGFloat = 0,
-    foregroundColor: NSColor = .labelColor,
-    alignment: NSTextAlignment = .natural
-) -> some View {
-    InlineMarkdownText(
-        inlineMarkdown(source),
-        textStyle: textStyle,
-        fontWeight: fontWeight,
-        lineSpacing: lineSpacing,
-        foregroundColor: foregroundColor,
-        alignment: alignment
-    )
+/// ホバーやコピー状態の変化で Markdown パースや `NSAttributedString` 構築が再実行されないよう分離した本文ビュー。
+private struct AgentMessageContentView: View {
+    let text: String
+
+    @Environment(\.sessionTerminalManager) private var sessionTerminalManager
+    @ScaledMetric(relativeTo: .title3) private var listIndentWidth = 18.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(groupMarkdownSegments(splitMarkdownBlocks(text)).enumerated()), id: \.offset) { _, segment in
+                switch segment {
+                case .text(let blocks):
+                    MarkdownTextView(
+                        content: .markdownBlocks(blocks: blocks, listIndentWidth: listIndentWidth)
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                case .code(let language, let code):
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !language.isEmpty {
+                            HStack(spacing: 8) {
+                                Text(language)
+                                    .font(.callout.monospaced())
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 8)
+                                if isExecutableShellLanguage(language),
+                                   code.contains(where: { !$0.isWhitespace }),
+                                   let sessionTerminalManager {
+                                    Button {
+                                        sessionTerminalManager.requestRun(command: code)
+                                    } label: {
+                                        Label("Run", systemImage: "play.fill")
+                                            .font(.caption.weight(.medium))
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .foregroundStyle(.secondary)
+                                    .help(LocalizedStringKey("Run in Terminal"))
+                                    .accessibilityLabel(Text("Run in Terminal"))
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.05))
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Text(code)
+                                .font(.system(.title3, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(10)
+                        }
+                    }
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                    )
+                case .table(let table):
+                    MarkdownTableView(table: table)
+                case .image(let alt, let url):
+                    MarkdownImageView(alt: alt, url: url)
+                }
+            }
+        }
+    }
 }
 
 /// インラインコードを含む `AttributedString` を描画するビュー。
@@ -279,16 +277,7 @@ private struct InlineMarkdownText: View {
 
     var body: some View {
         if containsInlineCode(attributed) {
-            let baselineOffset = InlineCodeStyle.verticalInset + ceil(
-                inlineMarkdownNSFont(
-                    textStyle: textStyle,
-                    weight: fontWeight,
-                    isCode: false,
-                    isBold: false,
-                    isItalic: false
-                ).ascender
-            )
-            InlineCodeTextView(
+            MarkdownTextView(
                 content: .inline(
                     attributed: attributed,
                     textStyle: textStyle,
@@ -298,9 +287,6 @@ private struct InlineMarkdownText: View {
                     alignment: alignment
                 )
             )
-            // lineFragmentPadding 分の水平オフセットを相殺し、通常テキストと左端を揃える
-            .padding(.horizontal, -InlineCodeStyle.horizontalInset)
-            .alignmentGuide(.firstTextBaseline) { _ in baselineOffset }
         } else {
             Text(attributed)
                 .font(swiftUIFont)
@@ -358,7 +344,17 @@ private enum InlineCodeStyle {
     }
 }
 
-private struct InlineCodeTextView: NSViewRepresentable {
+/// `NSTextView` の `lineFragmentPadding` 分の水平オフセットを自身で相殺する Markdown テキストビュー。
+private struct MarkdownTextView: View {
+    let content: MarkdownTextViewRepresentable.Content
+
+    var body: some View {
+        MarkdownTextViewRepresentable(content: content)
+            .padding(.horizontal, -InlineCodeStyle.horizontalInset)
+    }
+}
+
+private struct MarkdownTextViewRepresentable: NSViewRepresentable {
     enum Content: Equatable {
         case inline(
             attributed: AttributedString,
@@ -368,13 +364,13 @@ private struct InlineCodeTextView: NSViewRepresentable {
             foregroundColor: NSColor,
             alignment: NSTextAlignment
         )
-        case markdownList(items: [MarkdownListItem], indentWidth: CGFloat)
+        case markdownBlocks(blocks: [MarkdownBlock], listIndentWidth: CGFloat)
 
         var isLeadingAligned: Bool {
             switch self {
             case .inline(_, _, _, _, _, let alignment):
                 alignment == .natural || alignment == .left
-            case .markdownList:
+            case .markdownBlocks:
                 true
             }
         }
@@ -390,7 +386,7 @@ private struct InlineCodeTextView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSTextView {
         let textStorage = NSTextStorage()
-        let layoutManager = InlineCodeLayoutManager()
+        let layoutManager = MarkdownLayoutManager()
         let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         textContainer.lineFragmentPadding = InlineCodeStyle.horizontalInset
         textContainer.widthTracksTextView = false
@@ -526,10 +522,10 @@ private struct InlineCodeTextView: NSViewRepresentable {
                 horizontalPadding: InlineCodeStyle.horizontalPadding,
                 outerSpacing: InlineCodeStyle.outerSpacing
             )
-        case .markdownList(let items, let indentWidth):
-            rendered = makeMarkdownListNSAttributedString(
-                items: items,
-                indentWidth: indentWidth,
+        case .markdownBlocks(let blocks, let listIndentWidth):
+            rendered = makeMarkdownNSAttributedString(
+                from: blocks,
+                listIndentWidth: listIndentWidth,
                 horizontalPadding: InlineCodeStyle.horizontalPadding,
                 outerSpacing: InlineCodeStyle.outerSpacing
             )
@@ -580,10 +576,30 @@ private final class InlineCodeNSTextView: NSTextView {
     }
 }
 
-private final class InlineCodeLayoutManager: NSLayoutManager {
+private final class MarkdownLayoutManager: NSLayoutManager {
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         drawInlineCodeBackgrounds(forGlyphRange: glyphsToShow, at: origin)
+        drawThematicBreaks(forGlyphRange: glyphsToShow, at: origin)
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    private func drawThematicBreaks(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard let textStorage, let textContainer = textContainers.first else { return }
+        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        guard charRange.length > 0 else { return }
+
+        NSColor.separatorColor.setFill()
+        let lineLeft = origin.x + textContainer.lineFragmentPadding
+        let lineWidth = max(0, textContainer.size.width - textContainer.lineFragmentPadding * 2)
+
+        textStorage.enumerateAttribute(.thematicBreak, in: charRange, options: []) { value, range, _ in
+            guard value as? Bool == true, range.length > 0 else { return }
+            let glyphRange = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, _, _ in
+                let y = floor(origin.y + lineRect.midY)
+                NSRect(x: lineLeft, y: y, width: lineWidth, height: 1).fill()
+            }
+        }
     }
 
     private func drawInlineCodeBackgrounds(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
@@ -647,54 +663,6 @@ private final class InlineCodeLayoutManager: NSLayoutManager {
     }
 }
 
-private struct MarkdownListView: View {
-    let items: [MarkdownListItem]
-
-    @ScaledMetric(relativeTo: .title3) private var indentWidth = 18.0
-
-    var body: some View {
-        // インラインコードを含むリストは 1 つの NSTextView に統合し、
-        // 項目ごとの NSTextView 乱立によるレイアウト負荷を防ぐ
-        if items.contains(where: { $0.text.contains("`") }) {
-            InlineCodeTextView(content: .markdownList(items: items, indentWidth: indentWidth))
-                .padding(.horizontal, -InlineCodeStyle.horizontalInset)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            // 同じ深さで最も幅の広いマーカーに揃え、番号の桁数が違っても本文の開始位置をそろえる
-            let widestMarkers = Dictionary(items.map { ($0.depth, markdownListMarkerText(for: $0)) }) { $0.count >= $1.count ? $0 : $1 }
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        ZStack(alignment: .trailing) {
-                            Text(widestMarkers[item.depth] ?? "").hidden()
-                            Text(markdownListMarkerText(for: item))
-                        }
-                        .font(.title3)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                        inlineMarkdownText(item.text, lineSpacing: 3)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.leading, CGFloat(item.depth) * indentWidth)
-                }
-            }
-        }
-    }
-}
-
-private nonisolated func markdownListMarkerText(for item: MarkdownListItem) -> String {
-    switch item.marker {
-    case .ordered(let number): number
-    case .bullet:
-        switch item.depth % 3 {
-        case 0: "•"
-        case 1: "◦"
-        default: "▪"
-        }
-    }
-}
 
 /// Markdown の `![alt](url)` を画像として表示する。クリックすると本文中のリンクと同じく Quick Look または確認のうえ開く
 private struct MarkdownImageView: View {
@@ -801,8 +769,8 @@ private struct MarkdownTableView: View {
         isHeader: Bool,
         background: Color
     ) -> some View {
-        inlineMarkdownText(
-            text,
+        InlineMarkdownText(
+            inlineMarkdown(text),
             textStyle: .body,
             fontWeight: isHeader ? .semibold : .regular,
             alignment: nsTextAlignment(for: alignment)
@@ -2127,6 +2095,305 @@ private nonisolated func strongDelimiterPairs(in characters: [Character]) -> [(o
 
 extension NSAttributedString.Key {
     nonisolated static let inlineCode = NSAttributedString.Key("HypergravityInlineCode")
+    nonisolated static let thematicBreak = NSAttributedString.Key("HypergravityThematicBreak")
+}
+
+/// 連続するテキスト系ブロックを1つの選択可能領域にまとめたセグメント。
+nonisolated enum MarkdownSegment: Equatable, Sendable {
+    case text([MarkdownBlock])
+    case code(language: String, content: String)
+    case table(MarkdownTable)
+    case image(alt: String, url: URL)
+}
+
+/// 連続する見出し・本文・リスト・水平線を `.text` セグメントにまとめる。
+/// コードブロック・テーブル・画像は独立したセグメントとして保持する。
+nonisolated func groupMarkdownSegments(_ blocks: [MarkdownBlock]) -> [MarkdownSegment] {
+    var segments: [MarkdownSegment] = []
+    var pendingTextBlocks: [MarkdownBlock] = []
+
+    func flushText() {
+        if !pendingTextBlocks.isEmpty {
+            segments.append(.text(pendingTextBlocks))
+            pendingTextBlocks.removeAll()
+        }
+    }
+
+    for block in blocks {
+        switch block {
+        case .heading, .prose, .list, .thematicBreak:
+            pendingTextBlocks.append(block)
+        case .code(let language, let content):
+            flushText()
+            segments.append(.code(language: language, content: content))
+        case .table(let table):
+            flushText()
+            segments.append(.table(table))
+        case .image(let alt, let url):
+            flushText()
+            segments.append(.image(alt: alt, url: url))
+        }
+    }
+    flushText()
+    return segments
+}
+
+/// 連続するテキスト系 `MarkdownBlock` 群を、ブロックを跨いで選択・コピー可能な単一の `NSAttributedString` に変換する。
+nonisolated func makeMarkdownNSAttributedString(
+    from blocks: [MarkdownBlock],
+    listIndentWidth: CGFloat = 18,
+    horizontalPadding: CGFloat = 4,
+    outerSpacing: CGFloat = 1.5
+) -> NSAttributedString {
+    let blockSpacing: CGFloat = 8
+    let textBlocks = blocks.filter {
+        switch $0 {
+        case .heading, .prose, .list, .thematicBreak: true
+        case .code, .table, .image: false
+        }
+    }
+
+    let result = NSMutableAttributedString()
+    for (position, block) in textBlocks.enumerated() {
+        let hasNext = position + 1 < textBlocks.count
+
+        switch block {
+        case .heading(let level, let headingText):
+            let part = makeInlineCodeNSMutableAttributedString(
+                from: inlineMarkdown(headingText),
+                textStyle: markdownHeadingTextStyle(for: level),
+                fontWeight: markdownHeadingFontWeight(for: level),
+                horizontalPadding: horizontalPadding,
+                outerSpacing: outerSpacing
+            )
+            let topPadding: CGFloat = level <= 2 ? 4 : 2
+            let fullRange = NSRange(location: 0, length: part.length)
+            applyParagraphStyle(to: part, in: fullRange) { style in
+                style.paragraphSpacingBefore = topPadding
+                style.paragraphSpacing = hasNext ? blockSpacing : 0
+            }
+            if hasNext {
+                appendNewlinePreservingTrailingStyle(to: part)
+            }
+            result.append(part)
+
+        case .prose(let prose):
+            let part = makeInlineCodeNSMutableAttributedString(
+                from: inlineMarkdown(prose),
+                textStyle: .title3,
+                fontWeight: .regular,
+                lineSpacing: 3,
+                horizontalPadding: horizontalPadding,
+                outerSpacing: outerSpacing
+            )
+            if hasNext, part.length > 0 {
+                let tailRange = lastParagraphRange(in: part.string as NSString)
+                applyParagraphStyle(to: part, in: tailRange) { style in
+                    style.paragraphSpacing = blockSpacing
+                }
+                appendNewlinePreservingTrailingStyle(to: part)
+            }
+            result.append(part)
+
+        case .list(let items):
+            result.append(makeMarkdownListAttributedString(
+                items: items,
+                hasNextBlock: hasNext,
+                listIndentWidth: listIndentWidth,
+                blockSpacing: blockSpacing,
+                horizontalPadding: horizontalPadding,
+                outerSpacing: outerSpacing
+            ))
+
+        case .thematicBreak:
+            let breakStyle = NSMutableParagraphStyle()
+            breakStyle.minimumLineHeight = 1
+            breakStyle.maximumLineHeight = 1
+            breakStyle.paragraphSpacingBefore = 4
+            breakStyle.paragraphSpacing = hasNext ? 4 + blockSpacing : 4
+            result.append(NSAttributedString(string: "\n", attributes: [
+                .font: NSFont.preferredFont(forTextStyle: .caption2),
+                .paragraphStyle: breakStyle,
+                .thematicBreak: true,
+            ]))
+
+        case .code, .table, .image:
+            break
+        }
+    }
+
+    return result
+}
+
+private nonisolated func makeMarkdownListAttributedString(
+    items: [MarkdownListItem],
+    hasNextBlock: Bool,
+    listIndentWidth: CGFloat,
+    blockSpacing: CGFloat,
+    horizontalPadding: CGFloat,
+    outerSpacing: CGFloat
+) -> NSAttributedString {
+    let listItemSpacing: CGFloat = 4
+    let listMarkerSpacing: CGFloat = 6
+    let markerFont = monospacedDigitNSFont(for: .title3)
+    let spaceWidth = (" " as NSString).size(withAttributes: [.font: markerFont]).width
+    let spaceKern = listMarkerSpacing - spaceWidth
+
+    // 同じ深さで最も幅の広いマーカーに揃え、番号の桁数が違っても本文の開始位置をそろえる
+    var markerWidthCache: [String: CGFloat] = [:]
+    var widestMarkerWidths: [Int: CGFloat] = [:]
+    let measuredItems: [(item: MarkdownListItem, marker: String, width: CGFloat)] = items.map { item in
+        let marker = markdownListMarkerText(for: item)
+        let width = markerWidthCache[marker] ?? {
+            let measured = ceil((marker as NSString).size(withAttributes: [.font: markerFont]).width)
+            markerWidthCache[marker] = measured
+            return measured
+        }()
+        widestMarkerWidths[item.depth] = max(widestMarkerWidths[item.depth] ?? 0, width)
+        return (item, marker, width)
+    }
+
+    let result = NSMutableAttributedString()
+    for (itemIndex, measured) in measuredItems.enumerated() {
+        let isLastItem = itemIndex + 1 == measuredItems.count
+        let hasFollowingParagraph = !isLastItem || hasNextBlock
+        let trailingSpacing: CGFloat = if !isLastItem {
+            listItemSpacing
+        } else if hasNextBlock {
+            blockSpacing
+        } else {
+            0
+        }
+
+        let item = measured.item
+        let widestWidth = widestMarkerWidths[item.depth] ?? measured.width
+        let baseIndent = CGFloat(item.depth) * listIndentWidth
+        let firstLineIndent = baseIndent + max(0, widestWidth - measured.width)
+        let contentIndent = baseIndent + widestWidth + listMarkerSpacing
+
+        let itemAttributed = NSMutableAttributedString()
+        itemAttributed.append(NSAttributedString(string: measured.marker, attributes: [
+            .font: markerFont,
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]))
+        itemAttributed.append(NSAttributedString(string: " ", attributes: [
+            .font: markerFont,
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .kern: spaceKern,
+        ]))
+        itemAttributed.append(makeInlineCodeNSMutableAttributedString(
+            from: inlineMarkdown(item.text),
+            textStyle: .title3,
+            fontWeight: .regular,
+            lineSpacing: 3,
+            horizontalPadding: horizontalPadding,
+            outerSpacing: outerSpacing
+        ))
+
+        let nsString = itemAttributed.string as NSString
+        let firstParagraph = nsString.paragraphRange(for: NSRange(location: 0, length: 0))
+        let hasContinuation = NSMaxRange(firstParagraph) < nsString.length
+
+        applyParagraphStyle(to: itemAttributed, in: firstParagraph) { style in
+            style.lineSpacing = 3
+            style.firstLineHeadIndent = firstLineIndent
+            style.headIndent = contentIndent
+            style.paragraphSpacing = hasContinuation ? 0 : trailingSpacing
+        }
+
+        if hasContinuation {
+            let restStart = NSMaxRange(firstParagraph)
+            let restRange = NSRange(location: restStart, length: nsString.length - restStart)
+            applyParagraphStyle(to: itemAttributed, in: restRange) { style in
+                style.lineSpacing = 3
+                style.firstLineHeadIndent = contentIndent
+                style.headIndent = contentIndent
+                style.paragraphSpacing = 0
+            }
+            let tailRange = lastParagraphRange(in: nsString)
+            applyParagraphStyle(to: itemAttributed, in: tailRange) { style in
+                style.paragraphSpacing = trailingSpacing
+            }
+        }
+
+        if hasFollowingParagraph {
+            appendNewlinePreservingTrailingStyle(to: itemAttributed)
+        }
+        result.append(itemAttributed)
+    }
+
+    return result
+}
+
+private nonisolated func markdownHeadingTextStyle(for level: Int) -> NSFont.TextStyle {
+    switch level {
+    case 1: return .largeTitle
+    case 2: return .title1
+    case 3: return .title2
+    default: return .title3
+    }
+}
+
+private nonisolated func markdownHeadingFontWeight(for level: Int) -> NSFont.Weight {
+    switch level {
+    case 3: return .semibold
+    default: return .bold
+    }
+}
+
+private nonisolated func markdownListMarkerText(for item: MarkdownListItem) -> String {
+    switch item.marker {
+    case .ordered(let number): number
+    case .bullet:
+        switch item.depth % 3 {
+        case 0: "•"
+        case 1: "◦"
+        default: "▪"
+        }
+    }
+}
+
+private nonisolated func monospacedDigitNSFont(for textStyle: NSFont.TextStyle) -> NSFont {
+    let base = NSFont.preferredFont(forTextStyle: textStyle)
+    let descriptor = base.fontDescriptor.addingAttributes([
+        .featureSettings: [[
+            NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+            NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector,
+        ]]
+    ])
+    return NSFont(descriptor: descriptor, size: 0) ?? base
+}
+
+private nonisolated func lastParagraphRange(in string: NSString) -> NSRange {
+    guard string.length > 0 else { return NSRange(location: 0, length: 0) }
+    return string.paragraphRange(for: NSRange(location: string.length - 1, length: 0))
+}
+
+private nonisolated func applyParagraphStyle(
+    to attributed: NSMutableAttributedString,
+    in range: NSRange,
+    transform: (NSMutableParagraphStyle) -> Void
+) {
+    guard range.length > 0 else { return }
+    attributed.enumerateAttribute(.paragraphStyle, in: range, options: []) { value, subrange, _ in
+        let mutable = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+        transform(mutable)
+        attributed.addAttribute(.paragraphStyle, value: mutable, range: subrange)
+    }
+}
+
+private nonisolated func appendNewlinePreservingTrailingStyle(to attributed: NSMutableAttributedString) {
+    var attrs: [NSAttributedString.Key: Any] = [:]
+    if attributed.length > 0 {
+        let trailing = attributed.attributes(at: attributed.length - 1, effectiveRange: nil)
+        if let font = trailing[.font] {
+            attrs[.font] = font
+        }
+        if let style = trailing[.paragraphStyle] {
+            attrs[.paragraphStyle] = style
+        }
+    }
+    attributed.append(NSAttributedString(string: "\n", attributes: attrs))
 }
 
 /// `AttributedString` にインラインコード（`.code`）のランが含まれるかを返す。
@@ -2167,6 +2434,30 @@ nonisolated func makeInlineCodeNSAttributedString(
     outerSpacing: CGFloat = 1.5,
     paragraphStyle customParagraphStyle: NSParagraphStyle? = nil
 ) -> NSAttributedString {
+    makeInlineCodeNSMutableAttributedString(
+        from: attributed,
+        textStyle: textStyle,
+        fontWeight: fontWeight,
+        lineSpacing: lineSpacing,
+        foregroundColor: foregroundColor,
+        alignment: alignment,
+        horizontalPadding: horizontalPadding,
+        outerSpacing: outerSpacing,
+        paragraphStyle: customParagraphStyle
+    )
+}
+
+private nonisolated func makeInlineCodeNSMutableAttributedString(
+    from attributed: AttributedString,
+    textStyle: NSFont.TextStyle = .title3,
+    fontWeight: NSFont.Weight = .regular,
+    lineSpacing: CGFloat = 0,
+    foregroundColor: NSColor = .labelColor,
+    alignment: NSTextAlignment = .natural,
+    horizontalPadding: CGFloat = 4,
+    outerSpacing: CGFloat = 1.5,
+    paragraphStyle customParagraphStyle: NSParagraphStyle? = nil
+) -> NSMutableAttributedString {
     let paragraphStyle: NSParagraphStyle
     if let customParagraphStyle {
         paragraphStyle = customParagraphStyle
