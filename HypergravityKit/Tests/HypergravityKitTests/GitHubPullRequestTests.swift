@@ -649,6 +649,7 @@ struct GitHubPullRequestTests {
         let batch = try #require(buildBatchPullRequestGraphQLQuery(branches: ["feat/a"]))
         #expect(batch.query.contains("viewer {"))
         #expect(batch.query.contains("headRefOid"))
+        #expect(batch.query.contains("reviews(last: 20)"))
         #expect(batch.query.contains("reviewThreads(first: 20)"))
         #expect(batch.query.contains("comments(last: 10)"))
 
@@ -817,6 +818,68 @@ struct GitHubPullRequestTests {
 
         #expect(store.unarchivedActiveSession == nil)
         #expect(store.pullRequestQueryTargets.map(\.cwd) == ["/tmp/active"])
+    }
+
+    @Test func parseGraphQLResponseExtractsReviewsExcludingViewerAndPending() throws {
+        let json = """
+        {
+          "data": {
+            "viewer": { "login": "Noughts" },
+            "repository": {
+              "pullRequests": {
+                "nodes": [
+                  {
+                    "number": 6239,
+                    "title": "Refactor area",
+                    "url": "https://github.com/smartnews/wanderland/pull/6239",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "feat/area",
+                    "headRefOid": "sha-1",
+                    "mergeQueueEntry": null,
+                    "reviews": {
+                      "nodes": [
+                        {
+                          "id": "PRR_copilot",
+                          "state": "COMMENTED",
+                          "author": { "login": "copilot-pull-request-reviewer" }
+                        },
+                        {
+                          "id": "PRR_self",
+                          "state": "COMMENTED",
+                          "author": { "login": "noughts" }
+                        },
+                        {
+                          "id": "PRR_pending",
+                          "state": "PENDING",
+                          "author": { "login": "alice" }
+                        },
+                        {
+                          "id": "PRR_approved",
+                          "state": "APPROVED",
+                          "author": { "login": "alice" }
+                        },
+                        {
+                          "id": "PRR_dismissed",
+                          "state": "DISMISSED",
+                          "author": { "login": "bob" }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """
+
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)).pullRequest)
+        #expect(pr.reviews == [
+            PullRequestReviewSummary(id: "PRR_copilot", state: .commented, authorLogin: "copilot-pull-request-reviewer"),
+            PullRequestReviewSummary(id: "PRR_approved", state: .approved, authorLogin: "alice"),
+            PullRequestReviewSummary(id: "PRR_dismissed", state: .dismissed, authorLogin: "bob")
+        ])
     }
 }
 

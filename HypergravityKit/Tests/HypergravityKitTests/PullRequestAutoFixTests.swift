@@ -8,6 +8,7 @@ struct PullRequestAutoFixTests {
         status: PullRequestStatus = .draft,
         headRefOid: String? = "sha-1",
         checks: PullRequestChecksSummary? = nil,
+        reviews: [PullRequestReviewSummary] = [],
         unresolvedReviewCommentIds: [String] = [],
         unaddressedIssueCommentIds: [String] = []
     ) -> GitHubPullRequest {
@@ -19,12 +20,13 @@ struct PullRequestAutoFixTests {
             headRefName: "feat/test",
             headRefOid: headRefOid,
             checks: checks,
+            reviews: reviews,
             unresolvedReviewCommentIds: unresolvedReviewCommentIds,
             unaddressedIssueCommentIds: unaddressedIssueCommentIds
         )
     }
 
-    @Test func triggersOnCompletedFailedChecksAndSkipsWhilePending() throws {
+    @Test func triggersOnCompletedFailedChecksAndPassedTransitions() throws {
         let pendingPR = makePR(
             checks: PullRequestChecksSummary(passed: 10, failed: 2, pending: 1, skipped: 0)
         )
@@ -37,6 +39,7 @@ struct PullRequestAutoFixTests {
             ) == nil
         )
 
+        // 初回でも CI 失敗は通知する
         let completedFailedPR = makePR(
             checks: PullRequestChecksSummary(passed: 36, failed: 2, pending: 0, skipped: 0)
         )
@@ -48,11 +51,11 @@ struct PullRequestAutoFixTests {
                 record: PullRequestAutoFixRecord()
             )
         )
-        #expect(trigger.failedChecksCount == 2)
+        #expect(trigger.ciEvent == .failed(count: 2))
         #expect(trigger.newReviewCommentIds.isEmpty)
         #expect(trigger.newIssueCommentIds.isEmpty)
 
-        // 同じ headRefOid に対しては二重発火しない
+        // 同じ headRefOid・同じ失敗結果に対しては二重発火しない
         let recorded = recordingPullRequestAutoFix(PullRequestAutoFixRecord(), trigger: trigger)
         #expect(
             evaluatePullRequestAutoFix(
@@ -63,7 +66,22 @@ struct PullRequestAutoFixTests {
             ) == nil
         )
 
+        // 同じ headRefOid でも Re-run で全通過に変わったら通知する
+        let rerunPassedPR = makePR(
+            checks: PullRequestChecksSummary(passed: 38, failed: 0, pending: 0, skipped: 0)
+        )
+        let passedTrigger = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: rerunPassedPR,
+                record: recorded
+            )
+        )
+        #expect(passedTrigger.ciEvent == .passed(total: 38))
+
         // 新しいコミットが push されて再度 CI が失敗したら再発火する
+        let recordedPassed = recordingPullRequestAutoFix(recorded, trigger: passedTrigger)
         let nextCommitPR = makePR(
             headRefOid: "sha-2",
             checks: PullRequestChecksSummary(passed: 37, failed: 1, pending: 0, skipped: 0)
@@ -73,10 +91,190 @@ struct PullRequestAutoFixTests {
                 sessionId: "s1",
                 cwd: "/repo/a",
                 pullRequest: nextCommitPR,
-                record: recorded
+                record: recordedPassed
             )
         )
-        #expect(nextTrigger.failedChecksCount == 1)
+        #expect(nextTrigger.ciEvent == .failed(count: 1))
+    }
+
+    @Test func skipsInitialPassedChecksButNotifiesAfterBaseline() throws {
+        let alreadyPassedPR = makePR(
+            checks: PullRequestChecksSummary(passed: 35, failed: 0, pending: 0, skipped: 0)
+        )
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: alreadyPassedPR,
+                record: PullRequestAutoFixRecord()
+            ) == nil
+        )
+
+        let baseline = recordingPullRequestBaseline(PullRequestAutoFixRecord(), pullRequest: alreadyPassedPR)
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: alreadyPassedPR,
+                record: baseline
+            ) == nil
+        )
+
+        // 新しいコミットで全通過したら通知する
+        let nextCommitPassedPR = makePR(
+            headRefOid: "sha-2",
+            checks: PullRequestChecksSummary(passed: 35, failed: 0, pending: 0, skipped: 0)
+        )
+        let trigger = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: nextCommitPassedPR,
+                record: baseline
+            )
+        )
+        #expect(trigger.ciEvent == .passed(total: 35))
+    }
+
+    @Test func triggersOnNewReviewsAndDismissalAfterBaseline() throws {
+        let copilotReview = PullRequestReviewSummary(
+            id: "PRR_copilot",
+            state: .commented,
+            authorLogin: "copilot-pull-request-reviewer"
+        )
+        let initialPR = makePR(reviews: [copilotReview])
+
+        // 初回は既存レビューをベースライン記録のみで通知しない
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: initialPR,
+                record: PullRequestAutoFixRecord()
+            ) == nil
+        )
+        let baseline = recordingPullRequestBaseline(PullRequestAutoFixRecord(), pullRequest: initialPR)
+
+        // 新しい APPROVED レビューを検知する
+        let approvedReview = PullRequestReviewSummary(
+            id: "PRR_alice",
+            state: .approved,
+            authorLogin: "alice"
+        )
+        let approvedPR = makePR(reviews: [copilotReview, approvedReview])
+        let approvedTrigger = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: approvedPR,
+                record: baseline
+            )
+        )
+        #expect(approvedTrigger.newReviews == [approvedReview])
+
+        // 同じレビューが DISMISSED に変わったら再検知する
+        let recordedApproved = recordingPullRequestAutoFix(baseline, trigger: approvedTrigger)
+        let dismissedReview = PullRequestReviewSummary(
+            id: "PRR_alice",
+            state: .dismissed,
+            authorLogin: "alice"
+        )
+        let dismissedPR = makePR(reviews: [copilotReview, dismissedReview])
+        let dismissedTrigger = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: dismissedPR,
+                record: recordedApproved
+            )
+        )
+        #expect(dismissedTrigger.newReviews == [dismissedReview])
+    }
+
+    @Test func triggersOnStatusTransitionsAndIgnoresQueuePositionChangesOrInitialTerminalPRs() throws {
+        // 初回から merged / closed の PR は通知しない
+        for terminalStatus in [PullRequestStatus.merged, .closed] {
+            let terminalPR = makePR(
+                status: terminalStatus,
+                checks: PullRequestChecksSummary(passed: 0, failed: 1, pending: 0, skipped: 0),
+                unresolvedReviewCommentIds: ["PRRC_1"],
+                unaddressedIssueCommentIds: ["IC_1"]
+            )
+            #expect(
+                evaluatePullRequestAutoFix(
+                    sessionId: "s1",
+                    cwd: "/repo/a",
+                    pullRequest: terminalPR,
+                    record: PullRequestAutoFixRecord()
+                ) == nil
+            )
+        }
+
+        // draft -> open (Ready for review)
+        let draftPR = makePR(status: .draft)
+        let baseline = recordingPullRequestBaseline(PullRequestAutoFixRecord(), pullRequest: draftPR)
+
+        let openPR = makePR(status: .open)
+        let readyTrigger = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: openPR,
+                record: baseline
+            )
+        )
+        #expect(readyTrigger.statusChange == PullRequestStatusChange(from: .draft, to: .open))
+
+        // open -> inMergeQueue
+        let recordedOpen = recordingPullRequestAutoFix(baseline, trigger: readyTrigger)
+        let queued3PR = makePR(status: .inMergeQueue(position: 3))
+        let queuedTrigger = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: queued3PR,
+                record: recordedOpen
+            )
+        )
+        #expect(queuedTrigger.statusChange == PullRequestStatusChange(from: .open, to: .inMergeQueue(position: 3)))
+
+        // マージキュー順位の変化だけでは通知しない
+        let recordedQueued = recordingPullRequestAutoFix(recordedOpen, trigger: queuedTrigger)
+        let queued1PR = makePR(status: .inMergeQueue(position: 1))
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: queued1PR,
+                record: recordedQueued
+            ) == nil
+        )
+
+        // inMergeQueue -> merged は 1 回通知し、それ以降は通知しない
+        let mergedPR = makePR(
+            status: .merged,
+            unresolvedReviewCommentIds: ["PRRC_ignored_after_merge"]
+        )
+        let mergedTrigger = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: mergedPR,
+                record: recordedQueued
+            )
+        )
+        #expect(mergedTrigger.statusChange == PullRequestStatusChange(from: .inMergeQueue(position: 3), to: .merged))
+        #expect(mergedTrigger.newReviewCommentIds.isEmpty)
+
+        let recordedMerged = recordingPullRequestAutoFix(recordedQueued, trigger: mergedTrigger)
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: mergedPR,
+                record: recordedMerged
+            ) == nil
+        )
     }
 
     @Test func triggersOnReviewAndIssueCommentsAndDeduplicatesHandledIds() throws {
@@ -95,7 +293,7 @@ struct PullRequestAutoFixTests {
                 record: PullRequestAutoFixRecord()
             )
         )
-        #expect(first.failedChecksCount == 0)
+        #expect(first.ciEvent == nil)
         #expect(first.newReviewCommentIds == ["PRRC_1"])
         #expect(first.newIssueCommentIds == ["IC_1"])
 
@@ -127,30 +325,11 @@ struct PullRequestAutoFixTests {
         #expect(second.newIssueCommentIds.isEmpty)
     }
 
-    @Test func ignoresMergedClosedAndMergeQueuePullRequests() {
-        let statuses: [PullRequestStatus] = [.inMergeQueue(position: 1), .merged, .closed]
-        for status in statuses {
-            let pr = makePR(
-                status: status,
-                checks: PullRequestChecksSummary(passed: 0, failed: 1, pending: 0, skipped: 0),
-                unresolvedReviewCommentIds: ["PRRC_1"],
-                unaddressedIssueCommentIds: ["IC_1"]
-            )
-            #expect(
-                evaluatePullRequestAutoFix(
-                    sessionId: "s1",
-                    cwd: "/repo/a",
-                    pullRequest: pr,
-                    record: PullRequestAutoFixRecord()
-                ) == nil
-            )
-        }
-    }
-
-    @Test func resolvesBackgroundSessionsPrefersActivePerCwdAndSkipsArchivedOrBusy() {
+    @Test func resolvesBackgroundSessionsRecordsBaselinesAndSkipsArchivedOrBusy() {
         let sessions = [
             ACPSessionSummary(sessionId: "s-archived", cwd: "/repo/archived", title: "Archived", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-bg", cwd: "/repo/bg", title: "Background", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s-clean", cwd: "/repo/clean", title: "Clean", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-shared-latest", cwd: "/repo/shared", title: "Shared Latest", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-shared-active", cwd: "/repo/shared", title: "Shared Active", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-running", cwd: "/repo/running", title: "Running", updatedAt: nil),
@@ -160,15 +339,27 @@ struct PullRequestAutoFixTests {
         ]
 
         let failingPR = makePR(
+            number: 6201,
             checks: PullRequestChecksSummary(passed: 5, failed: 1, pending: 0, skipped: 0),
             unresolvedReviewCommentIds: ["PRRC_1"]
+        )
+        let cleanPR = makePR(
+            number: 6202,
+            status: .open,
+            checks: PullRequestChecksSummary(passed: 10, failed: 0, pending: 0, skipped: 0)
+        )
+        let runningCleanPR = makePR(
+            number: 6203,
+            status: .open,
+            checks: PullRequestChecksSummary(passed: 10, failed: 0, pending: 0, skipped: 0)
         )
 
         let pullRequestsByCwd: [String: GitHubPullRequest] = [
             "/repo/archived": failingPR,
             "/repo/bg": failingPR,
+            "/repo/clean": cleanPR,
             "/repo/shared": failingPR,
-            "/repo/running": failingPR,
+            "/repo/running": runningCleanPR,
             "/repo/loading": failingPR,
             "/repo/inflight": failingPR,
             "/repo/errored": failingPR
@@ -180,7 +371,7 @@ struct PullRequestAutoFixTests {
             "s-errored": SessionState(sessionId: "s-errored", cwd: "/repo/errored", errorMessage: "load failed")
         ]
 
-        let triggers = resolvePullRequestAutoFixTargets(
+        let resolution = resolvePullRequestAutoFixTargets(
             pullRequestsByCwd: pullRequestsByCwd,
             sessions: sessions,
             archivedSessionIds: ["s-archived"],
@@ -191,15 +382,24 @@ struct PullRequestAutoFixTests {
             recordsByPullRequestURL: [:]
         )
 
-        #expect(triggers.map(\.sessionId) == ["s-bg", "s-shared-active"])
+        #expect(resolution.triggers.map(\.sessionId) == ["s-bg", "s-shared-active"])
+        #expect(resolution.baselineUpdatesByURL[cleanPR.url]?.hasBaseline == true)
+        #expect(resolution.baselineUpdatesByURL[cleanPR.url]?.lastStatus == .open)
+        // 実行中セッションの PR はベースラインを進めない
+        #expect(resolution.baselineUpdatesByURL[runningCleanPR.url] == nil)
     }
 
-    @Test func buildsConcisePromptWithAllDetectedReasons() {
+    @Test func buildsConcisePromptWithAllDetectedEvents() {
         let trigger = PullRequestAutoFixTrigger(
             sessionId: "s1",
             cwd: "/repo/a",
             pullRequest: makePR(number: 6201),
-            failedChecksCount: 2,
+            statusChange: PullRequestStatusChange(from: .draft, to: .open),
+            ciEvent: .passed(total: 35),
+            newReviews: [
+                PullRequestReviewSummary(id: "PRR_1", state: .approved, authorLogin: "alice"),
+                PullRequestReviewSummary(id: "PRR_2", state: .commented, authorLogin: "copilot-pull-request-reviewer")
+            ],
             newReviewCommentIds: ["PRRC_1"],
             newIssueCommentIds: ["IC_1", "IC_2"]
         )
@@ -207,7 +407,10 @@ struct PullRequestAutoFixTests {
         let prompt = buildPullRequestAutoFixPrompt(for: trigger)
         #expect(prompt.contains("PR #6201"))
         #expect(prompt.contains("https://github.com/smartnews/wanderland/pull/6201"))
-        #expect(prompt.contains("CI failed (2 checks)"))
+        #expect(prompt.contains("Status changed: draft -> open"))
+        #expect(prompt.contains("Review from @alice: APPROVED"))
+        #expect(prompt.contains("Review from @copilot-pull-request-reviewer: COMMENTED"))
+        #expect(prompt.contains("CI passed (35 checks)"))
         #expect(prompt.contains("1 unresolved review comment"))
         #expect(prompt.contains("2 unaddressed PR comments"))
     }

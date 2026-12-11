@@ -765,7 +765,7 @@ final class HypergravityStore {
     private func triggerPullRequestAutoFixesIfNeeded() {
         guard client != nil else { return }
 
-        let triggers = resolvePullRequestAutoFixTargets(
+        let resolution = resolvePullRequestAutoFixTargets(
             pullRequestsByCwd: pullRequestsByCwd,
             sessions: sessions,
             archivedSessionIds: archivedSessionIds,
@@ -775,9 +775,12 @@ final class HypergravityStore {
             inFlightAutoFixSessionIds: Set(autoFixTasks.keys),
             recordsByPullRequestURL: pullRequestAutoFixRecordsByURL
         )
-        guard !triggers.isEmpty else { return }
+        for (url, baseline) in resolution.baselineUpdatesByURL {
+            pullRequestAutoFixRecordsByURL[url] = baseline
+        }
+        guard !resolution.triggers.isEmpty else { return }
 
-        for trigger in triggers {
+        for trigger in resolution.triggers {
             let task = Task { [weak self] in
                 guard let self else { return }
                 defer {
@@ -814,6 +817,10 @@ final class HypergravityStore {
                     pullRequest: pullRequest,
                     record: currentRecord
                 ) else {
+                    let updatedBaseline = recordingPullRequestBaseline(currentRecord, pullRequest: pullRequest)
+                    if updatedBaseline != currentRecord {
+                        self.pullRequestAutoFixRecordsByURL[pullRequest.url] = updatedBaseline
+                    }
                     return
                 }
 

@@ -36,6 +36,19 @@ nonisolated struct PullRequestChecksSummary: Equatable, Sendable {
     var isPending: Bool { pending > 0 }
 }
 
+nonisolated enum PullRequestReviewState: String, Equatable, Sendable {
+    case approved = "APPROVED"
+    case changesRequested = "CHANGES_REQUESTED"
+    case commented = "COMMENTED"
+    case dismissed = "DISMISSED"
+}
+
+nonisolated struct PullRequestReviewSummary: Equatable, Sendable {
+    let id: String
+    let state: PullRequestReviewState
+    let authorLogin: String
+}
+
 nonisolated struct GitHubPullRequest: Equatable, Sendable {
     let number: Int
     let title: String
@@ -44,6 +57,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
     let headRefName: String
     let headRefOid: String?
     let checks: PullRequestChecksSummary?
+    let reviews: [PullRequestReviewSummary]
     let unresolvedReviewCommentIds: [String]
     let unaddressedIssueCommentIds: [String]
 
@@ -55,6 +69,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         headRefName: String,
         headRefOid: String? = nil,
         checks: PullRequestChecksSummary? = nil,
+        reviews: [PullRequestReviewSummary] = [],
         unresolvedReviewCommentIds: [String] = [],
         unaddressedIssueCommentIds: [String] = []
     ) {
@@ -65,6 +80,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         self.headRefName = headRefName
         self.headRefOid = headRefOid
         self.checks = checks
+        self.reviews = reviews
         self.unresolvedReviewCommentIds = unresolvedReviewCommentIds
         self.unaddressedIssueCommentIds = unaddressedIssueCommentIds
     }
@@ -172,8 +188,19 @@ private nonisolated struct GraphQLPullRequestResponse: Decodable {
         let headRefOid: String?
         let mergeQueueEntry: MergeQueueEntryNode?
         let commits: CommitConnection?
+        let reviews: ReviewConnection?
         let reviewThreads: ReviewThreadConnection?
         let comments: CommentConnection?
+    }
+
+    struct ReviewConnection: Decodable {
+        let nodes: [ReviewNode]?
+    }
+
+    struct ReviewNode: Decodable {
+        let id: String
+        let state: String
+        let author: ActorNode?
     }
 
     struct ReviewThreadConnection: Decodable {
@@ -289,6 +316,38 @@ private nonisolated func isSameGitHubActor(_ lhs: String?, _ rhs: String) -> Boo
     return lhs.caseInsensitiveCompare(rhs) == .orderedSame
 }
 
+/// 他者（viewer 以外）による確定済みレビュー（APPROVED / CHANGES_REQUESTED / COMMENTED / DISMISSED）を抽出する。
+private nonisolated func parsePullRequestReviews(
+    from reviews: GraphQLPullRequestResponse.ReviewConnection?,
+    viewerLogin: String?
+) -> [PullRequestReviewSummary] {
+    guard let viewerLogin, !viewerLogin.isEmpty,
+          let nodes = reviews?.nodes else {
+        return []
+    }
+
+    var summaries: [PullRequestReviewSummary] = []
+    var seen = Set<String>()
+    for node in nodes {
+        guard !node.id.isEmpty,
+              let authorLogin = node.author?.login,
+              !authorLogin.isEmpty,
+              !isSameGitHubActor(authorLogin, viewerLogin),
+              let state = PullRequestReviewState(rawValue: node.state.uppercased()),
+              seen.insert(node.id).inserted else {
+            continue
+        }
+        summaries.append(
+            PullRequestReviewSummary(
+                id: node.id,
+                state: state,
+                authorLogin: authorLogin
+            )
+        )
+    }
+    return summaries
+}
+
 /// 未解決のレビュースレッドのうち、最新コメントが自分（viewer）以外であるものの最新コメント ID を抽出する。
 private nonisolated func parseUnresolvedReviewCommentIds(
     from reviewThreads: GraphQLPullRequestResponse.ReviewThreadConnection?,
@@ -364,6 +423,10 @@ private nonisolated func selectRepresentativePullRequest(
         headRefName: selected.node.headRefName,
         headRefOid: selected.node.headRefOid,
         checks: parseChecksSummary(from: selected.node.commits),
+        reviews: parsePullRequestReviews(
+            from: selected.node.reviews,
+            viewerLogin: viewerLogin
+        ),
         unresolvedReviewCommentIds: parseUnresolvedReviewCommentIds(
             from: selected.node.reviewThreads,
             viewerLogin: viewerLogin
@@ -428,6 +491,15 @@ commits(last: 1) {
           }
         }
       }
+    }
+  }
+}
+reviews(last: 20) {
+  nodes {
+    id
+    state
+    author {
+      login
     }
   }
 }
@@ -527,7 +599,7 @@ nonisolated func parseBatchPullRequestGraphQLResponse(
     return results
 }
 
-private nonisolated func isOpenPullRequestStatus(_ status: PullRequestStatus) -> Bool {
+nonisolated func isOpenPullRequestStatus(_ status: PullRequestStatus) -> Bool {
     switch status {
     case .draft, .open, .inMergeQueue:
         return true
