@@ -1,50 +1,139 @@
 import Foundation
 
+nonisolated struct PullRequestStatusChange: Equatable, Sendable {
+    let from: PullRequestStatus
+    let to: PullRequestStatus
+}
+
+nonisolated enum PullRequestCIEvent: Equatable, Sendable {
+    case passed(total: Int)
+    case failed(count: Int)
+}
+
 nonisolated struct PullRequestAutoFixRecord: Equatable, Sendable {
-    var handledFailedCIHeadOid: String?
+    var lastStatus: PullRequestStatus?
+    var handledCIHeadOid: String?
+    var handledCIFailed: Bool?
+    var handledReviewStatesById: [String: PullRequestReviewState] = [:]
     var handledReviewCommentIds: Set<String> = []
     var handledIssueCommentIds: Set<String> = []
+
+    var hasBaseline: Bool { lastStatus != nil }
 }
 
 nonisolated struct PullRequestAutoFixTrigger: Equatable, Sendable {
     let sessionId: String
     let cwd: String
     let pullRequest: GitHubPullRequest
-    let failedChecksCount: Int
+    let statusChange: PullRequestStatusChange?
+    let ciEvent: PullRequestCIEvent?
+    let newReviews: [PullRequestReviewSummary]
     let newReviewCommentIds: [String]
     let newIssueCommentIds: [String]
+
+    init(
+        sessionId: String,
+        cwd: String,
+        pullRequest: GitHubPullRequest,
+        statusChange: PullRequestStatusChange? = nil,
+        ciEvent: PullRequestCIEvent? = nil,
+        newReviews: [PullRequestReviewSummary] = [],
+        newReviewCommentIds: [String] = [],
+        newIssueCommentIds: [String] = []
+    ) {
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.pullRequest = pullRequest
+        self.statusChange = statusChange
+        self.ciEvent = ciEvent
+        self.newReviews = newReviews
+        self.newReviewCommentIds = newReviewCommentIds
+        self.newIssueCommentIds = newIssueCommentIds
+    }
 }
 
-nonisolated func isAutoFixEligiblePullRequestStatus(_ status: PullRequestStatus) -> Bool {
-    switch status {
-    case .draft, .open:
+nonisolated struct PullRequestAutoFixResolution: Equatable, Sendable {
+    let triggers: [PullRequestAutoFixTrigger]
+    let baselineUpdatesByURL: [URL: PullRequestAutoFixRecord]
+}
+
+nonisolated func isSamePullRequestStatusKind(_ lhs: PullRequestStatus, _ rhs: PullRequestStatus) -> Bool {
+    switch (lhs, rhs) {
+    case (.draft, .draft),
+         (.open, .open),
+         (.inMergeQueue, .inMergeQueue),
+         (.merged, .merged),
+         (.closed, .closed):
         return true
-    case .inMergeQueue, .merged, .closed:
+    default:
         return false
     }
 }
 
-/// 1 つのセッションに紐づく PR 状態と処理済み記録から、AutoFix を発火すべきかを判定する。
+private nonisolated func completedCIResult(
+    for pullRequest: GitHubPullRequest
+) -> (headOid: String, checks: PullRequestChecksSummary)? {
+    guard let checks = pullRequest.checks,
+          !checks.isPending,
+          checks.total > 0,
+          let headOid = pullRequest.headRefOid,
+          !headOid.isEmpty else {
+        return nil
+    }
+    return (headOid, checks)
+}
+
+private nonisolated func evaluateCIEvent(
+    for pullRequest: GitHubPullRequest,
+    record: PullRequestAutoFixRecord
+) -> PullRequestCIEvent? {
+    guard let (headOid, checks) = completedCIResult(for: pullRequest) else {
+        return nil
+    }
+    let isFailed = checks.failed > 0
+    guard record.handledCIHeadOid != headOid || record.handledCIFailed != isFailed else {
+        return nil
+    }
+    if isFailed {
+        return .failed(count: checks.failed)
+    }
+    return record.hasBaseline ? .passed(total: checks.total) : nil
+}
+
+/// 1 つのセッションに紐づく PR 状態と既読ベースラインから、エージェントへ通知すべき PR イベントを判定する。
 nonisolated func evaluatePullRequestAutoFix(
     sessionId: String,
     cwd: String,
     pullRequest: GitHubPullRequest,
     record: PullRequestAutoFixRecord
 ) -> PullRequestAutoFixTrigger? {
-    guard isAutoFixEligiblePullRequestStatus(pullRequest.status) else {
-        return nil
+    let statusChange: PullRequestStatusChange?
+    if let previousStatus = record.lastStatus,
+       !isSamePullRequestStatusKind(previousStatus, pullRequest.status) {
+        statusChange = PullRequestStatusChange(from: previousStatus, to: pullRequest.status)
+    } else {
+        statusChange = nil
     }
 
-    let failedChecksCount: Int
-    if let checks = pullRequest.checks,
-       !checks.isPending,
-       checks.failed > 0,
-       let headOid = pullRequest.headRefOid,
-       !headOid.isEmpty,
-       record.handledFailedCIHeadOid != headOid {
-        failedChecksCount = checks.failed
+    guard isOpenPullRequestStatus(pullRequest.status) else {
+        guard let statusChange else { return nil }
+        return PullRequestAutoFixTrigger(
+            sessionId: sessionId,
+            cwd: cwd,
+            pullRequest: pullRequest,
+            statusChange: statusChange
+        )
+    }
+
+    let ciEvent = evaluateCIEvent(for: pullRequest, record: record)
+
+    let newReviews: [PullRequestReviewSummary]
+    if record.hasBaseline {
+        newReviews = pullRequest.reviews.filter { review in
+            record.handledReviewStatesById[review.id] != review.state
+        }
     } else {
-        failedChecksCount = 0
+        newReviews = []
     }
 
     let newReviewCommentIds = pullRequest.unresolvedReviewCommentIds.filter {
@@ -54,7 +143,11 @@ nonisolated func evaluatePullRequestAutoFix(
         !record.handledIssueCommentIds.contains($0)
     }
 
-    guard failedChecksCount > 0 || !newReviewCommentIds.isEmpty || !newIssueCommentIds.isEmpty else {
+    guard statusChange != nil
+        || ciEvent != nil
+        || !newReviews.isEmpty
+        || !newReviewCommentIds.isEmpty
+        || !newIssueCommentIds.isEmpty else {
         return nil
     }
 
@@ -62,27 +155,46 @@ nonisolated func evaluatePullRequestAutoFix(
         sessionId: sessionId,
         cwd: cwd,
         pullRequest: pullRequest,
-        failedChecksCount: failedChecksCount,
+        statusChange: statusChange,
+        ciEvent: ciEvent,
+        newReviews: newReviews,
         newReviewCommentIds: newReviewCommentIds,
         newIssueCommentIds: newIssueCommentIds
     )
 }
 
-/// 発火した AutoFix トリガーを処理済み記録へ反映する。
+/// PR の現在状態を既読ベースラインとして記録する（未通知の初回状態や変化なしの観測結果を反映）。
+nonisolated func recordingPullRequestBaseline(
+    _ record: PullRequestAutoFixRecord,
+    pullRequest: GitHubPullRequest
+) -> PullRequestAutoFixRecord {
+    var next = record
+    next.lastStatus = pullRequest.status
+
+    if let (headOid, checks) = completedCIResult(for: pullRequest) {
+        next.handledCIHeadOid = headOid
+        next.handledCIFailed = checks.failed > 0
+    }
+
+    for review in pullRequest.reviews {
+        next.handledReviewStatesById[review.id] = review.state
+    }
+
+    return next
+}
+
+/// 発火した PR イベント通知トリガーを処理済み記録・ベースラインへ反映する。
 nonisolated func recordingPullRequestAutoFix(
     _ record: PullRequestAutoFixRecord,
     trigger: PullRequestAutoFixTrigger
 ) -> PullRequestAutoFixRecord {
-    var next = record
-    if trigger.failedChecksCount > 0, let headOid = trigger.pullRequest.headRefOid, !headOid.isEmpty {
-        next.handledFailedCIHeadOid = headOid
-    }
+    var next = recordingPullRequestBaseline(record, pullRequest: trigger.pullRequest)
     next.handledReviewCommentIds.formUnion(trigger.newReviewCommentIds)
     next.handledIssueCommentIds.formUnion(trigger.newIssueCommentIds)
     return next
 }
 
-/// 未アーカイブのセッション一覧と取得済み PR 情報から、AutoFix を発火すべき対象一覧を算出する。
+/// 未アーカイブのセッション一覧と取得済み PR 情報から、通知すべきトリガーとベースライン更新対象を算出する。
 /// 同じ `cwd` に複数セッションがある場合は、アクティブセッションを優先し、なければ先頭（最新）1 件のみを対象にする。
 nonisolated func resolvePullRequestAutoFixTargets(
     pullRequestsByCwd: [String: GitHubPullRequest],
@@ -93,8 +205,10 @@ nonisolated func resolvePullRequestAutoFixTargets(
     loadingSessionIds: Set<String>,
     inFlightAutoFixSessionIds: Set<String>,
     recordsByPullRequestURL: [URL: PullRequestAutoFixRecord]
-) -> [PullRequestAutoFixTrigger] {
-    guard !pullRequestsByCwd.isEmpty else { return [] }
+) -> PullRequestAutoFixResolution {
+    guard !pullRequestsByCwd.isEmpty else {
+        return PullRequestAutoFixResolution(triggers: [], baselineUpdatesByURL: [:])
+    }
 
     var representativeSessionIdByCwd: [String: String] = [:]
     var orderedCwds: [String] = []
@@ -120,6 +234,8 @@ nonisolated func resolvePullRequestAutoFixTargets(
     }
 
     var triggers: [PullRequestAutoFixTrigger] = []
+    var baselineUpdatesByURL: [URL: PullRequestAutoFixRecord] = [:]
+
     for cwd in orderedCwds {
         guard let pullRequest = pullRequestsByCwd[cwd],
               let sessionId = representativeSessionIdByCwd[cwd],
@@ -140,34 +256,69 @@ nonisolated func resolvePullRequestAutoFixTargets(
             record: record
         ) {
             triggers.append(trigger)
+        } else {
+            let updatedBaseline = recordingPullRequestBaseline(record, pullRequest: pullRequest)
+            if updatedBaseline != record {
+                baselineUpdatesByURL[pullRequest.url] = updatedBaseline
+            }
         }
     }
 
-    return triggers
+    return PullRequestAutoFixResolution(
+        triggers: triggers,
+        baselineUpdatesByURL: baselineUpdatesByURL
+    )
 }
 
-/// 検知した PR の異常・未対応コメントを `agy` に伝える最小限のプロンプトを生成する。
+private nonisolated func pullRequestPromptStatusLabel(_ status: PullRequestStatus) -> String {
+    switch status {
+    case .draft:
+        return "draft"
+    case .open:
+        return "open"
+    case .inMergeQueue:
+        return "in merge queue"
+    case .merged:
+        return "merged"
+    case .closed:
+        return "closed"
+    }
+}
+
+/// 検知した PR の変化イベントを `agy` に伝える最小限のプロンプトを生成する。
 nonisolated func buildPullRequestAutoFixPrompt(for trigger: PullRequestAutoFixTrigger) -> String {
-    var reasons: [String] = []
-    if trigger.failedChecksCount > 0 {
-        let label = trigger.failedChecksCount == 1 ? "check" : "checks"
-        reasons.append("- CI failed (\(trigger.failedChecksCount) \(label))")
+    var events: [String] = []
+    if let statusChange = trigger.statusChange {
+        events.append("- Status changed: \(pullRequestPromptStatusLabel(statusChange.from)) -> \(pullRequestPromptStatusLabel(statusChange.to))")
+    }
+    for review in trigger.newReviews {
+        events.append("- Review from @\(review.authorLogin): \(review.state.rawValue)")
+    }
+    if let ciEvent = trigger.ciEvent {
+        switch ciEvent {
+        case .passed(let total):
+            let label = total == 1 ? "check" : "checks"
+            events.append("- CI passed (\(total) \(label))")
+        case .failed(let count):
+            let label = count == 1 ? "check" : "checks"
+            events.append("- CI failed (\(count) \(label))")
+        }
     }
     if !trigger.newReviewCommentIds.isEmpty {
         let count = trigger.newReviewCommentIds.count
         let label = count == 1 ? "comment" : "comments"
-        reasons.append("- \(count) unresolved review \(label)")
+        events.append("- \(count) unresolved review \(label)")
     }
     if !trigger.newIssueCommentIds.isEmpty {
         let count = trigger.newIssueCommentIds.count
         let label = count == 1 ? "comment" : "comments"
-        reasons.append("- \(count) unaddressed PR \(label)")
+        events.append("- \(count) unaddressed PR \(label)")
     }
 
     return """
-    Auto-fix triggered for PR #\(trigger.pullRequest.number) (\(trigger.pullRequest.url.absoluteString)):
-    \(reasons.joined(separator: "\n"))
+    PR #\(trigger.pullRequest.number) (\(trigger.pullRequest.url.absoluteString)) updated:
+    \(events.joined(separator: "\n"))
 
-    Please inspect the failing CI checks and unaddressed review/PR comments using `gh`, fix the issues, reply to and resolve addressed review threads, and push your changes.
+    Please inspect the latest PR status, reviews, CI checks, or comments using `gh` if needed, and take appropriate action (fix failing checks or review feedback, reply to and resolve addressed threads, or report/proceed as appropriate).
     """
 }
