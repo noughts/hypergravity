@@ -165,6 +165,8 @@ struct TimelineScrollTests {
         #expect(pinned.shouldFollowContentHeightGrowth(from: 1000, to: 1180))
         #expect(!pinned.shouldFollowContentHeightGrowth(from: 0, to: 1180))
         #expect(!pinned.shouldFollowContentHeightGrowth(from: 1000, to: 1000.2))
+        // リサイズによる幅変更に伴う高さ増加では自動スクロールを発火させない
+        #expect(!pinned.shouldFollowContentHeightGrowth(from: 1000, to: 1180, widthChanged: true))
 
         let unpinned = TimelineScrollState(isPinnedToBottom: false, hasUnreadMessages: false, scrollAnchorMinY: 200)
         #expect(!unpinned.shouldFollowContentHeightGrowth(from: 1000, to: 1180))

@@ -323,4 +323,33 @@ struct MarkdownTests {
         let relativeURL = URL(string: "relative/path")!
         #expect(timelineLinkAction(for: relativeURL) == .confirm(relativeURL))
     }
+
+    @Test func makeMarkdownListNSAttributedStringPreservesMarkersIndentAndInlineCode() {
+        let items = [
+            MarkdownListItem(marker: .bullet, depth: 0, text: "親項目 `roles/owner`"),
+            MarkdownListItem(marker: .bullet, depth: 1, text: "子項目 `firebaseauth`\n2行目"),
+            MarkdownListItem(marker: .ordered("1."), depth: 0, text: "番号付き `foo`"),
+        ]
+        let rendered = makeMarkdownListNSAttributedString(items: items, indentWidth: 18)
+
+        #expect(rendered.string == "•\t親項目 roles/owner\n◦\t子項目 firebaseauth\u{2028}2行目\n1.\t番号付き foo")
+
+        // インラインコード属性が付与されていること
+        var codeSpans: [String] = []
+        let nsString = rendered.string as NSString
+        rendered.enumerateAttribute(.inlineCode, in: NSRange(location: 0, length: rendered.length)) { value, range, _ in
+            if value as? Bool == true {
+                codeSpans.append(nsString.substring(with: range))
+            }
+        }
+        #expect(codeSpans == ["roles/owner", "firebaseauth", "foo"])
+
+        // ネストした項目のインデントが親より深いこと
+        let childLocation = nsString.range(of: "◦").location
+        let parentStyle = rendered.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        let childStyle = rendered.attribute(.paragraphStyle, at: childLocation, effectiveRange: nil) as? NSParagraphStyle
+        #expect((parentStyle?.firstLineHeadIndent ?? -1) == 0)
+        #expect((childStyle?.firstLineHeadIndent ?? 0) == 18)
+        #expect((childStyle?.headIndent ?? 0) > (childStyle?.firstLineHeadIndent ?? 0))
+    }
 }
