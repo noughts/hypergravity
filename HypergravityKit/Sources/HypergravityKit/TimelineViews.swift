@@ -682,44 +682,28 @@ private struct ThoughtBlockView: View {
     let text: String
     let timestamp: Date?
     let strategy: ThoughtTranslationStrategy
-    let cache: ThoughtTranslationCache
-    /// 行の原文 → Translation による訳文。
-    @State private var translations: [String: AttributedString]
+    @Environment(\.thoughtTranslationCoordinator) private var translationCoordinator
     @State private var showsOriginal = false
-    /// 翻訳を実行する設定。nil の間は `.translationTask` が動かない。
-    @State private var translationConfiguration: TranslationSession.Configuration?
-    /// 言語データが未ダウンロードのとき、ボタンで始める翻訳の設定。
-    @State private var pendingConfiguration: TranslationSession.Configuration?
+    /// 言語データが未ダウンロードのとき、ボタンで始める翻訳リクエスト。
+    @State private var pendingRequest: ThoughtTranslationRequest?
 
-    init(
-        text: String,
-        timestamp: Date?,
-        strategy: ThoughtTranslationStrategy,
-        cache: ThoughtTranslationCache = .shared
-    ) {
-        self.text = text
-        self.timestamp = timestamp
-        self.strategy = strategy
-        self.cache = cache
-        _translations = State(
-            initialValue: cache.translations(for: text, strategy: strategy, target: systemLanguage()) ?? [:]
-        )
+    private var translations: [String: AttributedString] {
+        translationCoordinator?.cache.translations(for: text, strategy: strategy, target: systemLanguage()) ?? [:]
     }
 
-    private var hasTranslation: Bool { !translations.isEmpty }
-
     var body: some View {
+        let currentTranslations = translations
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Label("Thinking", systemImage: "brain")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                translationControl
+                translationControl(hasTranslation: !currentTranslations.isEmpty)
                 TimelineTimestampText(timestamp: timestamp)
             }
 
             InlineMarkdownText(
-                translatedThought(text, translations: showsOriginal ? [:] : translations),
+                translatedThought(text, translations: showsOriginal ? [:] : currentTranslations),
                 lineSpacing: 3,
                 foregroundColor: .secondaryLabelColor
             )
@@ -731,25 +715,20 @@ private struct ThoughtBlockView: View {
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         // 設定で翻訳方式が変わったら、まだ訳していないブロックの準備をやり直す。
         .task(id: [text, strategy.rawValue]) { await prepareTranslation() }
-        .translationTask(translationConfiguration) { session in await translate(with: session) }
     }
 
     @ViewBuilder
-    private var translationControl: some View {
+    private func translationControl(hasTranslation: Bool) -> some View {
         if hasTranslation {
             Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
                 showsOriginal.toggle()
             }
             .buttonStyle(.link)
             .font(.subheadline)
-        } else if let pendingConfiguration {
+        } else if let pendingRequest {
             // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
             Button("Translate", systemImage: "translate") {
-                if translationConfiguration == nil {
-                    translationConfiguration = pendingConfiguration
-                } else {
-                    translationConfiguration?.invalidate()
-                }
+                translationCoordinator?.enqueue(pendingRequest)
             }
             .buttonStyle(.link)
             .font(.subheadline)
@@ -758,36 +737,24 @@ private struct ThoughtBlockView: View {
 
     /// システム言語でない Thinking の翻訳を準備する。言語データがあればすぐ訳し、なければボタンを出す（副作用: 言語データの状態取得）。
     private func prepareTranslation() async {
-        guard !hasTranslation else { return }
+        pendingRequest = nil
+        guard translations.isEmpty else { return }
         let target = systemLanguage()
-        if let cached = cache.translations(for: text, strategy: strategy, target: target) {
-            translations = cached
-            return
-        }
         guard let source = thoughtSourceLanguage(text, differentFrom: target) else { return }
-        let configuration = TranslationSession.Configuration(
-            source: source, target: target, preferredStrategy: strategy.sessionStrategy
+        let request = ThoughtTranslationRequest(
+            text: text,
+            source: source,
+            target: target,
+            strategy: strategy
         )
-        switch await LanguageAvailability(preferredStrategy: configuration.preferredStrategy).status(from: source, to: target) {
-        case .installed: translationConfiguration = configuration
-        case .supported: pendingConfiguration = configuration
+        let status = await LanguageAvailability(preferredStrategy: strategy.sessionStrategy)
+            .status(from: source, to: target)
+        guard !Task.isCancelled else { return }
+        switch status {
+        case .installed: translationCoordinator?.enqueue(request)
+        case .supported: pendingRequest = request
         default: return
         }
-    }
-
-    /// 行を順に訳し、すべて訳し終えてから一度に表示する（副作用: 翻訳の実行）。
-    /// 訳せた行から反映するとそのたびに高さが変わるため、表示の切り替えは 1 回にまとめる。
-    /// `translate(batch:)` は書式付きの文字列を渡しても書式と `skipsTranslation` を無視するため、行ごとに訳す。
-    private func translate(with session: TranslationSession) async {
-        var translated: [String: AttributedString] = [:]
-        for line in thoughtLines(text) where translated[line] == nil {
-            guard !Task.isCancelled else { return }
-            translated[line] = try? await session.translate(translationSource(line)).attributedTargetText
-        }
-        guard !translated.isEmpty else { return }
-        let target = translationConfiguration?.target ?? systemLanguage()
-        cache.store(translated, for: text, strategy: strategy, target: target)
-        translations = translated
     }
 }
 
@@ -2370,9 +2337,9 @@ private struct ToolCallImageThumbnailsPreview: View {
     return ThoughtBlockView(
         text: sourceText,
         timestamp: Date(),
-        strategy: .highFidelity,
-        cache: cache
+        strategy: .highFidelity
     )
+    .environment(\.thoughtTranslationCoordinator, ThoughtTranslationCoordinator(cache: cache))
     .padding(20)
     .frame(width: 680)
     .preferredColorScheme(.dark)

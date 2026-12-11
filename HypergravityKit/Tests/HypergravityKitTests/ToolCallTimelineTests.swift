@@ -172,6 +172,88 @@ struct ToolCallTimelineTests {
         #expect(cache.translations(for: "Other", strategy: .highFidelity, target: japanese) == nil)
     }
 
+    @Test func thoughtTranslationQueueSerializesSessionsAndDeduplicatesRequests() {
+        let english = Locale.Language(identifier: "en-US")
+        let french = Locale.Language(identifier: "fr-FR")
+        let japanese = Locale.Language(identifier: "ja-JP")
+
+        let en1 = ThoughtTranslationRequest(text: "First", source: english, target: japanese, strategy: .highFidelity)
+        let en2 = ThoughtTranslationRequest(text: "Second", source: english, target: japanese, strategy: .highFidelity)
+        let fr1 = ThoughtTranslationRequest(text: "Bonjour", source: french, target: japanese, strategy: .highFidelity)
+
+        var queue = ThoughtTranslationQueue()
+        #expect(queue.enqueue(en1) == en1.sessionKey)
+        // 重複追加やアクティブ中の追加では新しいセッションを開始しない
+        #expect(queue.enqueue(en1) == nil)
+        #expect(queue.enqueue(fr1) == nil)
+        #expect(queue.enqueue(en2) == nil)
+
+        // 実行中キー（en）のリクエストを順に消費し、実行中の重複追加も弾く
+        #expect(queue.takeNext(for: en1.sessionKey) == en1)
+        #expect(queue.enqueue(en1) == nil)
+        #expect(queue.takeNext(for: en1.sessionKey) == en2)
+        #expect(queue.takeNext(for: en1.sessionKey) == nil)
+
+        // en セッション終了時に残っている fr セッションへ切り替わる
+        #expect(queue.finishSession(for: en1.sessionKey) == fr1.sessionKey)
+        #expect(queue.takeNext(for: fr1.sessionKey) == fr1)
+        #expect(queue.takeNext(for: fr1.sessionKey) == nil)
+        #expect(queue.finishSession(for: fr1.sessionKey) == nil)
+        #expect(queue.activeKey == nil)
+    }
+
+    @Test func thoughtTranslationQueueDropPendingAndReset() {
+        let english = Locale.Language(identifier: "en-US")
+        let french = Locale.Language(identifier: "fr-FR")
+        let japanese = Locale.Language(identifier: "ja-JP")
+
+        let en1 = ThoughtTranslationRequest(text: "First", source: english, target: japanese, strategy: .highFidelity)
+        let en2 = ThoughtTranslationRequest(text: "Second", source: english, target: japanese, strategy: .highFidelity)
+        let fr1 = ThoughtTranslationRequest(text: "Bonjour", source: french, target: japanese, strategy: .lowLatency)
+
+        var queue = ThoughtTranslationQueue()
+        _ = queue.enqueue(en1)
+        _ = queue.enqueue(en2)
+        _ = queue.enqueue(fr1)
+
+        _ = queue.takeNext(for: en1.sessionKey)
+        queue.dropPending(for: en1.sessionKey)
+        #expect(queue.finishSession(for: en1.sessionKey) == fr1.sessionKey)
+
+        queue.reset()
+        #expect(queue.pending.isEmpty)
+        #expect(queue.activeKey == nil)
+        #expect(queue.inFlight == nil)
+    }
+
+    @Test @MainActor func thoughtTranslationCoordinatorDefersUntilAttachedAndSkipsCached() {
+        let cache = ThoughtTranslationCache()
+        let coordinator = ThoughtTranslationCoordinator(cache: cache)
+        let english = Locale.Language(identifier: "en-US")
+        let japanese = Locale.Language(identifier: "ja-JP")
+
+        let cached = ThoughtTranslationRequest(text: "Cached", source: english, target: japanese, strategy: .highFidelity)
+        let uncached = ThoughtTranslationRequest(text: "Uncached", source: english, target: japanese, strategy: .highFidelity)
+        cache.store(["Cached": AttributedString("キャッシュ済み")], for: cached.text, strategy: cached.strategy, target: japanese)
+
+        // アタッチ前にキャッシュ済みリクエストを積んでも configuration は立たない
+        coordinator.enqueue(cached)
+        #expect(coordinator.configuration == nil)
+
+        // アタッチ前に未キャッシュリクエストを積むと、アタッチ後に configuration が立つ
+        coordinator.enqueue(uncached)
+        #expect(coordinator.configuration == nil)
+
+        coordinator.setAttached(true)
+        #expect(coordinator.configuration?.source == english)
+        #expect(coordinator.configuration?.target == japanese)
+        #expect(coordinator.configuration?.preferredStrategy == .highFidelity)
+
+        // デタッチすると configuration がクリアされる
+        coordinator.setAttached(false)
+        #expect(coordinator.configuration == nil)
+    }
+
     @Test func summarizeToolCallGroupAggregatesByKindAndPrioritizesActive() {
         let calls = [
             ToolCallState(

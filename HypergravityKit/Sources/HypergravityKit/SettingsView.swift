@@ -154,6 +154,7 @@ private struct ThoughtTranslationSection: View {
     @Binding var strategy: ThoughtTranslationStrategy
     @State private var status: LanguageAvailability.Status?
     @State private var downloadConfiguration: TranslationSession.Configuration?
+    @State private var isAttached = false
 
     var body: some View {
         Section {
@@ -177,9 +178,16 @@ private struct ThoughtTranslationSection: View {
             Text("Thinking Translation")
         }
         .task(id: strategy) { await refreshStatus() }
+        .onAppear { isAttached = true }
+        .onDisappear {
+            isAttached = false
+            downloadConfiguration = nil
+        }
         .translationTask(downloadConfiguration) { session in
+            guard isAttached, !Task.isCancelled else { return }
             // ダウンロードの確認と進行状況は Translation が表示する。
             try? await session.prepareTranslation()
+            guard isAttached else { return }
             await refreshStatus()
             downloadConfiguration = nil
         }

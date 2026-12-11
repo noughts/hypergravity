@@ -1,5 +1,7 @@
 import Foundation
 import NaturalLanguage
+import Observation
+import SwiftUI
 import Translation
 
 /// 思考ブロックの翻訳方式。設定画面で選ぶ。
@@ -117,6 +119,7 @@ nonisolated func normalizingTranslatedInlineCode(_ attributed: AttributedString)
 
 /// 思考ブロックの訳文をアプリ終了までメモリに保持するキャッシュ。
 /// スクロールやセッション切り替えでビューが再生成されても、再翻訳とレイアウトシフトを防ぐ。
+@Observable
 final class ThoughtTranslationCache {
     static let shared = ThoughtTranslationCache()
 
@@ -145,4 +148,188 @@ final class ThoughtTranslationCache {
         guard !translations.isEmpty else { return }
         storage[Key(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)] = translations
     }
+}
+
+/// 同じ `TranslationSession` を共有できる翻訳条件の組。
+nonisolated struct ThoughtTranslationSessionKey: Hashable, Sendable {
+    let source: Locale.Language
+    let target: Locale.Language
+    let strategy: ThoughtTranslationStrategy
+}
+
+/// 1 つの思考ブロックに対する翻訳リクエスト。
+nonisolated struct ThoughtTranslationRequest: Hashable, Sendable {
+    let text: String
+    let source: Locale.Language
+    let target: Locale.Language
+    let strategy: ThoughtTranslationStrategy
+
+    var sessionKey: ThoughtTranslationSessionKey {
+        ThoughtTranslationSessionKey(source: source, target: target, strategy: strategy)
+    }
+}
+
+/// `.translationTask` の実行を 1 セッションずつ直列化する純粋なキュー状態。
+nonisolated struct ThoughtTranslationQueue: Equatable, Sendable {
+    private(set) var pending: [ThoughtTranslationRequest] = []
+    private(set) var activeKey: ThoughtTranslationSessionKey?
+    private(set) var inFlight: ThoughtTranslationRequest?
+
+    /// リクエストをキューへ積み、新たにセッションを開始すべきならそのキーを返す。
+    mutating func enqueue(_ request: ThoughtTranslationRequest) -> ThoughtTranslationSessionKey? {
+        guard inFlight != request, !pending.contains(request) else { return nil }
+        pending.append(request)
+        guard activeKey == nil else { return nil }
+        activeKey = request.sessionKey
+        return request.sessionKey
+    }
+
+    /// 実行中のセッションキーに一致する次のリクエストを取り出す。
+    mutating func takeNext(for key: ThoughtTranslationSessionKey) -> ThoughtTranslationRequest? {
+        guard activeKey == key else { return nil }
+        guard let index = pending.firstIndex(where: { $0.sessionKey == key }) else {
+            inFlight = nil
+            return nil
+        }
+        let request = pending.remove(at: index)
+        inFlight = request
+        return request
+    }
+
+    /// 指定キーの未処理リクエストを取り除く（ダウンロード拒否などで連続失敗するのを防ぐ）。
+    mutating func dropPending(for key: ThoughtTranslationSessionKey) {
+        pending.removeAll { $0.sessionKey == key }
+    }
+
+    /// 現在のセッションを終了し、次に開始すべきセッションキーがあれば返す。
+    mutating func finishSession(for key: ThoughtTranslationSessionKey) -> ThoughtTranslationSessionKey? {
+        guard activeKey == key else { return nil }
+        inFlight = nil
+        guard let nextKey = pending.first?.sessionKey else {
+            activeKey = nil
+            return nil
+        }
+        activeKey = nextKey
+        return nextKey
+    }
+
+    /// アタッチ先ビューが消えたときにキュー全体を初期化する。
+    mutating func reset() {
+        pending.removeAll()
+        activeKey = nil
+        inFlight = nil
+    }
+}
+
+/// スクロールやセッション切替で消えない上位ビューに `.translationTask` を集約するためのコーディネータ。
+/// `LazyVStack` 内のセルが disappear しても `TranslationSession` が無効化されないようにする。
+@Observable
+final class ThoughtTranslationCoordinator {
+    let cache: ThoughtTranslationCache
+    private(set) var configuration: TranslationSession.Configuration?
+
+    @ObservationIgnored private var queue = ThoughtTranslationQueue()
+    @ObservationIgnored private var isAttached = false
+
+    init(cache: ThoughtTranslationCache = .shared) {
+        self.cache = cache
+    }
+
+    /// `.translationTask` を付けた上位ビューの表示状態を反映する。
+    func setAttached(_ attached: Bool) {
+        isAttached = attached
+        if !attached {
+            queue.reset()
+            configuration = nil
+        } else if configuration == nil, let key = queue.activeKey {
+            activateConfiguration(for: key)
+        }
+    }
+
+    /// 未翻訳の思考ブロックを翻訳キューへ積む。
+    func enqueue(_ request: ThoughtTranslationRequest) {
+        guard cache.translations(for: request.text, strategy: request.strategy, target: request.target) == nil else {
+            return
+        }
+        guard let nextKey = queue.enqueue(request) else { return }
+        if isAttached {
+            activateConfiguration(for: nextKey)
+        }
+    }
+
+    /// 上位ビューの `.translationTask` から呼ばれ、同じ言語ペアの思考ブロックを順に翻訳する（副作用: 翻訳の実行）。
+    /// `translate(batch:)` は書式付きの文字列を渡しても書式と `skipsTranslation` を無視するため、行ごとに訳す。
+    func run(with session: TranslationSession) async {
+        guard let activeKey = queue.activeKey else { return }
+        while isAttached, !Task.isCancelled, let request = queue.takeNext(for: activeKey) {
+            if cache.translations(for: request.text, strategy: request.strategy, target: request.target) != nil {
+                continue
+            }
+            guard let translated = await translateLines(of: request.text, using: session) else {
+                queue.dropPending(for: activeKey)
+                break
+            }
+            cache.store(translated, for: request.text, strategy: request.strategy, target: request.target)
+        }
+        guard isAttached else {
+            queue.reset()
+            configuration = nil
+            return
+        }
+        if let nextKey = queue.finishSession(for: activeKey) {
+            activateConfiguration(for: nextKey)
+        } else {
+            configuration = nil
+        }
+    }
+
+    private func translateLines(
+        of text: String,
+        using session: TranslationSession
+    ) async -> [String: AttributedString]? {
+        var translated: [String: AttributedString] = [:]
+        for line in thoughtLines(text) where translated[line] == nil {
+            guard isAttached, !Task.isCancelled else { return nil }
+            do {
+                translated[line] = try await session.translate(translationSource(line)).attributedTargetText
+            } catch {
+                return nil
+            }
+        }
+        return translated
+    }
+
+    private func activateConfiguration(for key: ThoughtTranslationSessionKey) {
+        if configuration?.source == key.source,
+           configuration?.target == key.target,
+           configuration?.preferredStrategy == key.strategy.sessionStrategy {
+            configuration?.invalidate()
+        } else {
+            configuration = TranslationSession.Configuration(
+                source: key.source,
+                target: key.target,
+                preferredStrategy: key.strategy.sessionStrategy
+            )
+        }
+    }
+}
+
+/// `.translationTask` を独立したリーフビューに隔離し、`configuration` 変化で親ビュー全体が再評価されるのを防ぐ。
+struct ThoughtTranslationHostView: View {
+    let coordinator: ThoughtTranslationCoordinator
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear { coordinator.setAttached(true) }
+            .onDisappear { coordinator.setAttached(false) }
+            .translationTask(coordinator.configuration) { session in
+                await coordinator.run(with: session)
+            }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var thoughtTranslationCoordinator: ThoughtTranslationCoordinator?
 }

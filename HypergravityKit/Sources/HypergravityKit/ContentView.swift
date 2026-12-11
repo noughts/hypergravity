@@ -23,6 +23,7 @@ struct ContentView: View {
     @State private var isArchivedExpanded = false
     @State private var collapsedProjectGroupIds: Set<String> = []
     @State private var prRefreshTrigger = 0
+    @State private var thoughtTranslation = ThoughtTranslationCoordinator()
 
     private var shouldPollPullRequests: Bool {
         let env = ProcessInfo.processInfo.environment
@@ -190,6 +191,8 @@ struct ContentView: View {
             prRefreshTrigger += 1
             Task { await store.refreshQuotaUsage() }
         }
+        .environment(\.thoughtTranslationCoordinator, thoughtTranslation)
+        .background(ThoughtTranslationHostView(coordinator: thoughtTranslation))
     }
 
     // MARK: - Sidebar
