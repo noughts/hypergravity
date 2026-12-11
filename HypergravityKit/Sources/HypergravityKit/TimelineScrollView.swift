@@ -199,19 +199,24 @@ struct TimelineScrollView: View {
                                 ToolCallGroupView(toolCalls: toolCalls, cwd: session.cwd)
                             }
                         }
-                        .onGeometryChange(for: CGSize.self) { geometry in
-                            isLast ? geometry.size : .zero
-                        } action: { oldSize, newSize in
-                            guard isLast, oldSize != .zero, newSize != .zero else { return }
-                            let widthChanged = abs(newSize.width - oldSize.width) > 0.5
-                            if !tracker.isUserScrolling
-                                && tracker.state.shouldFollowContentHeightGrowth(
-                                    from: Double(oldSize.height),
-                                    to: Double(newSize.height),
-                                    widthChanged: widthChanged
-                                )
-                            {
-                                scheduleFollowScrollToBottom(using: proxy)
+                        .background {
+                            if isLast {
+                                Color.clear
+                                    .onGeometryChange(for: CGSize.self) { geometry in
+                                        geometry.size
+                                    } action: { oldSize, newSize in
+                                        guard oldSize != .zero, newSize != .zero else { return }
+                                        let widthChanged = abs(newSize.width - oldSize.width) > 0.5
+                                        if !tracker.isUserScrolling
+                                            && tracker.state.shouldFollowContentHeightGrowth(
+                                                from: Double(oldSize.height),
+                                                to: Double(newSize.height),
+                                                widthChanged: widthChanged
+                                            )
+                                        {
+                                            scheduleFollowScrollToBottom(using: proxy)
+                                        }
+                                    }
                             }
                         }
                         .id(entry.id)

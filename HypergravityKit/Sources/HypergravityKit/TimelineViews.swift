@@ -190,7 +190,7 @@ private struct AgentMessageContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(groupMarkdownSegments(splitMarkdownBlocks(text)).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(MarkdownRenderCache.shared.segments(for: text).enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .text(let blocks):
                     MarkdownTextView(
@@ -389,6 +389,206 @@ private enum InlineCodeStyle {
     }
 }
 
+/// `NSCache` 上で値型のキーと値を扱うための軽量ラッパー。
+@MainActor
+private final class ValueCache<Key: Hashable, Value> {
+    private final class KeyBox: NSObject {
+        let key: Key
+        private let cachedHash: Int
+
+        init(_ key: Key) {
+            self.key = key
+            self.cachedHash = key.hashValue
+        }
+
+        override var hash: Int { cachedHash }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? KeyBox else { return false }
+            return cachedHash == other.cachedHash && key == other.key
+        }
+    }
+
+    private final class ValueBox: NSObject {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    private let cache = NSCache<KeyBox, ValueBox>()
+
+    init(countLimit: Int) {
+        cache.countLimit = countLimit
+    }
+
+    func getOrInsert(_ key: Key, compute: () -> Value) -> Value {
+        let boxedKey = KeyBox(key)
+        if let cached = cache.object(forKey: boxedKey) {
+            return cached.value
+        }
+        let value = compute()
+        cache.setObject(ValueBox(value), forKey: boxedKey)
+        return value
+    }
+}
+
+/// セル再利用時の再パース・再レイアウトを避けるための揮発性インメモリ描画キャッシュ。
+@MainActor
+private final class MarkdownRenderCache {
+    static let shared = MarkdownRenderCache()
+
+    struct MeasuredEntry {
+        let height: CGFloat
+        let usedWidth: CGFloat
+    }
+
+    /// 構築済み `NSAttributedString` と幅別レイアウト計測結果をまとめて保持する参照型エントリ。
+    /// `Coordinator` が参照を保持することで、`sizeThatFits` のホットパスから `Content` の再ハッシュと `NSCache` 参照を省く。
+    @MainActor
+    final class RenderedEntry {
+        let attributedString: NSAttributedString
+        let hasInlineCode: Bool
+        let hasThematicBreaks: Bool
+        var unconstrainedSize: CGSize?
+        private var measuredSizes: [Int: MeasuredEntry] = [:]
+
+        init(attributedString: NSAttributedString, hasInlineCode: Bool, hasThematicBreaks: Bool) {
+            self.attributedString = attributedString
+            self.hasInlineCode = hasInlineCode
+            self.hasThematicBreaks = hasThematicBreaks
+        }
+
+        private static func quantizedWidth(_ width: CGFloat) -> Int? {
+            guard width.isFinite else { return nil }
+            return Int(round(width * 2))
+        }
+
+        func measuredSize(for width: CGFloat) -> MeasuredEntry? {
+            guard let key = Self.quantizedWidth(width) else { return nil }
+            return measuredSizes[key]
+        }
+
+        func setMeasuredSize(height: CGFloat, usedWidth: CGFloat, for width: CGFloat) {
+            guard let key = Self.quantizedWidth(width) else { return }
+            if measuredSizes.count >= 16 {
+                measuredSizes.removeAll(keepingCapacity: true)
+            }
+            measuredSizes[key] = MeasuredEntry(height: height, usedWidth: usedWidth)
+        }
+    }
+
+    private let segmentsCache = ValueCache<String, [MarkdownSegment]>(countLimit: 512)
+    private let renderedCache = ValueCache<MarkdownTextViewRepresentable.Content, RenderedEntry>(countLimit: 512)
+    private var textViewPool: [InlineCodeNSTextView] = []
+    private let maxTextViewPoolSize = 24
+
+    func dequeueTextView() -> InlineCodeNSTextView {
+        if let recycled = textViewPool.popLast() {
+            return recycled
+        }
+        let textStorage = NSTextStorage()
+        let layoutManager = MarkdownLayoutManager()
+        layoutManager.allowsNonContiguousLayout = true
+        let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.lineFragmentPadding = InlineCodeStyle.horizontalInset
+        textContainer.widthTracksTextView = false
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+
+        let textView = InlineCodeNSTextView(frame: .zero, textContainer: textContainer)
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.isVerticallyResizable = false
+        textView.isHorizontallyResizable = false
+        textView.allowsUndo = false
+        textView.usesFindPanel = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.isAutomaticTextCompletionEnabled = false
+        textView.smartInsertDeleteEnabled = false
+        textView.writingToolsBehavior = .none
+        textView.postsFrameChangedNotifications = false
+        textView.postsBoundsChangedNotifications = false
+        textView.textContainerInset = NSSize(width: 0, height: InlineCodeStyle.verticalInset)
+        textView.linkTextAttributes = [
+            .foregroundColor: NSColor.linkColor,
+            .cursor: NSCursor.pointingHand,
+        ]
+        return textView
+    }
+
+    func recycleTextView(_ textView: NSTextView) {
+        guard let inlineTextView = textView as? InlineCodeNSTextView else { return }
+        inlineTextView.delegate = nil
+        inlineTextView.setSelectedRange(NSRange(location: 0, length: 0))
+        if let storage = inlineTextView.textStorage, storage.length > 0 {
+            storage.deleteCharacters(in: NSRange(location: 0, length: storage.length))
+        }
+        guard textViewPool.count < maxTextViewPoolSize else { return }
+        textViewPool.append(inlineTextView)
+    }
+
+    func segments(for text: String) -> [MarkdownSegment] {
+        segmentsCache.getOrInsert(text) {
+            groupMarkdownSegments(splitMarkdownBlocks(text))
+        }
+    }
+
+    func renderedEntry(for content: MarkdownTextViewRepresentable.Content) -> RenderedEntry {
+        renderedCache.getOrInsert(content) {
+            let rendered: NSAttributedString
+            let hasInlineCode: Bool
+            let hasThematicBreaks: Bool
+            switch content {
+            case .inline(let attributed, let textStyle, let fontWeight, let lineSpacing, let foregroundColor, let alignment):
+                rendered = makeInlineCodeNSAttributedString(
+                    from: attributed,
+                    textStyle: textStyle,
+                    fontWeight: fontWeight,
+                    lineSpacing: lineSpacing,
+                    foregroundColor: foregroundColor,
+                    alignment: alignment,
+                    horizontalPadding: InlineCodeStyle.horizontalPadding,
+                    outerSpacing: InlineCodeStyle.outerSpacing
+                )
+                hasInlineCode = true
+                hasThematicBreaks = false
+            case .markdownBlocks(let blocks, let listIndentWidth):
+                rendered = makeMarkdownNSAttributedString(
+                    from: blocks,
+                    listIndentWidth: listIndentWidth,
+                    horizontalPadding: InlineCodeStyle.horizontalPadding,
+                    outerSpacing: InlineCodeStyle.outerSpacing
+                )
+                hasInlineCode = Self.containsTrueAttribute(.inlineCode, in: rendered)
+                hasThematicBreaks = blocks.contains(.thematicBreak)
+            }
+            return RenderedEntry(
+                attributedString: rendered,
+                hasInlineCode: hasInlineCode,
+                hasThematicBreaks: hasThematicBreaks
+            )
+        }
+    }
+
+    private static func containsTrueAttribute(_ key: NSAttributedString.Key, in string: NSAttributedString) -> Bool {
+        var found = false
+        string.enumerateAttribute(key, in: NSRange(location: 0, length: string.length), options: []) { value, _, stop in
+            if value as? Bool == true {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+}
+
 /// `NSTextView` の `lineFragmentPadding` 分の水平オフセットを自身で相殺する Markdown テキストビュー。
 private struct MarkdownTextView: View {
     let content: MarkdownTextViewRepresentable.Content
@@ -400,7 +600,7 @@ private struct MarkdownTextView: View {
 }
 
 private struct MarkdownTextViewRepresentable: NSViewRepresentable {
-    enum Content: Equatable {
+    enum Content: Hashable {
         case inline(
             attributed: AttributedString,
             textStyle: NSFont.TextStyle,
@@ -419,6 +619,11 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
                 true
             }
         }
+
+        /// 親の幅いっぱいに配置されるコンテンツか（幅無制限の理想サイズ計測が不要）。
+        var fillsAvailableWidth: Bool {
+            if case .markdownBlocks = self { true } else { false }
+        }
     }
 
     let content: Content
@@ -430,31 +635,8 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSTextView {
-        let textStorage = NSTextStorage()
-        let layoutManager = MarkdownLayoutManager()
-        let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-        textContainer.lineFragmentPadding = InlineCodeStyle.horizontalInset
-        textContainer.widthTracksTextView = false
-        layoutManager.addTextContainer(textContainer)
-        textStorage.addLayoutManager(layoutManager)
-
-        let textView = InlineCodeNSTextView(frame: .zero, textContainer: textContainer)
+        let textView = MarkdownRenderCache.shared.dequeueTextView()
         textView.delegate = context.coordinator
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.drawsBackground = false
-        textView.isVerticallyResizable = false
-        textView.isHorizontallyResizable = false
-        textView.allowsUndo = false
-        textView.usesFindPanel = false
-        textView.isAutomaticLinkDetectionEnabled = false
-        textView.postsFrameChangedNotifications = false
-        textView.postsBoundsChangedNotifications = false
-        textView.textContainerInset = NSSize(width: 0, height: InlineCodeStyle.verticalInset)
-        textView.linkTextAttributes = [
-            .foregroundColor: NSColor.linkColor,
-            .cursor: NSCursor.pointingHand,
-        ]
         applyContent(to: textView, coordinator: context.coordinator)
         return textView
     }
@@ -464,16 +646,27 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         applyContent(to: textView, coordinator: context.coordinator)
     }
 
+    static func dismantleNSView(_ nsView: NSTextView, coordinator: Coordinator) {
+        MarkdownRenderCache.shared.recycleTextView(nsView)
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, nsView textView: NSTextView, context: Context) -> CGSize? {
         guard let layoutManager = textView.layoutManager,
               let textContainer = textView.textContainer else {
             return nil
         }
         let coordinator = context.coordinator
+        let entry = coordinator.renderedEntry
         let verticalInset = textView.textContainerInset.height * 2
 
-        guard let rawWidth = proposal.width else {
-            if let unconstrained = coordinator.unconstrainedSize {
+        guard let rawWidth = proposal.width, rawWidth.isFinite else {
+            if content.fillsAvailableWidth {
+                // 幅いっぱいに配置されるコンテンツは幅無制限の理想サイズ計測が不要。
+                // `NSTableRowView._uncachedAutomaticRowHeight` 等が問い合わせる `.infinity` / `nil` での
+                // 余計な `NSLayoutManager.ensureLayout` を避ける。
+                return coordinator.lastMeasurement?.size ?? CGSize(width: 1, height: 1)
+            }
+            if let unconstrained = entry?.unconstrainedSize {
                 return unconstrained
             }
             let measured = measureSize(
@@ -482,7 +675,7 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
                 textContainer: textContainer,
                 verticalInset: verticalInset
             )
-            coordinator.unconstrainedSize = measured.size
+            entry?.unconstrainedSize = measured.size
             return measured.size
         }
 
@@ -501,10 +694,16 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         }
 
         // 1 行に収まるテキストは、提案幅が理想幅以上である限り折り返しが発生せず高さが不変
-        if let unconstrained = coordinator.unconstrainedSize,
+        if let unconstrained = entry?.unconstrainedSize,
            targetWidth >= unconstrained.width {
             let size = CGSize(width: targetWidth, height: unconstrained.height)
             coordinator.lastMeasurement = (size: size, usedWidth: unconstrained.width)
+            return size
+        }
+
+        if let cached = entry?.measuredSize(for: targetWidth) {
+            let size = CGSize(width: targetWidth, height: cached.height)
+            coordinator.lastMeasurement = (size: size, usedWidth: cached.usedWidth)
             return size
         }
 
@@ -516,8 +715,9 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         )
         let size = CGSize(width: targetWidth, height: measured.size.height)
         coordinator.lastMeasurement = (size: size, usedWidth: measured.usedWidth)
+        entry?.setMeasuredSize(height: measured.size.height, usedWidth: measured.usedWidth, for: targetWidth)
         if measured.isSingleLine && measured.usedWidth < targetWidth {
-            coordinator.unconstrainedSize = CGSize(width: max(measured.usedWidth, 1), height: measured.size.height)
+            entry?.unconstrainedSize = CGSize(width: max(measured.usedWidth, 1), height: measured.size.height)
         }
         return size
     }
@@ -554,37 +754,22 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         coordinator.lastContent = content
         coordinator.invalidateSizeCache()
 
-        let rendered: NSAttributedString
-        switch content {
-        case .inline(let attributed, let textStyle, let fontWeight, let lineSpacing, let foregroundColor, let alignment):
-            rendered = makeInlineCodeNSAttributedString(
-                from: attributed,
-                textStyle: textStyle,
-                fontWeight: fontWeight,
-                lineSpacing: lineSpacing,
-                foregroundColor: foregroundColor,
-                alignment: alignment,
-                horizontalPadding: InlineCodeStyle.horizontalPadding,
-                outerSpacing: InlineCodeStyle.outerSpacing
-            )
-        case .markdownBlocks(let blocks, let listIndentWidth):
-            rendered = makeMarkdownNSAttributedString(
-                from: blocks,
-                listIndentWidth: listIndentWidth,
-                horizontalPadding: InlineCodeStyle.horizontalPadding,
-                outerSpacing: InlineCodeStyle.outerSpacing
-            )
+        let entry = MarkdownRenderCache.shared.renderedEntry(for: content)
+        coordinator.renderedEntry = entry
+        if let markdownLM = textView.layoutManager as? MarkdownLayoutManager {
+            markdownLM.hasInlineCode = entry.hasInlineCode
+            markdownLM.hasThematicBreaks = entry.hasThematicBreaks
         }
+        let rendered = entry.attributedString
         if textView.textStorage?.isEqual(to: rendered) != true {
             textView.textStorage?.setAttributedString(rendered)
-            textView.invalidateIntrinsicContentSize()
         }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var openURL: OpenURLAction
         var lastContent: Content?
-        var unconstrainedSize: CGSize?
+        var renderedEntry: MarkdownRenderCache.RenderedEntry?
         var lastMeasurement: (size: CGSize, usedWidth: CGFloat)?
 
         init(openURL: OpenURLAction) {
@@ -592,7 +777,6 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         }
 
         func invalidateSizeCache() {
-            unconstrainedSize = nil
             lastMeasurement = nil
         }
 
@@ -622,9 +806,16 @@ private final class InlineCodeNSTextView: NSTextView {
 }
 
 private final class MarkdownLayoutManager: NSLayoutManager {
+    var hasInlineCode = true
+    var hasThematicBreaks = true
+
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
-        drawInlineCodeBackgrounds(forGlyphRange: glyphsToShow, at: origin)
-        drawThematicBreaks(forGlyphRange: glyphsToShow, at: origin)
+        if hasInlineCode {
+            drawInlineCodeBackgrounds(forGlyphRange: glyphsToShow, at: origin)
+        }
+        if hasThematicBreaks {
+            drawThematicBreaks(forGlyphRange: glyphsToShow, at: origin)
+        }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
@@ -906,7 +1097,11 @@ private struct ThoughtBlockView: View {
         pendingRequest = nil
         guard translations.isEmpty else { return }
         let target = systemLanguage()
-        guard let source = thoughtSourceLanguage(text, differentFrom: target) else { return }
+        let textToDetect = text
+        let source = await Task.detached(priority: .utility) {
+            thoughtSourceLanguage(textToDetect, differentFrom: target)
+        }.value
+        guard !Task.isCancelled, let source else { return }
         let request = ThoughtTranslationRequest(
             text: text,
             source: source,
@@ -937,6 +1132,44 @@ struct LiveDurationText: View {
     }
 }
 
+/// ツール呼び出しグループのサマリー文字列をセル再利用時に再ローカライズしないための揮発性キャッシュ。
+@MainActor
+private final class ToolCallSummaryCache {
+    static let shared = ToolCallSummaryCache()
+
+    private struct Key: Hashable {
+        struct Item: Hashable {
+            let toolCallId: String
+            let name: String
+            let title: String
+            let kind: String?
+            let status: ToolCallStatus
+        }
+        let items: [Item]
+        let localeIdentifier: String
+    }
+
+    private let cache = ValueCache<Key, [ToolCallSummarySegment]>(countLimit: 512)
+
+    func segments(for toolCalls: [ToolCallState], locale: Locale) -> [ToolCallSummarySegment] {
+        let key = Key(
+            items: toolCalls.map {
+                Key.Item(
+                    toolCallId: $0.toolCallId,
+                    name: $0.name,
+                    title: $0.title,
+                    kind: $0.kind,
+                    status: $0.status
+                )
+            },
+            localeIdentifier: locale.identifier
+        )
+        return cache.getOrInsert(key) {
+            summarizeToolCallGroup(toolCalls, locale: locale)
+        }
+    }
+}
+
 struct ToolCallGroupView: View {
     let toolCalls: [ToolCallState]
     var cwd: String? = nil
@@ -950,7 +1183,7 @@ struct ToolCallGroupView: View {
     }
 
     private var segments: [ToolCallSummarySegment] {
-        summarizeToolCallGroup(toolCalls, locale: locale)
+        ToolCallSummaryCache.shared.segments(for: toolCalls, locale: locale)
     }
 
     private var thumbnails: [ToolCallThumbnail] {
@@ -1794,32 +2027,32 @@ struct ElicitationCardView: View {
 
 // MARK: - Lightweight Markdown Block Splitter
 
-nonisolated enum MarkdownTableAlignment: Equatable, Sendable {
+nonisolated enum MarkdownTableAlignment: Hashable, Sendable {
     case leading
     case center
     case trailing
 }
 
-nonisolated struct MarkdownTable: Equatable, Sendable {
+nonisolated struct MarkdownTable: Hashable, Sendable {
     let headers: [String]
     let alignments: [MarkdownTableAlignment]
     let rows: [[String]]
 }
 
-nonisolated enum MarkdownListMarker: Equatable, Sendable {
+nonisolated enum MarkdownListMarker: Hashable, Sendable {
     case bullet
     /// 原文どおりの番号（`1.`、`2)` など）
     case ordered(String)
 }
 
-nonisolated struct MarkdownListItem: Equatable, Sendable {
+nonisolated struct MarkdownListItem: Hashable, Sendable {
     let marker: MarkdownListMarker
     /// 入れ子の深さ（0 が最上位）
     let depth: Int
     var text: String
 }
 
-nonisolated enum MarkdownBlock: Equatable, Sendable {
+nonisolated enum MarkdownBlock: Hashable, Sendable {
     case heading(level: Int, text: String)
     case thematicBreak
     case prose(String)

@@ -283,7 +283,7 @@ nonisolated struct ACPPermissionRequest: Identifiable, Equatable, Sendable {
     }
 }
 
-nonisolated enum ToolCallStatus: Equatable, Sendable {
+nonisolated enum ToolCallStatus: Hashable, Sendable {
     case pending
     case inProgress
     case completed
