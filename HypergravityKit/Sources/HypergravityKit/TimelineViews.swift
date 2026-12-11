@@ -89,6 +89,7 @@ private struct UserMessageBubble: View {
 
                 if !text.isEmpty {
                     Text(text)
+                        .font(.title3)
                         .textSelection(.enabled)
                 }
             }
