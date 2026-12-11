@@ -499,12 +499,24 @@ nonisolated func composerTextSelection(from nsRange: NSRange, in text: String) -
 }
 
 /// SwiftUI の `TextSelection` を `NSTextView` の UTF-16 `NSRange` へ変換する純粋関数。
+/// `selection` が古い文字列由来の範囲外インデックスや異なるエンコーディング（UTF-8 / UTF-16）の
+/// `String.Index` を持っていても安全に正規化し、無効な場合は `nil` を返す。
 nonisolated func composerNSRange(from selection: TextSelection?, in text: String) -> NSRange? {
     guard let selection,
-          case .selection(let range) = selection.indices else {
+          case .selection(let range) = selection.indices,
+          let lower = normalizedStringIndex(range.lowerBound, in: text) else {
         return nil
     }
-    return NSRange(range, in: text)
+    let upper: String.Index
+    if range.upperBound == range.lowerBound {
+        upper = lower
+    } else if let normalizedUpper = normalizedStringIndex(range.upperBound, in: text),
+              lower <= normalizedUpper {
+        upper = normalizedUpper
+    } else {
+        return nil
+    }
+    return NSRange(lower..<upper, in: text)
 }
 
 /// TextKit 1 (`NSLayoutManager`) を使うプロンプト入力欄。
@@ -593,6 +605,8 @@ private struct ComposerTextView: NSViewRepresentable {
         }
 
         if !textView.hasMarkedText() {
+            coordinator.isApplyingExternalUpdate = true
+            defer { coordinator.isApplyingExternalUpdate = false }
             if textView.string != text {
                 textView.string = text
                 coordinator.lastReportedHeight = nil
@@ -661,6 +675,7 @@ private struct ComposerTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
         var pendingFocusRequest = false
+        var isApplyingExternalUpdate = false
         var lastReportedHeight: CGFloat?
 
         init(parent: ComposerTextView) {
@@ -707,7 +722,8 @@ private struct ComposerTextView: NSViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView,
+            guard !isApplyingExternalUpdate,
+                  let textView = notification.object as? NSTextView,
                   !textView.hasMarkedText() else { return }
             let nextSelection = composerTextSelection(from: textView.selectedRange(), in: textView.string)
             if parent.selection != nextSelection {
