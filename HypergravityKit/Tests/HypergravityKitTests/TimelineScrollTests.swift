@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import Testing
 @testable import HypergravityKit
 
@@ -171,4 +173,119 @@ struct TimelineScrollTests {
         let unpinned = TimelineScrollState(isPinnedToBottom: false, hasUnreadMessages: false, scrollAnchorMinY: 200)
         #expect(!unpinned.shouldFollowContentHeightGrowth(from: 1000, to: 1180))
     }
+
+    @Test @MainActor func listScrollUpPausesAutoScrollAndResumesAtBottom() async throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let initialItems: [TimelineItem] = (1...25).flatMap { index in
+            [
+                TimelineItem.userMessage(id: "u-\(index)", text: "Question \(index)"),
+                TimelineItem.agentMessage(id: "a-\(index)", text: "Answer \(index) with enough text to make the list tall."),
+            ]
+        }
+        var currentSession = SessionState(
+            sessionId: "test-scroll-session",
+            cwd: "/tmp",
+            title: "Scroll Test",
+            timeline: initialItems,
+            isRunning: true
+        )
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let hostingView = NSHostingView(
+            rootView: TimelineScrollView(
+                session: currentSession,
+                groupToolCalls: true,
+                thoughtTranslationStrategy: .highFidelity
+            )
+        )
+        hostingView.frame = NSRect(x: 0, y: 0, width: 520, height: 320)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+
+        try await Task.sleep(for: .milliseconds(250))
+
+        let scrollView = try #require(findTableScrollView(in: hostingView))
+        let initialBottomY = scrollView.contentView.bounds.minY
+
+        func appendAgentMessage(id: String, text: String) async throws {
+            currentSession = SessionState(
+                sessionId: currentSession.sessionId,
+                cwd: currentSession.cwd,
+                title: currentSession.title,
+                timeline: currentSession.timeline + [.agentMessage(id: id, text: text)],
+                isRunning: currentSession.isRunning
+            )
+            hostingView.rootView = TimelineScrollView(
+                session: currentSession,
+                groupToolCalls: true,
+                thoughtTranslationStrategy: .highFidelity
+            )
+            try await Task.sleep(for: .milliseconds(250))
+        }
+
+        // 1. 最下部にいる状態で新着エージェントメッセージが届くと、自動で最下部に追従する
+        try await appendAgentMessage(id: "a-follow-1", text: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5")
+
+        let bottomAfterFollow = scrollView.contentView.bounds.minY
+        #expect(bottomAfterFollow > initialBottomY)
+
+        // 2. ユーザーが上にスクロールして最下部から離れる
+        let targetUpY = max(0, bottomAfterFollow - 280)
+        simulateLiveScroll(scrollView, toY: targetUpY)
+        try await Task.sleep(for: .milliseconds(200))
+
+        let scrolledUpMinY = scrollView.contentView.bounds.minY
+        #expect(scrolledUpMinY < bottomAfterFollow - 50)
+
+        // 3. 最下部から離れている間に新着エージェントメッセージが届いても強制スクロールしない
+        try await appendAgentMessage(id: "a-unpinned-1", text: "Incoming 1\nIncoming 2\nIncoming 3\nIncoming 4")
+
+        let metricsAfterIncoming = TimelineScrollMetrics.from(scrollView)
+        #expect(!metricsAfterIncoming.isAtBottom())
+        #expect(abs(metricsAfterIncoming.visibleMinY - Double(scrolledUpMinY)) < 120)
+
+        // 4. ユーザーが最下部まで戻すと、次の新着メッセージで再び自動追従する
+        let maxScrollY = max(
+            0,
+            (scrollView.documentView?.frame.height ?? 0) + scrollView.contentInsets.bottom - scrollView.contentView.bounds.height
+        )
+        simulateLiveScroll(scrollView, toY: maxScrollY)
+        try await Task.sleep(for: .milliseconds(200))
+
+        let bottomAfterManualReturn = scrollView.contentView.bounds.minY
+        try await appendAgentMessage(id: "a-resumed-1", text: "Resumed 1\nResumed 2\nResumed 3\nResumed 4")
+
+        #expect(scrollView.contentView.bounds.minY > bottomAfterManualReturn)
+
+        window.contentView = nil
+    }
+}
+
+@MainActor
+private func findTableScrollView(in view: NSView) -> NSScrollView? {
+    if let scrollView = view as? NSScrollView, scrollView.documentView is NSTableView {
+        return scrollView
+    }
+    for subview in view.subviews {
+        if let found = findTableScrollView(in: subview) {
+            return found
+        }
+    }
+    return nil
+}
+
+@MainActor
+private func simulateLiveScroll(_ scrollView: NSScrollView, toY: CGFloat) {
+    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+    scrollView.contentView.scroll(to: NSPoint(x: 0, y: toY))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+    NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scrollView)
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
 }

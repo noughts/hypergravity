@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 nonisolated struct TimelineScrollMetrics: Equatable, Sendable {
@@ -14,6 +15,18 @@ nonisolated struct TimelineScrollMetrics: Equatable, Sendable {
 
     func isAtBottom(threshold: Double = TimelineScrollState.defaultBottomThreshold) -> Bool {
         distanceFromBottom <= threshold
+    }
+
+    @MainActor
+    static func from(_ scrollView: NSScrollView) -> TimelineScrollMetrics {
+        let visibleRect = scrollView.contentView.bounds
+        let contentHeight = scrollView.documentView?.frame.height ?? 0
+        return TimelineScrollMetrics(
+            visibleMinY: Double(visibleRect.minY),
+            visibleMaxY: Double(visibleRect.maxY),
+            contentHeight: Double(contentHeight),
+            bottomInset: Double(scrollView.contentInsets.bottom)
+        )
     }
 }
 
@@ -133,11 +146,19 @@ struct TimelineScrollView: View {
         _hasUnreadMessages = State(initialValue: initialScrollState.hasUnreadMessages)
     }
 
-    private func updateScrollState(_ next: TimelineScrollState) {
+    private static func updateScrollState(
+        _ next: TimelineScrollState,
+        tracker: ScrollTracker,
+        hasUnreadMessages: Binding<Bool>
+    ) {
         tracker.state = next
-        if hasUnreadMessages != next.hasUnreadMessages {
-            hasUnreadMessages = next.hasUnreadMessages
+        if hasUnreadMessages.wrappedValue != next.hasUnreadMessages {
+            hasUnreadMessages.wrappedValue = next.hasUnreadMessages
         }
+    }
+
+    private func updateScrollState(_ next: TimelineScrollState) {
+        Self.updateScrollState(next, tracker: tracker, hasUnreadMessages: $hasUnreadMessages)
     }
 
     private func scheduleFollowScrollToBottom(using proxy: ScrollViewProxy) {
@@ -218,23 +239,19 @@ struct TimelineScrollView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .onScrollPhaseChange { oldPhase, newPhase, context in
-                let wasUserScrolling = oldPhase == .interacting || oldPhase == .decelerating
-                let isUserScrolling = newPhase == .interacting || newPhase == .decelerating
-                tracker.isUserScrolling = isUserScrolling
-                let metrics = TimelineScrollMetrics(
-                    visibleMinY: Double(context.geometry.visibleRect.minY),
-                    visibleMaxY: Double(context.geometry.visibleRect.maxY),
-                    contentHeight: Double(context.geometry.contentSize.height),
-                    bottomInset: Double(context.geometry.contentInsets.bottom)
-                )
-                updateScrollState(
-                    tracker.state.updatingScrollMetrics(
-                        metrics,
-                        isUserScrolling: isUserScrolling || wasUserScrolling
+            .background(
+                TimelineListScrollObserver { [tracker, unreadBinding = $hasUnreadMessages] metrics, isUserScrolling, isLiveScrolling in
+                    tracker.isUserScrolling = isLiveScrolling
+                    Self.updateScrollState(
+                        tracker.state.updatingScrollMetrics(
+                            metrics,
+                            isUserScrolling: isUserScrolling
+                        ),
+                        tracker: tracker,
+                        hasUnreadMessages: unreadBinding
                     )
-                )
-            }
+                }
+            )
             .task(id: session.timeline.last) {
                 guard let newLast = session.timeline.last else { return }
                 let isUserMessage: Bool
@@ -322,6 +339,181 @@ private extension View {
         listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: bottom, trailing: 16))
             .listRowBackground(Color.clear)
+    }
+}
+
+/// macOS の `List`（`ListCoreScrollView`）では SwiftUI の `.onScrollPhaseChange` が
+/// スクロール時に発火しないため、背後の `NSScrollView` 通知を直接購読してスクロール位置を監視する。
+private struct TimelineListScrollObserver: NSViewRepresentable {
+    typealias ScrollHandler = (_ metrics: TimelineScrollMetrics, _ isUserScrolling: Bool, _ isLiveScrolling: Bool) -> Void
+
+    let onScrollEvent: ScrollHandler
+
+    func makeNSView(context: Context) -> ObserverNSView {
+        let view = ObserverNSView()
+        view.onScrollEvent = onScrollEvent
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverNSView, context: Context) {
+        nsView.onScrollEvent = onScrollEvent
+        nsView.attachIfNeeded()
+    }
+
+    final class ObserverNSView: NSView {
+        var onScrollEvent: ScrollHandler?
+        private weak var attachedScrollView: NSScrollView?
+        private var isLiveScrolling = false
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil {
+                detach()
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attachIfNeeded()
+        }
+
+        override func layout() {
+            super.layout()
+            attachIfNeeded()
+        }
+
+        isolated deinit {
+            detach()
+        }
+
+        func attachIfNeeded() {
+            guard attachedScrollView == nil, window != nil else { return }
+            guard let scrollView = findMatchingScrollView() else { return }
+            attachedScrollView = scrollView
+            scrollView.contentView.postsBoundsChangedNotifications = true
+
+            let center = NotificationCenter.default
+            center.addObserver(
+                self,
+                selector: #selector(handleWillStartLiveScroll(_:)),
+                name: NSScrollView.willStartLiveScrollNotification,
+                object: scrollView
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleDidLiveScroll(_:)),
+                name: NSScrollView.didLiveScrollNotification,
+                object: scrollView
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleDidEndLiveScroll(_:)),
+                name: NSScrollView.didEndLiveScrollNotification,
+                object: scrollView
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleBoundsDidChange(_:)),
+                name: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView
+            )
+        }
+
+        private func detach() {
+            NotificationCenter.default.removeObserver(self)
+            attachedScrollView = nil
+            isLiveScrolling = false
+        }
+
+        private func findMatchingScrollView() -> NSScrollView? {
+            guard bounds.width > 0, bounds.height > 0 else { return nil }
+            let targetFrame = convert(bounds, to: nil)
+            var ancestor = superview
+            var visited: NSView = self
+            while let container = ancestor {
+                for sibling in container.subviews where sibling !== visited {
+                    if let found = Self.findMatchingTableScrollView(in: sibling, matchingWindowFrame: targetFrame) {
+                        return found
+                    }
+                }
+                visited = container
+                ancestor = container.superview
+            }
+            return nil
+        }
+
+        private static func findMatchingTableScrollView(
+            in view: NSView,
+            matchingWindowFrame targetFrame: NSRect
+        ) -> NSScrollView? {
+            if let scrollView = view as? NSScrollView,
+               scrollView.documentView is NSTableView,
+               framesApproximatelyEqual(scrollView.convert(scrollView.bounds, to: nil), targetFrame)
+            {
+                return scrollView
+            }
+            for subview in view.subviews {
+                if let found = findMatchingTableScrollView(in: subview, matchingWindowFrame: targetFrame) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        private static func framesApproximatelyEqual(_ lhs: NSRect, _ rhs: NSRect) -> Bool {
+            let tolerance: CGFloat = 2
+            return abs(lhs.origin.x - rhs.origin.x) <= tolerance
+                && abs(lhs.origin.y - rhs.origin.y) <= tolerance
+                && abs(lhs.size.width - rhs.size.width) <= tolerance
+                && abs(lhs.size.height - rhs.size.height) <= tolerance
+        }
+
+        @objc private func handleWillStartLiveScroll(_ notification: Notification) {
+            guard let scrollView = attachedScrollView else { return }
+            isLiveScrolling = true
+            onScrollEvent?(TimelineScrollMetrics.from(scrollView), true, true)
+        }
+
+        @objc private func handleDidLiveScroll(_ notification: Notification) {
+            guard let scrollView = attachedScrollView else { return }
+            onScrollEvent?(TimelineScrollMetrics.from(scrollView), true, isLiveScrolling)
+        }
+
+        @objc private func handleDidEndLiveScroll(_ notification: Notification) {
+            guard let scrollView = attachedScrollView else { return }
+            isLiveScrolling = false
+            onScrollEvent?(TimelineScrollMetrics.from(scrollView), true, false)
+        }
+
+        @objc private func handleBoundsDidChange(_ notification: Notification) {
+            guard let scrollView = attachedScrollView, !isLiveScrolling else { return }
+            let userInitiated = Self.isUserInitiatedBoundsChange(in: scrollView, event: NSApp.currentEvent)
+            onScrollEvent?(TimelineScrollMetrics.from(scrollView), userInitiated, false)
+        }
+
+        private static func isUserInitiatedBoundsChange(
+            in scrollView: NSScrollView,
+            event: NSEvent?
+        ) -> Bool {
+            guard let event, event.window === scrollView.window else { return false }
+            if event.type == .scrollWheel {
+                return true
+            }
+            if event.type == .keyDown {
+                guard let responderView = scrollView.window?.firstResponder as? NSView else {
+                    return false
+                }
+                return responderView.isDescendant(of: scrollView)
+            }
+            if event.type == .leftMouseDown || event.type == .leftMouseDragged,
+               let scroller = scrollView.verticalScroller,
+               !scroller.isHidden
+            {
+                let point = scroller.convert(event.locationInWindow, from: nil)
+                return scroller.isMousePoint(point, in: scroller.bounds)
+            }
+            return false
+        }
     }
 }
 
