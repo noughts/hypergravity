@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated struct ProcessOutput: Sendable {
     let status: Int32
@@ -6,74 +7,155 @@ nonisolated struct ProcessOutput: Sendable {
     let stderr: String
 }
 
-/// 副作用: 実行ファイルをメインスレッド外で実行し、終了コードと標準出力・標準エラー出力を返す。
+private nonisolated struct ProcessRunState: @unchecked Sendable {
+    var stdoutData = Data()
+    var stderrData = Data()
+    var stdoutClosed = false
+    var stderrClosed = false
+    var terminationStatus: Int32?
+    var continuation: CheckedContinuation<ProcessOutput, Error>?
+    var process: Process?
+    var isCancelled = false
+
+    mutating func takeOutputIfReady() -> (CheckedContinuation<ProcessOutput, Error>, ProcessOutput)? {
+        guard stdoutClosed, stderrClosed, let status = terminationStatus,
+              let continuation else {
+            return nil
+        }
+        self.continuation = nil
+        self.process = nil
+        let output = ProcessOutput(
+            status: status,
+            stdout: String(data: stdoutData, encoding: .utf8) ?? "",
+            stderr: String(data: stderrData, encoding: .utf8) ?? ""
+        )
+        stdoutData.removeAll(keepingCapacity: false)
+        stderrData.removeAll(keepingCapacity: false)
+        return (continuation, output)
+    }
+
+    mutating func takeContinuation() -> CheckedContinuation<ProcessOutput, Error>? {
+        let continuation = self.continuation
+        self.continuation = nil
+        self.process = nil
+        return continuation
+    }
+}
+
+/// 副作用: 実行ファイルを非同期に実行し、終了コードと標準出力・標準エラー出力を返す。
+/// Swift Concurrency の cooperative thread pool をブロックしないよう、パイプ読み取りと終了待ちをすべてイベント駆動で行う。
 nonisolated func runProcess(
     executablePath: String,
     arguments: [String],
     workingDirectory: String? = nil,
     standardInput: Data? = nil
 ) async throws -> ProcessOutput {
-    try await Task.detached(priority: .userInitiated) {
-        try runProcessSync(
-            executablePath: executablePath,
-            arguments: arguments,
-            workingDirectory: workingDirectory,
-            standardInput: standardInput
-        )
-    }.value
-}
+    let state = OSAllocatedUnfairLock(initialState: ProcessRunState())
 
-private nonisolated func runProcessSync(
-    executablePath: String,
-    arguments: [String],
-    workingDirectory: String?,
-    standardInput: Data?
-) throws -> ProcessOutput {
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: executablePath)
-    proc.arguments = arguments
-    if let workingDirectory {
-        proc.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
-    }
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: executablePath)
+            proc.arguments = arguments
+            if let workingDirectory {
+                proc.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
+            }
 
-    let stdoutPipe = Pipe()
-    let stderrPipe = Pipe()
-    proc.standardOutput = stdoutPipe
-    proc.standardError = stderrPipe
+            let stdoutPipe = Pipe()
+            let stderrPipe = Pipe()
+            proc.standardOutput = stdoutPipe
+            proc.standardError = stderrPipe
 
-    let stdinPipe = standardInput != nil ? Pipe() : nil
-    if let stdinPipe {
-        proc.standardInput = stdinPipe
-    }
+            let stdinPipe = standardInput != nil ? Pipe() : nil
+            proc.standardInput = stdinPipe ?? FileHandle.nullDevice
 
-    try proc.run()
+            let failAndCleanup: (Error) -> Void = { error in
+                stdoutPipe.fileHandleForReading.readabilityHandler = nil
+                stderrPipe.fileHandleForReading.readabilityHandler = nil
+                proc.terminationHandler = nil
+                if let cont = state.withLock({ $0.takeContinuation() }) {
+                    cont.resume(throwing: error)
+                }
+            }
 
-    let group = DispatchGroup()
-    let queue = DispatchQueue.global(qos: .userInitiated)
+            stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    let completed = state.withLock { s -> (CheckedContinuation<ProcessOutput, Error>, ProcessOutput)? in
+                        s.stdoutClosed = true
+                        return s.takeOutputIfReady()
+                    }
+                    if let (cont, output) = completed {
+                        cont.resume(returning: output)
+                    }
+                } else {
+                    state.withLock { $0.stdoutData.append(chunk) }
+                }
+            }
 
-    if let stdinPipe, let standardInput {
-        group.enter()
-        queue.async {
-            defer { group.leave() }
-            try? stdinPipe.fileHandleForWriting.write(contentsOf: standardInput)
-            try? stdinPipe.fileHandleForWriting.close()
+            stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    let completed = state.withLock { s -> (CheckedContinuation<ProcessOutput, Error>, ProcessOutput)? in
+                        s.stderrClosed = true
+                        return s.takeOutputIfReady()
+                    }
+                    if let (cont, output) = completed {
+                        cont.resume(returning: output)
+                    }
+                } else {
+                    state.withLock { $0.stderrData.append(chunk) }
+                }
+            }
+
+            proc.terminationHandler = { terminated in
+                let completed = state.withLock { s -> (CheckedContinuation<ProcessOutput, Error>, ProcessOutput)? in
+                    s.terminationStatus = terminated.terminationStatus
+                    return s.takeOutputIfReady()
+                }
+                if let (cont, output) = completed {
+                    cont.resume(returning: output)
+                }
+            }
+
+            let alreadyCancelled = state.withLock { s -> Bool in
+                s.continuation = continuation
+                s.process = proc
+                return s.isCancelled
+            }
+            if alreadyCancelled {
+                failAndCleanup(CancellationError())
+                return
+            }
+
+            do {
+                try proc.run()
+            } catch {
+                failAndCleanup(error)
+                return
+            }
+
+            if state.withLock({ $0.isCancelled }), proc.isRunning {
+                proc.terminate()
+            }
+
+            if let stdinPipe, let standardInput {
+                let writeHandle = stdinPipe.fileHandleForWriting
+                DispatchQueue.global(qos: .utility).async {
+                    try? writeHandle.write(contentsOf: standardInput)
+                    try? writeHandle.close()
+                }
+            }
+        }
+    } onCancel: {
+        let runningProcess = state.withLock { s -> Process? in
+            s.isCancelled = true
+            return s.process
+        }
+        if let runningProcess, runningProcess.isRunning {
+            runningProcess.terminate()
         }
     }
-
-    var stderrData = Data()
-    group.enter()
-    queue.async {
-        defer { group.leave() }
-        stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-    }
-
-    let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-    group.wait()
-    proc.waitUntilExit()
-
-    return ProcessOutput(
-        status: proc.terminationStatus,
-        stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-        stderr: String(data: stderrData, encoding: .utf8) ?? ""
-    )
 }

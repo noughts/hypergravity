@@ -354,25 +354,16 @@ actor ACPProcessClient {
     }
 
     func deleteConversation(sessionId: String) async throws {
-        let path = executablePath
-        try await Task.detached(priority: .userInitiated) {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: path)
-            proc.arguments = ["conversations", "clean", "--yes", sessionId]
-            let errPipe = Pipe()
-            proc.standardOutput = Pipe()
-            proc.standardError = errPipe
-            try proc.run()
-            proc.waitUntilExit()
-            if proc.terminationStatus != 0 {
-                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                let errText = String(data: errData, encoding: .utf8) ?? ""
-                let error = ACPClientError.processTerminated(code: proc.terminationStatus, stderr: errText)
-                if !isIgnorableDeleteConversationError(error) {
-                    throw error
-                }
+        let output = try await runProcess(
+            executablePath: executablePath,
+            arguments: ["conversations", "clean", "--yes", sessionId]
+        )
+        if output.status != 0 {
+            let error = ACPClientError.processTerminated(code: output.status, stderr: output.stderr)
+            if !isIgnorableDeleteConversationError(error) {
+                throw error
             }
-        }.value
+        }
     }
 
     // MARK: - Internal Transport
