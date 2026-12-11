@@ -238,4 +238,83 @@ struct FileMentionTests {
                 == nil
         )
     }
+
+    @Test func activeFileMentionHandlesStaleUTF16CursorWithoutCrashing() {
+        // クラッシュ 1 の再現: 日本語入力・削除等で text が短くなった直後に、
+        // 古い文字列由来の UTF-16 String.Index（raw offset が UTF-16 長超え・UTF-8 長以下）が渡されるケース。
+        let nativeText = "あいう" // UTF-8: 9 bytes, UTF-16: 3 units
+        let olderNSText = NSString(string: "あいうえお") as String // UTF-16: 5 units
+        let staleUTF16Cursor = olderNSText.endIndex
+
+        #expect(normalizedStringIndex(staleUTF16Cursor, in: nativeText) == nil)
+        #expect(activeFileMention(in: nativeText, cursor: staleUTF16Cursor) == nil)
+
+        // 末尾に @ があるテキストでもクラッシュせず末尾フォールバックで検出できる
+        let nativeMentionText = "あいう @foo"
+        let longerNSText = NSString(string: "あいう @foo もっと長い文章") as String
+        let staleMentionCursor = longerNSText.index(longerNSText.startIndex, offsetBy: 12)
+        #expect(normalizedStringIndex(staleMentionCursor, in: nativeMentionText) == nil)
+        #expect(activeFileMention(in: nativeMentionText, cursor: staleMentionCursor)?.query == "foo")
+    }
+
+    @Test func activeFileMentionHandlesUTF16CursorMovingLeftAcrossMultibyteText() throws {
+        // クラッシュ 2 の再現: 日本語の後ろに @file.swift を挿入した後、
+        // AppKit (NSTextView) 由来の UTF-16 String.Index でキャレットを左へ移動するケース。
+        let nativeText = "あいう @file.swift "
+        let nsText = NSString(string: nativeText) as String
+
+        // "@" の直後（UTF-16 offset 5）: 正規化前だと queryStart(UTF-8) > endIndex(UTF-16) でクラッシュしていた
+        let utf16AfterAt = nsText.index(nsText.startIndex, offsetBy: 5)
+        let mentionAtBare = try #require(activeFileMention(in: nativeText, cursor: utf16AfterAt))
+        #expect(mentionAtBare.query == "")
+        #expect(String(nativeText[mentionAtBare.range]) == "@")
+
+        // 末尾から先頭まで全ての UTF-16 カーソル位置を左移動してもクラッシュせず、期待通りのクエリを返す
+        var queriesByUTF16Offset: [Int: String] = [:]
+        for offset in (0...nsText.utf16.count).reversed() {
+            let utf16Cursor = nsText.utf16.index(nsText.utf16.startIndex, offsetBy: offset)
+            if let mention = activeFileMention(in: nativeText, cursor: utf16Cursor) {
+                queriesByUTF16Offset[offset] = mention.query
+                // 返された range は nativeText で安全にスライス・置換できること
+                #expect(String(nativeText[mention.range]) == "@\(mention.query)")
+            }
+        }
+        #expect(queriesByUTF16Offset[5] == "")
+        #expect(queriesByUTF16Offset[9] == "file")
+        #expect(queriesByUTF16Offset[15] == "file.swift")
+        #expect(queriesByUTF16Offset[16] == nil) // 末尾スペース後
+        #expect(queriesByUTF16Offset[4] == nil) // "@" の直前
+    }
+
+    @Test func normalizedStringIndexHandlesUnicodeBoundariesAndCrossEncodings() {
+        // 空文字
+        let empty = ""
+        let nonEmptyNS = NSString(string: "あいう") as String
+        #expect(normalizedStringIndex(nonEmptyNS.startIndex, in: empty) == empty.startIndex)
+        #expect(normalizedStringIndex(nonEmptyNS.endIndex, in: empty) == nil)
+
+        // マルチバイト UTF-8 の途中バイトは拒否される
+        let nativeJP = "あいう"
+        let otherNative = "aあいう"
+        let midUTF8 = otherNative.index(after: otherNative.startIndex) // 1[utf8]
+        #expect(normalizedStringIndex(midUTF8, in: nativeJP) == nil)
+
+        // サロゲートペア（絵文字）の途中 UTF-16 コード単位は拒否される
+        let emojiNative = "😀@test"
+        let emojiNS = NSString(string: emojiNative) as String
+        let midSurrogate = emojiNS.utf16.index(after: emojiNS.utf16.startIndex)
+        #expect(normalizedStringIndex(midSurrogate, in: emojiNative) == nil)
+
+        // 結合文字の途中は拒否される
+        let combiningNative = "e\u{0301}@test"
+        let combiningNS = NSString(string: combiningNative) as String
+        let midCombining = combiningNS.utf16.index(after: combiningNS.utf16.startIndex)
+        #expect(normalizedStringIndex(midCombining, in: combiningNative) == nil)
+
+        // foreign UTF-16 文字列に native UTF-8 インデックスを渡しても安全に変換される
+        let jpNative = "あいう @file.swift"
+        let jpNS = NSString(string: jpNative) as String
+        let normalizedEnd = normalizedStringIndex(jpNative.endIndex, in: jpNS)
+        #expect(normalizedEnd == jpNS.endIndex)
+    }
 }
