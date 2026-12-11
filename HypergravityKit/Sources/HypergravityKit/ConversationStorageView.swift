@@ -24,11 +24,13 @@ struct ConversationStorageView: View {
         onStorageDidChange: @escaping @Sendable (Set<String>) async -> Void = { _ in },
         initialSnapshot: ConversationStorageSnapshot? = nil,
         initialBackupInfo: ConversationActionPreview? = nil,
+        initialStatusMessage: String? = nil,
         autoLoad: Bool = true
     ) {
         self.onStorageDidChange = onStorageDidChange
         _snapshot = State(initialValue: initialSnapshot)
         _backupInfo = State(initialValue: initialBackupInfo)
+        _statusMessage = State(initialValue: initialStatusMessage)
         self.autoLoad = autoLoad
     }
 
@@ -643,9 +645,13 @@ struct ConversationStorageView: View {
 
         do {
             let agyPath = try resolveDefaultAgyExecutablePath()
-            let output = try await executeConversationStorageAction(preview.action, executablePath: agyPath)
+            let result = try await executeConversationStorageAction(
+                preview.action,
+                previewItems: preview.items,
+                executablePath: agyPath
+            )
             pendingPreview = nil
-            statusMessage = output.isEmpty ? String(localized: "Completed successfully.") : output
+            statusMessage = formatConversationActionResult(result)
             errorMessage = nil
 
             let deletedIds: Set<String>
@@ -723,7 +729,7 @@ struct ConversationActionPreviewSheet: View {
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        if item.title.isEmpty || item.title == "(untitled)" {
+                                        if item.isUntitled {
                                             Text("Untitled")
                                                 .font(.body.weight(.medium))
                                                 .foregroundStyle(.secondary)
@@ -908,6 +914,14 @@ private struct RestoreBackupByIDSheet: View {
             notes: [],
             rawOutput: "e3c4578c-bc03-4b0d-b790-bcaee1a2c1f6",
             hasMatches: true
+        ),
+        initialStatusMessage: formatConversationActionResult(
+            .deletedConversations(
+                count: 1,
+                reclaimedSizeText: "7.9 MB",
+                singleTitle: "token/sec表示されない原因の調査",
+                notes: []
+            )
         ),
         autoLoad: false
     )

@@ -1022,6 +1022,74 @@
         }
       }
     },
+    "Compacted %lld conversations (%@ → %@). Originals are kept as backups." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compacted %lld conversations (%@ → %@). Originals are kept as backups."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件の会話を圧縮しました（%@ → %@）。元のデータはバックアップとして保持されます。"
+          }
+        }
+      }
+    },
+    "Compacted %lld conversations." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compacted %lld conversations."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件の会話を圧縮しました。"
+          }
+        }
+      }
+    },
+    "Compacted 1 conversation (%@ → %@). Originals are kept as backups." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compacted 1 conversation (%@ → %@). Originals are kept as backups."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 件の会話を圧縮しました（%@ → %@）。元のデータはバックアップとして保持されます。"
+          }
+        }
+      }
+    },
+    "Compacted 1 conversation." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compacted 1 conversation."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 件の会話を圧縮しました。"
+          }
+        }
+      }
+    },
     "Compactions" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1562,6 +1630,91 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "この会話を削除しますか？"
+          }
+        }
+      }
+    },
+    "Deleted \"%@\" (%@ reclaimed)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleted \"%@\" (%@ reclaimed)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」を削除しました（%@ 解放）"
+          }
+        }
+      }
+    },
+    "Deleted %lld backups (%@ freed)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleted %lld backups (%@ freed)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のバックアップを削除しました（%@ 解放）"
+          }
+        }
+      }
+    },
+    "Deleted %lld conversations (%@ reclaimed)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleted %lld conversations (%@ reclaimed)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件の会話を削除しました（%@ 解放）"
+          }
+        }
+      }
+    },
+    "Deleted 1 backup (%@ freed)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleted 1 backup (%@ freed)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 件のバックアップを削除しました（%@ 解放）"
+          }
+        }
+      }
+    },
+    "Deleted 1 conversation (%@ reclaimed)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleted 1 conversation (%@ reclaimed)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 件の会話を削除しました（%@ 解放）"
           }
         }
       }
@@ -4133,6 +4286,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "圧縮前のバックアップから復元"
+          }
+        }
+      }
+    },
+    "Restored %lld conversations from backup." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restored %lld conversations from backup."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件の会話をバックアップから復元しました。"
+          }
+        }
+      }
+    },
+    "Restored 1 conversation from backup." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restored 1 conversation from backup."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 件の会話をバックアップから復元しました。"
           }
         }
       }

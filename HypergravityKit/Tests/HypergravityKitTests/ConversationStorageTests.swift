@@ -191,6 +191,114 @@ struct ConversationStorageTests {
         #expect(filteredSavedConversations(items, query: "BBB").map(\.id) == ["bbb"])
     }
 
+    @Test func parsesDeletedSingleConversationResultWithTitle() {
+        let output = """
+        Matched 1 conversation(s) to delete (7.9 MB on disk):
+          ID                                    SIZE    MODIFIED    ROLE  TITLE
+          757cfbc6-d4a1-4f56-b697-0956f984b7d3  7.9 MB  2026-12-10  main  token/sec表示されない原因の調査
+        Deleted 1 conversation(s), reclaimed 7.9 MB.
+        """
+
+        let result = parseConversationActionResult(from: output)
+        #expect(
+            result == .deletedConversations(
+                count: 1,
+                reclaimedSizeText: "7.9 MB",
+                singleTitle: "token/sec表示されない原因の調査",
+                notes: []
+            )
+        )
+    }
+
+    @Test func parsesDeletedSingleUntitledConversationWithoutTitle() {
+        let output = """
+        Matched 1 conversation(s) to delete (416.0 KB on disk):
+          ID                                    SIZE      MODIFIED    ROLE  TITLE
+          7276771e-85bb-4ed1-85e3-1cb9ba5bda34  416.0 KB  2026-12-08  main  (untitled)
+        Deleted 1 conversation(s), reclaimed 416.0 KB.
+        """
+
+        let result = parseConversationActionResult(from: output)
+        #expect(
+            result == .deletedConversations(
+                count: 1,
+                reclaimedSizeText: "416.0 KB",
+                singleTitle: nil,
+                notes: []
+            )
+        )
+    }
+
+    @Test func parsesDeletedConversationsWithSkippedNoteAndMultipleCandidates() {
+        let output = """
+        Matched 2 conversation(s) to delete (22.5 MB on disk):
+          ID                                    SIZE     MODIFIED    ROLE  TITLE
+          e3c4578c-bc03-4b0d-b790-bcaee1a2c1f6  12.5 MB  2026-12-10  main  First Conversation
+          f6865158-a9c9-4797-9b47-32cd0b22fa4e  10.0 MB  2026-12-10  main  Second Conversation
+        Skipped 1 conversation(s) that became active before deletion.
+        Deleted 1 conversation(s), reclaimed 12.5 MB.
+        """
+
+        let result = parseConversationActionResult(from: output)
+        #expect(
+            result == .deletedConversations(
+                count: 1,
+                reclaimedSizeText: "12.5 MB",
+                singleTitle: nil,
+                notes: ["Skipped 1 conversation(s) that became active before deletion."]
+            )
+        )
+        let formatted = formatConversationActionResult(result)
+        #expect(formatted.contains("12.5 MB"))
+        #expect(formatted.contains("Skipped 1 conversation(s) that became active before deletion."))
+    }
+
+    @Test func parsesBackupDeleteCompactAndRestoreResults() {
+        let deleteBackups = parseConversationActionResult(
+            from: "Deleted 2 backup(s), freed 12.5 MB.\n"
+        )
+        #expect(
+            deleteBackups == .deletedBackups(
+                count: 2,
+                freedSizeText: "12.5 MB",
+                notes: []
+            )
+        )
+
+        let compactDetailed = parseConversationActionResult(
+            from: "Compacted 2 conversation(s): 22.5 MB -> 4.2 MB; the 22.5 MB of originals stay in backups.\n"
+        )
+        #expect(
+            compactDetailed == .compactedConversations(
+                count: 2,
+                beforeSizeText: "22.5 MB",
+                afterSizeText: "4.2 MB",
+                notes: []
+            )
+        )
+
+        let compactSimple = parseConversationActionResult(
+            from: "Compacted 1 conversation(s).\n"
+        )
+        #expect(
+            compactSimple == .compactedConversations(
+                count: 1,
+                beforeSizeText: nil,
+                afterSizeText: nil,
+                notes: []
+            )
+        )
+
+        let restored = parseConversationActionResult(
+            from: "Restored 1 conversation(s).\n"
+        )
+        #expect(restored == .restoredConversations(count: 1, notes: []))
+
+        let unknown = parseConversationActionResult(from: "Unexpected output line\n")
+        #expect(unknown == .raw("Unexpected output line"))
+        #expect(formatConversationActionResult(unknown) == "Unexpected output line")
+    }
+
     @Test func windowNavigationTitleShowsStorage() {
         #expect(
             windowNavigationTitle(
