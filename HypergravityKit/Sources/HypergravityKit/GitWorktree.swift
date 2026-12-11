@@ -191,6 +191,44 @@ nonisolated func parseGitWorkspaceInspection(
     )
 }
 
+nonisolated func parseGitDirPointer(_ content: String, relativeTo directoryPath: String) -> String? {
+    guard let firstLine = content
+        .split(whereSeparator: \.isNewline)
+        .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        .first(where: { !$0.isEmpty }) else {
+        return nil
+    }
+    let prefix = "gitdir:"
+    guard firstLine.hasPrefix(prefix) else { return nil }
+    let rawPath = firstLine.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !rawPath.isEmpty else { return nil }
+
+    if rawPath.hasPrefix("/") {
+        return URL(fileURLWithPath: rawPath).standardizedFileURL.path
+    }
+    let baseURL = URL(fileURLWithPath: directoryPath, isDirectory: true)
+    return URL(fileURLWithPath: rawPath, relativeTo: baseURL).standardizedFileURL.path
+}
+
+nonisolated func resolveMainRepositoryRoot(gitDir: String, commonDirContent: String) -> String? {
+    let rawCommonDir = commonDirContent.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !rawCommonDir.isEmpty else { return nil }
+
+    let normalizedGitDir = URL(fileURLWithPath: gitDir).standardizedFileURL.path
+    let normalizedCommonDir: String
+    if rawCommonDir.hasPrefix("/") {
+        normalizedCommonDir = URL(fileURLWithPath: rawCommonDir).standardizedFileURL.path
+    } else {
+        let gitDirURL = URL(fileURLWithPath: normalizedGitDir, isDirectory: true)
+        normalizedCommonDir = URL(fileURLWithPath: rawCommonDir, relativeTo: gitDirURL).standardizedFileURL.path
+    }
+
+    guard normalizedCommonDir != normalizedGitDir else { return nil }
+    let commonDirURL = URL(fileURLWithPath: normalizedCommonDir)
+    guard commonDirURL.lastPathComponent == ".git" else { return nil }
+    return commonDirURL.deletingLastPathComponent().standardizedFileURL.path
+}
+
 nonisolated func defaultWorktreesBaseDirectory(
     homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
 ) -> String {
@@ -354,6 +392,46 @@ private nonisolated func runGitCommand(
         workingDirectory: workingDirectory,
         standardInput: standardInput
     )
+}
+
+/// 副作用: `git` プロセスを起動せず、`.git` ファイルと `commondir` を直接読み取って
+/// linked worktree の親リポジトリルートを解決する。メインリポジトリや非 Git ディレクトリでは `nil` を返す。
+nonisolated func resolveLinkedWorktreeMainRepositoryRoot(at path: String) -> String? {
+    let fileManager = FileManager.default
+    var isDir: ObjCBool = false
+    guard fileManager.fileExists(atPath: path, isDirectory: &isDir) else {
+        return nil
+    }
+
+    var current = URL(fileURLWithPath: path).standardizedFileURL
+    if !isDir.boolValue {
+        current = current.deletingLastPathComponent()
+    }
+
+    while true {
+        let dotGitURL = current.appendingPathComponent(".git")
+        var dotGitIsDir: ObjCBool = false
+        if fileManager.fileExists(atPath: dotGitURL.path, isDirectory: &dotGitIsDir) {
+            if dotGitIsDir.boolValue {
+                return nil
+            }
+            guard let dotGitContent = try? String(contentsOf: dotGitURL, encoding: .utf8),
+                  let gitDir = parseGitDirPointer(dotGitContent, relativeTo: current.path) else {
+                return nil
+            }
+            let commonDirURL = URL(fileURLWithPath: gitDir, isDirectory: true).appendingPathComponent("commondir")
+            guard let commonDirContent = try? String(contentsOf: commonDirURL, encoding: .utf8) else {
+                return nil
+            }
+            return resolveMainRepositoryRoot(gitDir: gitDir, commonDirContent: commonDirContent)
+        }
+
+        let parent = current.deletingLastPathComponent()
+        if parent.path == current.path {
+            return nil
+        }
+        current = parent
+    }
 }
 
 nonisolated func inspectGitWorkspace(at path: String) async -> GitWorkspaceInspection {
