@@ -209,6 +209,12 @@ final class ReplySuggestionCache {
     }
 }
 
+/// ユーザーやエージェントの任意テキスト（コード・エラーログ等）を扱うため、
+/// 文字列生成時の誤検知ガードレールを緩和したモデルを共有する。
+nonisolated private let replySuggestionModel = SystemLanguageModel(
+    guardrails: .permissiveContentTransformations
+)
+
 /// Apple Intelligence のオンデバイスモデルで返信候補を 1 件生成する。
 /// 利用不可・キャンセル・モデルエラー時は nil を返す。
 @concurrent
@@ -216,7 +222,7 @@ nonisolated func generateReplySuggestion(
     for source: ReplySuggestionSource,
     locale: Locale = .current
 ) async -> String? {
-    guard SystemLanguageModel.default.isAvailable else { return nil }
+    guard replySuggestionModel.isAvailable else { return nil }
     guard !Task.isCancelled else { return nil }
 
     let agentExcerpt = truncatedForReplySuggestion(
@@ -226,6 +232,7 @@ nonisolated func generateReplySuggestion(
     )
     let language = dominantReplyLanguage(agentExcerpt)
     let session = LanguageModelSession(
+        model: replySuggestionModel,
         instructions: replySuggestionInstructions(locale: locale, language: language)
     )
     do {
