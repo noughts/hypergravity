@@ -62,6 +62,11 @@ final class HypergravityStore {
             userDefaults.set(thoughtTranslationStrategy.rawValue, forKey: "Hypergravity.thoughtTranslationStrategy")
         }
     }
+    var sendKeyBehavior: SendKeyBehavior {
+        didSet {
+            userDefaults.set(sendKeyBehavior.rawValue, forKey: "Hypergravity.sendKeyBehavior")
+        }
+    }
     /// agy を --dangerously-skip-permissions 付きで起動する。起動フラグなので変更時は agy を再起動する
     var skipPermissionPrompts: Bool {
         didSet {
@@ -216,6 +221,8 @@ final class HypergravityStore {
         }
         self.thoughtTranslationStrategy = userDefaults.string(forKey: "Hypergravity.thoughtTranslationStrategy")
             .flatMap(ThoughtTranslationStrategy.init(rawValue:)) ?? .highFidelity
+        self.sendKeyBehavior = userDefaults.string(forKey: "Hypergravity.sendKeyBehavior")
+            .flatMap(SendKeyBehavior.init(rawValue:)) ?? .returnKey
         self.skipPermissionPrompts = userDefaults.bool(forKey: "Hypergravity.skipPermissionPrompts")
         let savedDefaultModel = userDefaults.string(forKey: "Hypergravity.defaultModel")
         self.defaultModel = (savedDefaultModel?.isEmpty == false) ? savedDefaultModel : nil
