@@ -1152,6 +1152,23 @@
         }
       }
     },
+    "Composer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Composer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力"
+          }
+        }
+      }
+    },
     "Confirm Clean" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3937,6 +3954,23 @@
         }
       }
     },
+    "Press Return to send, Shift+Return for a new line" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press Return to send, Shift+Return for a new line"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return で送信、Shift+Return で改行します"
+          }
+        }
+      }
+    },
     "Press Return to steer, or type to queue..." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3950,6 +3984,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Return で即差し込み、入力してキューに追加..."
+          }
+        }
+      }
+    },
+    "Press ⌘Return to send, Return for a new line" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press ⌘Return to send, Return for a new line"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Return で送信、Return で改行します"
+          }
+        }
+      }
+    },
+    "Press Command+Return to steer, or type to queue..." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press ⌘Return to steer, or type to queue..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Return で即差し込み、入力してキューに追加..."
           }
         }
       }

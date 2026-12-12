@@ -50,6 +50,24 @@ struct SettingsView: View {
                 Text("New Session Defaults")
             }
 
+            Section {
+                Picker("Send Prompt", selection: $store.sendKeyBehavior) {
+                    Text(verbatim: "Return").tag(SendKeyBehavior.returnKey)
+                    Text(verbatim: "⌘Return").tag(SendKeyBehavior.commandReturn)
+                }
+                .pickerStyle(.radioGroup)
+
+                Text(
+                    store.sendKeyBehavior == .returnKey
+                        ? "Press Return to send, Shift+Return for a new line"
+                        : "Press ⌘Return to send, Return for a new line"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text("Composer")
+            }
+
             ThoughtTranslationSection(strategy: $store.thoughtTranslationStrategy)
 
             Section {

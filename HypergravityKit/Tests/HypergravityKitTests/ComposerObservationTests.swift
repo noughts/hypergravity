@@ -82,6 +82,45 @@ struct ComposerObservationTests {
         #expect(store.filteredSlashCommands.map(\.name) == ["compact"])
     }
 
+    @Test func composerReturnKeyActionRespectsSendKeyBehavior() {
+        // デフォルト（Return で送信）
+        #expect(composerReturnKeyAction(modifierFlags: [], behavior: .returnKey) == .submit)
+        #expect(composerReturnKeyAction(modifierFlags: [.numericPad], behavior: .returnKey) == .submit)
+        #expect(composerReturnKeyAction(modifierFlags: [.command], behavior: .returnKey) == .submit)
+        #expect(composerReturnKeyAction(modifierFlags: [.shift], behavior: .returnKey) == .insertNewline)
+        #expect(composerReturnKeyAction(modifierFlags: [.option], behavior: .returnKey) == .insertNewline)
+        #expect(composerReturnKeyAction(modifierFlags: [.control], behavior: .returnKey) == .insertNewline)
+        #expect(composerReturnKeyAction(modifierFlags: [.command, .shift], behavior: .returnKey) == .insertNewline)
+
+        // Command + Return で送信
+        #expect(composerReturnKeyAction(modifierFlags: [], behavior: .commandReturn) == .insertNewline)
+        #expect(composerReturnKeyAction(modifierFlags: [.numericPad], behavior: .commandReturn) == .insertNewline)
+        #expect(composerReturnKeyAction(modifierFlags: [.shift], behavior: .commandReturn) == .insertNewline)
+        #expect(composerReturnKeyAction(modifierFlags: [.option], behavior: .commandReturn) == .insertNewline)
+        #expect(composerReturnKeyAction(modifierFlags: [.control], behavior: .commandReturn) == .insertNewline)
+        #expect(composerReturnKeyAction(modifierFlags: [.command], behavior: .commandReturn) == .submit)
+        #expect(composerReturnKeyAction(modifierFlags: [.command, .numericPad], behavior: .commandReturn) == .submit)
+        #expect(composerReturnKeyAction(modifierFlags: [.command, .shift], behavior: .commandReturn) == .insertNewline)
+    }
+
+    @MainActor
+    @Test func sendKeyBehaviorPersistsToUserDefaults() {
+        let suiteName = "HypergravitySendKeyTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        #expect(store.sendKeyBehavior == .returnKey)
+
+        store.sendKeyBehavior = .commandReturn
+        let reloaded = HypergravityStore(userDefaults: defaults)
+        #expect(reloaded.sendKeyBehavior == .commandReturn)
+
+        reloaded.sendKeyBehavior = .returnKey
+        let reloadedAgain = HypergravityStore(userDefaults: defaults)
+        #expect(reloadedAgain.sendKeyBehavior == .returnKey)
+    }
+
     @Test func composerTextViewHeightClampsBetweenMinAndMaxLines() {
         #expect(composerTextViewHeight(usedHeight: 0, lineHeight: 20, minLines: 1, maxLines: 8) == 20)
         #expect(composerTextViewHeight(usedHeight: 12.2, lineHeight: 20, minLines: 1, maxLines: 8) == 20)

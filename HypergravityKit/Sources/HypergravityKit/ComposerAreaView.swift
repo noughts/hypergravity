@@ -112,7 +112,12 @@ struct ComposerAreaView: View {
         let placeholderString: String = if !isRunning {
             String(localized: "Ask anything...")
         } else if !queuedPrompts.isEmpty {
-            String(localized: "Press Return to steer, or type to queue...")
+            switch store.sendKeyBehavior {
+            case .returnKey:
+                String(localized: "Press Return to steer, or type to queue...")
+            case .commandReturn:
+                String(localized: "Press Command+Return to steer, or type to queue...")
+            }
         } else {
             String(localized: "Queue a follow-up...")
         }
@@ -224,6 +229,7 @@ struct ComposerAreaView: View {
                                 accessibilityLabel: placeholderString,
                                 minLines: 1,
                                 maxLines: 8,
+                                sendKeyBehavior: store.sendKeyBehavior,
                                 onSubmit: {
                                     if shouldShowFileMentionPicker, !activeCandidates.isEmpty {
                                         selectFileMention(activeCandidates[clampedMentionIndex])
@@ -449,14 +455,6 @@ struct ComposerAreaView: View {
                 return nil
             }
 
-            if flags.isEmpty,
-               (event.keyCode == 36 || event.keyCode == 76),
-               isRunning,
-               !canSend,
-               !store.activeQueuedPrompts.isEmpty {
-                store.steerNextQueuedPrompt()
-                return nil
-            }
             if flags == .command,
                event.charactersIgnoringModifiers?.lowercased() == "v",
                store.supportsImagePrompt {
@@ -474,6 +472,30 @@ struct ComposerAreaView: View {
             keyDownMonitor = nil
         }
     }
+}
+
+/// プロンプト送信に使う Return キーの挙動。設定画面で選ぶ。
+nonisolated enum SendKeyBehavior: String, Sendable {
+    /// Return で送信、Shift + Return 等で改行。
+    case returnKey
+    /// Command + Return で送信、Return で改行。
+    case commandReturn
+}
+
+/// 入力欄で Return キーを押したときの動作。
+nonisolated enum ComposerReturnKeyAction: Equatable, Sendable {
+    case submit
+    case insertNewline
+}
+
+/// 修飾キーと設定から、Return キー押下時の動作を判定する純粋関数。
+nonisolated func composerReturnKeyAction(
+    modifierFlags: NSEvent.ModifierFlags,
+    behavior: SendKeyBehavior
+) -> ComposerReturnKeyAction {
+    let modifiers = modifierFlags.intersection([.shift, .option, .control, .command])
+    let isSubmit = modifiers == .command || (behavior == .returnKey && modifiers.isEmpty)
+    return isSubmit ? .submit : .insertNewline
 }
 
 /// 入力欄の高さを最小行数〜最大行数の範囲に収める純粋関数。
@@ -530,6 +552,7 @@ private struct ComposerTextView: NSViewRepresentable {
     let accessibilityLabel: String
     let minLines: Int
     let maxLines: Int
+    let sendKeyBehavior: SendKeyBehavior
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -573,6 +596,9 @@ private struct ComposerTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
             coordinator?.handleFocusChange(focused)
+        }
+        textView.onCommandReturn = { [weak coordinator = context.coordinator] event in
+            coordinator?.handleCommandReturn(event) ?? false
         }
         textView.string = text
 
@@ -731,17 +757,26 @@ private struct ComposerTextView: NSViewRepresentable {
             }
         }
 
+        func handleCommandReturn(_ event: NSEvent) -> Bool {
+            guard composerReturnKeyAction(modifierFlags: event.modifierFlags, behavior: parent.sendKeyBehavior) == .submit else {
+                return false
+            }
+            parent.onSubmit()
+            return true
+        }
+
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             guard commandSelector == #selector(NSResponder.insertNewline(_:)),
                   !textView.hasMarkedText() else {
                 return false
             }
-            let modifiers = NSApp.currentEvent?.modifierFlags.intersection([.shift, .option, .control, .command]) ?? []
-            if modifiers.isEmpty {
+            let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+            switch composerReturnKeyAction(modifierFlags: modifiers, behavior: parent.sendKeyBehavior) {
+            case .submit:
                 parent.onSubmit()
-                return true
+            case .insertNewline:
+                textView.insertNewlineIgnoringFieldEditor(nil)
             }
-            textView.insertNewlineIgnoringFieldEditor(nil)
             return true
         }
     }
@@ -767,6 +802,17 @@ private final class ComposerScrollView: NSScrollView {
 
 private final class ComposerNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
+    var onCommandReturn: ((NSEvent) -> Bool)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self,
+           !hasMarkedText(),
+           event.keyCode == 36 || event.keyCode == 76,
+           onCommandReturn?(event) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
