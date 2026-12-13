@@ -301,6 +301,7 @@ struct ContentView: View {
                     ),
                     isFocused: $isComposerFocused
                 )
+                .id(session.sessionId)
                 .zIndex(10)
             } else {
                 NewSessionView(store: store, isComposerFocused: $isComposerFocused)

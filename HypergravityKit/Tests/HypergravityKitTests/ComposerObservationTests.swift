@@ -546,6 +546,148 @@ struct ComposerObservationTests {
         try await Task.sleep(for: .milliseconds(30))
         #expect(hosted.window.firstResponder === hosted.textView)
     }
+
+    @MainActor
+    @Test func composerDraftIsIsolatedBetweenNewSessionAndExistingSessions() {
+        let defaults = UserDefaults(suiteName: "HypergravityDraftIsolation.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.27",
+            promptCapabilities: ACPPromptCapabilities(image: true)
+        )
+        let newImage = ACPImageContent(id: "img-new", data: Data([1, 2, 3]), mimeType: "image/png", filename: "new.png")
+        let sessionAImage = ACPImageContent(id: "img-a", data: Data([4, 5, 6]), mimeType: "image/png", filename: "a.png")
+
+        // 新規セッション画面で入力
+        store.activeSessionId = nil
+        store.composerText = "Draft for new session"
+        store.addComposerImages([newImage])
+
+        // 既存セッション A へ切り替え → 新規セッションの入力は持ち越されない
+        store.activeSessionId = "session-a"
+        #expect(store.composerText.isEmpty)
+        #expect(store.composerImages.isEmpty)
+
+        // セッション A で入力
+        store.composerText = "Draft for session A"
+        store.addComposerImages([sessionAImage])
+
+        // 既存セッション B へ切り替え → セッション A の入力は持ち越されない
+        store.activeSessionId = "session-b"
+        #expect(store.composerText.isEmpty)
+        #expect(store.composerImages.isEmpty)
+
+        // セッション A に戻る → セッション A の入力が復元される
+        store.activeSessionId = "session-a"
+        #expect(store.composerText == "Draft for session A")
+        #expect(store.composerImages == [sessionAImage])
+
+        // 新規セッション画面に戻る → 新規セッション画面の入力が復元される
+        store.startNewSessionDraft()
+        #expect(store.activeSessionId == nil)
+        #expect(store.composerText == "Draft for new session")
+        #expect(store.composerImages == [newImage])
+
+        // 空に戻すと辞書から削除される
+        store.composerText = ""
+        store.removeComposerImage(id: newImage.id)
+        #expect(store.composerDrafts[.newSession] == nil)
+    }
+
+    @MainActor
+    @Test func archivingSessionClearsOnlyArchivedSessionDraft() async {
+        let defaults = UserDefaults(suiteName: "HypergravityDraftArchive.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        let summaryA = ACPSessionSummary(sessionId: "session-a", cwd: "/tmp/a", title: "A", updatedAt: nil)
+        let summaryB = ACPSessionSummary(sessionId: "session-b", cwd: "/tmp/b", title: "B", updatedAt: nil)
+        store.sessions = [summaryA, summaryB]
+
+        store.activeSessionId = nil
+        store.composerText = "New session draft"
+
+        store.activeSessionId = "session-a"
+        store.composerText = "Session A draft"
+
+        store.activeSessionId = "session-b"
+        store.composerText = "Session B draft"
+
+        store.activeSessionId = "session-a"
+        await store.archiveSession(summaryA)
+
+        // アーカイブ後は新規セッション画面へ戻り、新規セッションのドラフトが復元される
+        #expect(store.activeSessionId == nil)
+        #expect(store.composerText == "New session draft")
+        // アーカイブしたセッションのドラフトだけ削除され、他セッションのドラフトは残る
+        #expect(store.composerDrafts[.session("session-a")] == nil)
+        #expect(store.composerDrafts[.session("session-b")]?.text == "Session B draft")
+    }
+
+    @MainActor
+    @Test func switchingSessionUpdatesRenderedComposerTextView() throws {
+        let defaults = UserDefaults(suiteName: "HypergravityDraftSwitchView.\(UUID().uuidString)")!
+        let store = HypergravityStore(userDefaults: defaults)
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.27",
+            promptCapabilities: ACPPromptCapabilities(image: true)
+        )
+        store.loadedSessions["session-a"] = SessionState(
+            sessionId: "session-a",
+            cwd: "/tmp/a",
+            title: "Session A"
+        )
+        store.loadedSessions["session-b"] = SessionState(
+            sessionId: "session-b",
+            cwd: "/tmp/b",
+            title: "Session B"
+        )
+
+        let hosting = NSHostingView(rootView: SessionSwitchingComposerHostView(store: store))
+        hosting.frame = NSRect(origin: .zero, size: CGSize(width: 680, height: 140))
+        let window = NSWindow(
+            contentRect: hosting.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hosting
+
+        func currentTextView() throws -> NSTextView {
+            window.layoutIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            return try #require(findEditableTextView(in: hosting))
+        }
+
+        // 新規セッション画面で文字を入力
+        let newSessionTextView = try currentTextView()
+        newSessionTextView.string = "Hello from new session"
+        newSessionTextView.didChangeText()
+        #expect(store.composerDrafts[.newSession]?.text == "Hello from new session")
+
+        // セッション A へ切り替え
+        store.activeSessionId = "session-a"
+        let sessionATextView = try currentTextView()
+        #expect(sessionATextView.string.isEmpty)
+        sessionATextView.string = "Hello from A"
+        sessionATextView.didChangeText()
+        #expect(store.composerDrafts[.session("session-a")]?.text == "Hello from A")
+
+        // セッション B へ切り替え
+        store.activeSessionId = "session-b"
+        let sessionBTextView = try currentTextView()
+        #expect(sessionBTextView.string.isEmpty)
+
+        // セッション A へ戻る
+        store.activeSessionId = "session-a"
+        let restoredATextView = try currentTextView()
+        #expect(restoredATextView.string == "Hello from A")
+
+        // 新規セッション画面へ戻る
+        store.startNewSessionDraft()
+        let restoredNewTextView = try currentTextView()
+        #expect(restoredNewTextView.string == "Hello from new session")
+    }
 }
 
 @MainActor
@@ -587,6 +729,38 @@ private func makeHostedComposer(
 @Observable
 private final class FocusBox {
     var isFocused = false
+}
+
+private struct SessionSwitchingComposerHostView: View {
+    @Bindable var store: HypergravityStore
+    @State private var isFocused = false
+
+    var body: some View {
+        Group {
+            if let session = store.activeSession {
+                ComposerAreaView(
+                    store: store,
+                    workspacePath: session.cwd,
+                    isRunning: session.isRunning,
+                    errorMessage: nil,
+                    replySuggestionSource: nil,
+                    isFocused: $isFocused
+                )
+                .id(session.sessionId)
+            } else {
+                ComposerAreaView(
+                    store: store,
+                    workspacePath: store.selectedWorkspacePath,
+                    isRunning: false,
+                    errorMessage: nil,
+                    replySuggestionSource: nil,
+                    isFocused: $isFocused
+                )
+            }
+        }
+        .font(.title2)
+        .frame(width: 680)
+    }
 }
 
 private struct FocusTrackingHostView: View {

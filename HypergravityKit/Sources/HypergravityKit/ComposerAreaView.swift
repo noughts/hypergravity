@@ -435,10 +435,7 @@ struct ComposerAreaView: View {
                 : min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
             switch (action, clampedIndex) {
             case (.dismiss, _) where !mentionCandidates.isEmpty || isLoadingWorkspaceFiles:
-                dismissedMentionStartOffset = store.composerText.distance(
-                    from: store.composerText.startIndex,
-                    to: mention.range.lowerBound
-                )
+                dismissedMentionStartOffset = mentionStartOffset(for: mention)
                 return true
             case (.moveDown, let index?):
                 selectedMentionIndex = (index + 1) % mentionCandidates.count
