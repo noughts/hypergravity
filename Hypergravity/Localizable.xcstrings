@@ -3438,6 +3438,23 @@
         }
       }
     },
+    "Next Session" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next Session"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次のセッション"
+          }
+        }
+      }
+    },
     "No MCP Servers Configured" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4171,6 +4188,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "前の質問"
+          }
+        }
+      }
+    },
+    "Previous Session" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous Session"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前のセッション"
           }
         }
       }

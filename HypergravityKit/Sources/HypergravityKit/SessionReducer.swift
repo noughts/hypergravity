@@ -1124,6 +1124,54 @@ nonisolated func groupSessionsByProject(
     return result
 }
 
+nonisolated enum SessionNavigationDirection: Equatable, Sendable {
+    case previous
+    case next
+}
+
+/// サイドバーに表示中のセッションを上から順にフラットな配列で返す。
+/// 折りたたまれているプロジェクトグループや、閉じているアーカイブセクションのセッションは含めない。
+nonisolated func visibleSidebarSessions(
+    groupedActiveSessions: [SessionProjectGroup],
+    collapsedProjectGroupIds: Set<String>,
+    archivedSessions: [ACPSessionSummary],
+    isArchivedExpanded: Bool
+) -> [ACPSessionSummary] {
+    var result: [ACPSessionSummary] = []
+    for group in groupedActiveSessions where !collapsedProjectGroupIds.contains(group.id) {
+        result.append(contentsOf: group.sessions)
+    }
+    if isArchivedExpanded {
+        result.append(contentsOf: archivedSessions)
+    }
+    return result
+}
+
+/// 表示中のセッション一覧において、現在の選択から指定方向へ 1 つ移動した先のセッションを返す。
+/// 現在の選択が一覧にない場合は、下方向なら先頭、上方向なら末尾を返す。端にいる場合は nil を返す。
+nonisolated func adjacentSession(
+    in visibleSessions: [ACPSessionSummary],
+    currentSessionId: String?,
+    direction: SessionNavigationDirection
+) -> ACPSessionSummary? {
+    guard !visibleSessions.isEmpty else { return nil }
+    if let currentSessionId,
+       let currentIndex = visibleSessions.firstIndex(where: { $0.sessionId == currentSessionId }) {
+        switch direction {
+        case .previous:
+            return currentIndex > 0 ? visibleSessions[currentIndex - 1] : nil
+        case .next:
+            return currentIndex + 1 < visibleSessions.count ? visibleSessions[currentIndex + 1] : nil
+        }
+    }
+    switch direction {
+    case .previous:
+        return visibleSessions.last
+    case .next:
+        return visibleSessions.first
+    }
+}
+
 nonisolated func configOption(
     matchingCategory target: String,
     in options: [ACPConfigOption]

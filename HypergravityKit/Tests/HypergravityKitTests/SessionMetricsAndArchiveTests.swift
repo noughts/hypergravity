@@ -481,4 +481,51 @@ struct SessionMetricsAndArchiveTests {
         #expect(store.activeSessionId == nil)
         #expect(store.activeSession == nil)
     }
+
+    @Test func visibleSidebarSessionsRespectsCollapsedGroupsAndArchiveExpansion() {
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp/a", title: "A1", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp/a", title: "A2", updatedAt: nil)
+        let s3 = ACPSessionSummary(sessionId: "s3", cwd: "/tmp/b", title: "B1", updatedAt: nil)
+        let archived1 = ACPSessionSummary(sessionId: "arch-1", cwd: "/tmp/a", title: "Archived 1", updatedAt: nil)
+        let groups = [
+            SessionProjectGroup(id: "/tmp/a", displayName: "a", workspacePath: "/tmp/a", sessions: [s1, s2]),
+            SessionProjectGroup(id: "/tmp/b", displayName: "b", workspacePath: "/tmp/b", sessions: [s3])
+        ]
+
+        let allExpandedNoArchive = visibleSidebarSessions(
+            groupedActiveSessions: groups,
+            collapsedProjectGroupIds: [],
+            archivedSessions: [archived1],
+            isArchivedExpanded: false
+        )
+        #expect(allExpandedNoArchive.map(\.sessionId) == ["s1", "s2", "s3"])
+
+        let collapsedAWithArchive = visibleSidebarSessions(
+            groupedActiveSessions: groups,
+            collapsedProjectGroupIds: ["/tmp/a"],
+            archivedSessions: [archived1],
+            isArchivedExpanded: true
+        )
+        #expect(collapsedAWithArchive.map(\.sessionId) == ["s3", "arch-1"])
+    }
+
+    @Test func adjacentSessionNavigatesUpDownAndStopsAtBoundaries() {
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp/a", title: "First", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp/a", title: "Second", updatedAt: nil)
+        let s3 = ACPSessionSummary(sessionId: "s3", cwd: "/tmp/b", title: "Third", updatedAt: nil)
+        let sessions = [s1, s2, s3]
+
+        #expect(adjacentSession(in: sessions, currentSessionId: "s2", direction: .previous)?.sessionId == "s1")
+        #expect(adjacentSession(in: sessions, currentSessionId: "s2", direction: .next)?.sessionId == "s3")
+        #expect(adjacentSession(in: sessions, currentSessionId: "s1", direction: .previous) == nil)
+        #expect(adjacentSession(in: sessions, currentSessionId: "s3", direction: .next) == nil)
+
+        #expect(adjacentSession(in: sessions, currentSessionId: nil, direction: .next)?.sessionId == "s1")
+        #expect(adjacentSession(in: sessions, currentSessionId: nil, direction: .previous)?.sessionId == "s3")
+        #expect(adjacentSession(in: sessions, currentSessionId: "hidden", direction: .next)?.sessionId == "s1")
+        #expect(adjacentSession(in: sessions, currentSessionId: "hidden", direction: .previous)?.sessionId == "s3")
+
+        #expect(adjacentSession(in: [], currentSessionId: nil, direction: .next) == nil)
+        #expect(adjacentSession(in: [], currentSessionId: "s1", direction: .previous) == nil)
+    }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -96,6 +97,31 @@ struct SidebarView: View {
         )
     }
 
+    private func navigateSessions(_ direction: SessionNavigationDirection) {
+        if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+           textView.hasMarkedText() {
+            return
+        }
+        let visibleSessions = visibleSidebarSessions(
+            groupedActiveSessions: store.groupedActiveSessions,
+            collapsedProjectGroupIds: collapsedProjectGroupIds,
+            archivedSessions: isArchivedExpanded ? store.archivedSessions : [],
+            isArchivedExpanded: isArchivedExpanded
+        )
+        let currentSessionId = selectedUtilityPage == nil ? store.activeSessionId : nil
+        guard let target = adjacentSession(
+            in: visibleSessions,
+            currentSessionId: currentSessionId,
+            direction: direction
+        ) else {
+            return
+        }
+        selectedUtilityPage = nil
+        if store.activeSessionId != target.sessionId {
+            Task { await store.selectSession(target) }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
@@ -119,144 +145,149 @@ struct SidebarView: View {
 
             Divider()
 
-            List(selection: sidebarSelection) {
-                Label("MCP Servers", systemImage: "powerplug")
-                    .font(.title3)
-                    .padding(.vertical, 2)
-                    .tag(SidebarSelection.utility(.mcpServers))
-
-                Label("Plugins", systemImage: "puzzlepiece.extension")
-                    .font(.title3)
-                    .padding(.vertical, 2)
-                    .tag(SidebarSelection.utility(.plugins))
-
-                Label("Storage", systemImage: "internaldrive")
-                    .font(.title3)
-                    .padding(.vertical, 2)
-                    .tag(SidebarSelection.utility(.storage))
-
-                ForEach(store.groupedActiveSessions) { group in
-                    Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
-                        ForEach(group.sessions) { session in
-                            sessionRow(session, showWorkspaceName: false)
-                        }
-                    } header: {
-                        Label {
-                            if group.displayName.isEmpty {
-                                Text("Other")
-                            } else {
-                                Text(group.displayName)
-                            }
-                        } icon: {
-                            Image(systemName: "folder")
-                                .foregroundStyle(.primary)
-                        }
+            ScrollViewReader { scrollProxy in
+                List(selection: sidebarSelection) {
+                    Label("MCP Servers", systemImage: "powerplug")
                         .font(.title3)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .help(group.workspacePath.map(abbreviateHomePath) ?? "")
+                        .padding(.vertical, 2)
+                        .tag(SidebarSelection.utility(.mcpServers))
+
+                    Label("Plugins", systemImage: "puzzlepiece.extension")
+                        .font(.title3)
+                        .padding(.vertical, 2)
+                        .tag(SidebarSelection.utility(.plugins))
+
+                    Label("Storage", systemImage: "internaldrive")
+                        .font(.title3)
+                        .padding(.vertical, 2)
+                        .tag(SidebarSelection.utility(.storage))
+
+                    ForEach(store.groupedActiveSessions) { group in
+                        Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
+                            ForEach(group.sessions) { session in
+                                sessionRow(session, showWorkspaceName: false)
+                            }
+                        } header: {
+                            Label {
+                                if group.displayName.isEmpty {
+                                    Text("Other")
+                                } else {
+                                    Text(group.displayName)
+                                }
+                            } icon: {
+                                Image(systemName: "folder")
+                                    .foregroundStyle(.primary)
+                            }
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .help(group.workspacePath.map(abbreviateHomePath) ?? "")
+                        }
+                    }
+
+                    if !store.archivedSessions.isEmpty {
+                        Section {
+                            Button {
+                                isArchivedExpanded.toggle()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isArchivedExpanded ? "chevron.down" : "chevron.right")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                    Label("Archived", systemImage: "archivebox")
+                                        .font(.title3)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text("\(store.archivedSessions.count)")
+                                        .font(.body)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if isArchivedExpanded {
+                                ForEach(store.archivedSessions) { session in
+                                    sessionRow(session)
+                                }
+                            }
+                        }
                     }
                 }
-
-                if !store.archivedSessions.isEmpty {
-                    Section {
-                        Button {
-                            isArchivedExpanded.toggle()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: isArchivedExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                Label("Archived", systemImage: "archivebox")
-                                    .font(.title3)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text("\(store.archivedSessions.count)")
-                                    .font(.body)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if isArchivedExpanded {
-                            ForEach(store.archivedSessions) { session in
-                                sessionRow(session)
-                            }
-                        }
+                .listStyle(.sidebar)
+                // セッションの作成・再接続など store 側で表示中のセッションが変わったら複数選択を解き、選択行へスクロールする
+                .onChange(of: store.activeSessionId) { _, newSessionId in
+                    if !multiSelection.isEmpty {
+                        multiSelection = []
+                    }
+                    if selectedUtilityPage == nil, let newSessionId {
+                        scrollProxy.scrollTo(newSessionId)
                     }
                 }
-            }
-            .listStyle(.sidebar)
-            // セッションの作成・再接続など store 側で表示中のセッションが変わったら複数選択を解く
-            .onChange(of: store.activeSessionId) {
-                if !multiSelection.isEmpty {
-                    multiSelection = []
-                }
-            }
-            .contextMenu(forSelectionType: SidebarSelection.self) { selection in
-                let targets = sessions(in: selection)
-                if !targets.isEmpty {
-                    let unarchivedTargets = targets.filter { !store.archivedSessionIds.contains($0.sessionId) }
-                    if !unarchivedTargets.isEmpty {
-                        Button {
-                            archiveSessions(unarchivedTargets)
-                        } label: {
-                            if unarchivedTargets.count == 1 {
-                                Label("Archive Conversation", systemImage: "archivebox")
-                            } else {
-                                Label("Archive \(unarchivedTargets.count) Conversations", systemImage: "archivebox")
+                .contextMenu(forSelectionType: SidebarSelection.self) { selection in
+                    let targets = sessions(in: selection)
+                    if !targets.isEmpty {
+                        let unarchivedTargets = targets.filter { !store.archivedSessionIds.contains($0.sessionId) }
+                        if !unarchivedTargets.isEmpty {
+                            Button {
+                                archiveSessions(unarchivedTargets)
+                            } label: {
+                                if unarchivedTargets.count == 1 {
+                                    Label("Archive Conversation", systemImage: "archivebox")
+                                } else {
+                                    Label("Archive \(unarchivedTargets.count) Conversations", systemImage: "archivebox")
+                                }
                             }
+                            .keyboardShortcut("a", modifiers: [])
+                        } else {
+                            Button {
+                                unarchiveSessions(targets)
+                            } label: {
+                                if targets.count == 1 {
+                                    Label("Unarchive Conversation", systemImage: "tray.and.arrow.up")
+                                } else {
+                                    Label("Unarchive \(targets.count) Conversations", systemImage: "tray.and.arrow.up")
+                                }
+                            }
+                            .keyboardShortcut("a", modifiers: [])
                         }
-                        .keyboardShortcut("a", modifiers: [])
-                    } else {
-                        Button {
-                            unarchiveSessions(targets)
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            sessionsPendingDeletion = targets
                         } label: {
                             if targets.count == 1 {
-                                Label("Unarchive Conversation", systemImage: "tray.and.arrow.up")
+                                Label("Delete Conversation", systemImage: "trash")
                             } else {
-                                Label("Unarchive \(targets.count) Conversations", systemImage: "tray.and.arrow.up")
+                                Label("Delete \(targets.count) Conversations", systemImage: "trash")
                             }
                         }
-                        .keyboardShortcut("a", modifiers: [])
+                        .keyboardShortcut("d", modifiers: [])
                     }
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        sessionsPendingDeletion = targets
-                    } label: {
-                        if targets.count == 1 {
-                            Label("Delete Conversation", systemImage: "trash")
-                        } else {
-                            Label("Delete \(targets.count) Conversations", systemImage: "trash")
-                        }
+                }
+                .onDeleteCommand {
+                    sessionsPendingDeletion = sessions(in: sidebarSelection.wrappedValue)
+                }
+                .confirmationDialog(
+                    sessionsPendingDeletion.count == 1
+                        ? Text("Delete this conversation?")
+                        : Text("Delete \(sessionsPendingDeletion.count) conversations?"),
+                    isPresented: Binding(
+                        get: { !sessionsPendingDeletion.isEmpty },
+                        set: { if !$0 { sessionsPendingDeletion = [] } }
+                    ),
+                    presenting: sessionsPendingDeletion
+                ) { targets in
+                    Button("Delete", role: .destructive) {
+                        deleteSessions(targets)
                     }
-                    .keyboardShortcut("d", modifiers: [])
+                } message: { _ in
+                    Text("This can't be undone.")
                 }
-            }
-            .onDeleteCommand {
-                sessionsPendingDeletion = sessions(in: sidebarSelection.wrappedValue)
-            }
-            .confirmationDialog(
-                sessionsPendingDeletion.count == 1
-                    ? Text("Delete this conversation?")
-                    : Text("Delete \(sessionsPendingDeletion.count) conversations?"),
-                isPresented: Binding(
-                    get: { !sessionsPendingDeletion.isEmpty },
-                    set: { if !$0 { sessionsPendingDeletion = [] } }
-                ),
-                presenting: sessionsPendingDeletion
-            ) { targets in
-                Button("Delete", role: .destructive) {
-                    deleteSessions(targets)
-                }
-            } message: { _ in
-                Text("This can't be undone.")
             }
 
             Divider()
@@ -270,6 +301,12 @@ struct SidebarView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
+        .focusedSceneValue(
+            \.navigateSessions,
+            store.isConnected && !store.sessions.isEmpty
+                ? SessionNavigationAction(owner: store, handler: navigateSessions)
+                : nil
+        )
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
