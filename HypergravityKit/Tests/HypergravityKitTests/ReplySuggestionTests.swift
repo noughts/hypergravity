@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 import Testing
 @testable import HypergravityKit
 
@@ -76,9 +77,54 @@ struct ReplySuggestionTests {
     }
 
     @Test
+    func stripsFencedCodeBlocksAndBuildsCompactPrompt() {
+        let source = ReplySuggestionSource(
+            messageId: "a1",
+            agentMessage: "原因は以下です:\n```swift\nlet x = 1\n```\n修正しますか？",
+            previousUserMessage: "エラー直して"
+        )
+        #expect(
+            stripCodeBlocksForReplySuggestion(source.agentMessage)
+                == "原因は以下です:\n[code]\n修正しますか？"
+        )
+        let prompt = replySuggestionPrompt(for: source, language: .japanese)
+        #expect(prompt.contains("[code]"))
+        #expect(!prompt.contains("let x = 1"))
+    }
+
+    @Test
+    func detectsJapaneseEvenWithHeavyCodeOrEnglishErrorLogs() {
+        let buildErrorSource = ReplySuggestionSource(
+            messageId: "a1",
+            agentMessage: "`xcodebuild` を実行しましたが、`ComposerAreaView.swift:120` で `Cannot find 'foo' in scope` のエラーが出ました。",
+            previousUserMessage: "ビルドしてみて"
+        )
+        #expect(dominantReplyLanguage(for: buildErrorSource) == .japanese)
+
+        let codeOnlyAgentSource = ReplySuggestionSource(
+            messageId: "a2",
+            agentMessage: "```swift\nfunc fetchUser() -> Int { 200 }\n```",
+            previousUserMessage: "この関数を直して"
+        )
+        #expect(dominantReplyLanguage(for: codeOnlyAgentSource) == .japanese)
+
+        let englishSource = ReplySuggestionSource(
+            messageId: "a3",
+            agentMessage: "I refactored `ImageCache.swift` and all 24 unit tests pass.",
+            previousUserMessage: "Refactor the caching layer"
+        )
+        #expect(dominantReplyLanguage(for: englishSource) == .english)
+    }
+
+    @Test
     func normalizesGeneratedSuggestions() {
         #expect(normalizedReplySuggestion("  「はい、進めてください」  \n補足です") == "はい、進めてください")
         #expect(normalizedReplySuggestion("\"Yes, run the tests.\"") == "Yes, run the tests.")
+        #expect(normalizedReplySuggestion("返答: 「はい、実行してください」") == "はい、実行してください")
+        #expect(normalizedReplySuggestion("Reply: Yes, commit the changes.") == "Yes, commit the changes.")
+        #expect(normalizedReplySuggestion("NONE") == nil)
+        #expect(normalizedReplySuggestion("none.") == nil)
+        #expect(normalizedReplySuggestion("返答: NONE") == nil)
         #expect(normalizedReplySuggestion("   \n  ") == nil)
         #expect(normalizedReplySuggestion(String(repeating: "a", count: 121)) == nil)
     }
