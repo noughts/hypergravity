@@ -149,9 +149,11 @@ struct SidebarView: View {
                             }
                         } icon: {
                             Image(systemName: "folder")
+                                .foregroundStyle(.primary)
                         }
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
+                        .font(.title3)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .help(group.workspacePath.map(abbreviateHomePath) ?? "")
                     }
