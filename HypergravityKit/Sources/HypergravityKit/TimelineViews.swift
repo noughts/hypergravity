@@ -2485,6 +2485,158 @@ private nonisolated func strongDelimiterPairs(in characters: [Character]) -> [(o
     return pairs
 }
 
+/// Markdown でリンク化されなかった `http(s)://` URL（`localhost` などの裸 URL や URL 単体のインラインコード）に
+/// リンク属性を付与し、日本語の約物等を巻き込んだ自動リンクも正しい範囲に整える。
+nonisolated func applyingDetectedLinks(_ text: AttributedString) -> AttributedString {
+    var updates: [(Range<AttributedString.Index>, URL?)] = []
+
+    for run in text.runs {
+        let runCharacters = text.characters[run.range]
+        guard runCharacters.contains(":") else { continue }
+        let substring = String(runCharacters)
+        guard substring.contains("://") else { continue }
+        guard runCharacters.count == substring.count else { continue }
+
+        let isCode = run.inlinePresentationIntent?.contains(.code) == true
+        if isCode {
+            guard run.link == nil else { continue }
+            let trimmed = substring.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let match = detectedHTTPURLMatches(in: trimmed).first,
+                  match.range == trimmed.startIndex..<trimmed.endIndex else {
+                continue
+            }
+            updates.append((run.range, match.url))
+            continue
+        }
+
+        if let existingLink = run.link, URL(string: substring) != existingLink {
+            // 明示的な [label](url) は尊重する
+            continue
+        }
+        let matches = detectedHTTPURLMatches(in: substring)
+        guard !matches.isEmpty else { continue }
+        if run.link != nil {
+            if matches.count == 1, matches[0].range == substring.startIndex..<substring.endIndex {
+                continue
+            }
+            updates.append((run.range, nil))
+        }
+        appendDetectedLinkUpdates(matches, in: substring, runStart: run.range.lowerBound, text: text, to: &updates)
+    }
+
+    guard !updates.isEmpty else { return text }
+    var result = text
+    for (range, url) in updates {
+        result[range].link = url
+    }
+    return result
+}
+
+private nonisolated func appendDetectedLinkUpdates(
+    _ matches: [(range: Range<String.Index>, url: URL)],
+    in substring: String,
+    runStart: AttributedString.Index,
+    text: AttributedString,
+    to updates: inout [(Range<AttributedString.Index>, URL?)]
+) {
+    var prevStrIndex = substring.startIndex
+    var prevAttrIndex = runStart
+    for match in matches {
+        let lowerDelta = substring.distance(from: prevStrIndex, to: match.range.lowerBound)
+        let attrLower = text.characters.index(prevAttrIndex, offsetBy: lowerDelta)
+        let length = substring.distance(from: match.range.lowerBound, to: match.range.upperBound)
+        let attrUpper = text.characters.index(attrLower, offsetBy: length)
+        updates.append((attrLower..<attrUpper, match.url))
+        prevStrIndex = match.range.upperBound
+        prevAttrIndex = attrUpper
+    }
+}
+
+private nonisolated func detectedHTTPURLMatches(in text: String) -> [(range: Range<String.Index>, url: URL)] {
+    var matches: [(range: Range<String.Index>, url: URL)] = []
+    var searchStart = text.startIndex
+
+    while searchStart < text.endIndex,
+          let schemeRange = text.range(of: "://", range: searchStart..<text.endIndex) {
+        guard let start = httpSchemeStart(before: schemeRange.lowerBound, in: text) else {
+            searchStart = schemeRange.upperBound
+            continue
+        }
+
+        if start > text.startIndex {
+            let prev = text[text.index(before: start)]
+            if prev.isASCII && (prev.isLetter || prev.isNumber) {
+                searchStart = schemeRange.upperBound
+                continue
+            }
+        }
+
+        var end = schemeRange.upperBound
+        while end < text.endIndex, isAllowedHTTPURLCharacter(text[end]) {
+            end = text.index(after: end)
+        }
+
+        while end > schemeRange.upperBound {
+            let lastIndex = text.index(before: end)
+            if shouldTrimTrailingURLCharacter(text[lastIndex], in: text[start..<end]) {
+                end = lastIndex
+            } else {
+                break
+            }
+        }
+
+        let candidate = String(text[start..<end])
+        if let url = URL(string: candidate),
+           let host = url.host(),
+           host.contains(where: { $0.isLetter || $0.isNumber }) {
+            matches.append((start..<end, url))
+            searchStart = end
+        } else {
+            searchStart = schemeRange.upperBound
+        }
+    }
+
+    return matches
+}
+
+private nonisolated func httpSchemeStart(before colonIndex: String.Index, in text: String) -> String.Index? {
+    for scheme in ["https", "http"] {
+        guard let start = text.index(colonIndex, offsetBy: -scheme.count, limitedBy: text.startIndex) else {
+            continue
+        }
+        let slice = text[start..<colonIndex].utf8
+        if slice.count == scheme.utf8.count,
+           zip(slice, scheme.utf8).allSatisfy({ ($0 | 0x20) == $1 }) {
+            return start
+        }
+    }
+    return nil
+}
+
+private nonisolated func isAllowedHTTPURLCharacter(_ character: Character) -> Bool {
+    guard let ascii = character.asciiValue, ascii >= 0x21, ascii <= 0x7E else {
+        return false
+    }
+    switch character {
+    case "<", ">", "\"", "`", "{", "}", "|", "\\", "^":
+        return false
+    default:
+        return true
+    }
+}
+
+private nonisolated func shouldTrimTrailingURLCharacter(_ last: Character, in candidate: Substring) -> Bool {
+    switch last {
+    case ".", ",", ";", ":", "!", "?", "'":
+        return true
+    case ")", "]":
+        let open: Character = last == ")" ? "(" : "["
+        return candidate.count(where: { $0 == last }) > candidate.count(where: { $0 == open })
+    default:
+        return false
+    }
+}
+
 extension NSAttributedString.Key {
     nonisolated static let inlineCode = NSAttributedString.Key("HypergravityInlineCode")
     nonisolated static let thematicBreak = NSAttributedString.Key("HypergravityThematicBreak")
@@ -3318,6 +3470,7 @@ private struct ToolCallImageThumbnailsPreview: View {
         - Tracks content height growth via `.onGeometryChange` on the `LazyVStack` content container using `shouldFollowContentHeightGrowth(from:to:)`.
         - Updates `TimelineScrollTests` accordingly.
         - 日本語でも `inlineMarkdown(_:)` や **`@Generable`**、[`TimelineViews.swift`](https://example.com) のようなインラインコードが明確に見えます。
+        - 開発サーバーは `http://localhost:3001` と http://localhost:3001/ で確認できます。
         """,
         timestamp: Date()
     )
@@ -3332,6 +3485,7 @@ private struct ToolCallImageThumbnailsPreview: View {
         - Eliminates the `<OnScrollGeometryChange Modifier> tried to update multiple times per frame.` SwiftUI runtime fault observed on app launch and session switches.
         - Removes `.onScrollGeometryChange` from `TimelineScrollView` (`ScrollView`/`LazyVStack`, `Bool`).
         - 日本語でも `inlineMarkdown(_:)` や **`@Generable`**、[`TimelineViews.swift`](https://example.com) のようなインラインコードが明確に見えます。
+        - 開発サーバーは `http://localhost:3001` と http://localhost:3001/ で確認できます。
         """,
         timestamp: Date()
     )
