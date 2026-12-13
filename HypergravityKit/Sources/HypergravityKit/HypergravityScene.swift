@@ -1,6 +1,29 @@
 import AppKit
 import SwiftUI
 
+struct SessionNavigationAction: Equatable {
+    private let ownerId: ObjectIdentifier
+    private let handler: @MainActor (SessionNavigationDirection) -> Void
+
+    init(owner: AnyObject, handler: @escaping @MainActor (SessionNavigationDirection) -> Void) {
+        self.ownerId = ObjectIdentifier(owner)
+        self.handler = handler
+    }
+
+    @MainActor
+    func callAsFunction(_ direction: SessionNavigationDirection) {
+        handler(direction)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.ownerId == rhs.ownerId
+    }
+}
+
+extension FocusedValues {
+    @Entry var navigateSessions: SessionNavigationAction?
+}
+
 public struct HypergravityScene: Scene {
     @State private var store = HypergravityStore()
 
@@ -18,26 +41,49 @@ public struct HypergravityScene: Scene {
         }
         .defaultSize(width: 1200, height: 740)
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("New Session") {
-                    store.startNewSessionDraft()
-                }
-                .keyboardShortcut("n", modifiers: .command)
-
-                Button("Open Workspace Folder...") {
-                    store.chooseWorkspaceFolder()
-                }
-                .keyboardShortcut("o", modifiers: .command)
-            }
-
-            CommandGroup(after: .sidebar) {
-                Toggle("Collapse Tool Calls", isOn: $store.groupToolCalls)
-                    .keyboardShortcut("t", modifiers: [.command, .shift])
-            }
+            HypergravityCommands(store: store)
         }
 
         Settings {
             SettingsView(store: store)
+        }
+    }
+}
+
+private struct HypergravityCommands: Commands {
+    @Bindable var store: HypergravityStore
+    @FocusedValue(\.navigateSessions) private var navigateSessions
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Session") {
+                store.startNewSessionDraft()
+            }
+            .keyboardShortcut("n", modifiers: .command)
+
+            Button("Open Workspace Folder...") {
+                store.chooseWorkspaceFolder()
+            }
+            .keyboardShortcut("o", modifiers: .command)
+        }
+
+        CommandGroup(after: .sidebar) {
+            Toggle("Collapse Tool Calls", isOn: $store.groupToolCalls)
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+
+            Divider()
+
+            Button("Previous Session") {
+                navigateSessions?(.previous)
+            }
+            .keyboardShortcut(.upArrow, modifiers: .option)
+            .disabled(navigateSessions == nil)
+
+            Button("Next Session") {
+                navigateSessions?(.next)
+            }
+            .keyboardShortcut(.downArrow, modifiers: .option)
+            .disabled(navigateSessions == nil)
         }
     }
 }
