@@ -392,6 +392,11 @@ struct SidebarView: View {
                     ProgressView()
                         .controlSize(.mini)
                         .help("Running")
+                } else if loadedState.isWaitingForBackgroundTasks {
+                    Image(systemName: "clock")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .help("Waiting for background tasks…")
                 }
             }
         }
