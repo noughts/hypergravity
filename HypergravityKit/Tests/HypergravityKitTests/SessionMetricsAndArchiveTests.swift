@@ -246,6 +246,74 @@ struct SessionMetricsAndArchiveTests {
         #expect(prunedArchivedSessionIds(["s1"], validSessions: []).isEmpty)
     }
 
+    private func makePR(_ number: Int, status: PullRequestStatus) -> GitHubPullRequest {
+        GitHubPullRequest(
+            number: number,
+            title: "PR #\(number)",
+            url: URL(string: "https://github.com/example/repo/pull/\(number)")!,
+            status: status,
+            headRefName: "branch-\(number)"
+        )
+    }
+
+    @Test func mergedActiveSessionsExtractsOnlyMergedPullRequests() {
+        let sOpen = ACPSessionSummary(sessionId: "s-open", cwd: "/tmp/open", title: "Open", updatedAt: nil)
+        let sMerged1 = ACPSessionSummary(sessionId: "s-merged-1", cwd: "/tmp/merged-1/", title: "Merged 1", updatedAt: nil)
+        let sDraft = ACPSessionSummary(sessionId: "s-draft", cwd: "/tmp/draft", title: "Draft", updatedAt: nil)
+        let sQueue = ACPSessionSummary(sessionId: "s-queue", cwd: "/tmp/queue", title: "Queue", updatedAt: nil)
+        let sClosed = ACPSessionSummary(sessionId: "s-closed", cwd: "/tmp/closed", title: "Closed", updatedAt: nil)
+        let sMerged2 = ACPSessionSummary(sessionId: "s-merged-2", cwd: "/tmp/merged-2", title: "Merged 2", updatedAt: nil)
+        let sNoPR = ACPSessionSummary(sessionId: "s-nopr", cwd: "/tmp/nopr", title: "No PR", updatedAt: nil)
+        let sEmptyCwd = ACPSessionSummary(sessionId: "s-empty", cwd: "   ", title: "Empty", updatedAt: nil)
+
+        let pullRequests: [String: GitHubPullRequest] = [
+            "/tmp/open": makePR(1, status: .open),
+            "/tmp/merged-1": makePR(2, status: .merged),
+            "/tmp/draft": makePR(3, status: .draft),
+            "/tmp/queue": makePR(4, status: .inMergeQueue(position: 1)),
+            "/tmp/closed": makePR(5, status: .closed),
+            "/tmp/merged-2": makePR(6, status: .merged)
+        ]
+
+        let result = mergedActiveSessions(
+            from: [sOpen, sMerged1, sDraft, sQueue, sClosed, sMerged2, sNoPR, sEmptyCwd],
+            pullRequestsByCwd: pullRequests
+        )
+
+        #expect(result.map(\.sessionId) == ["s-merged-1", "s-merged-2"])
+        #expect(mergedActiveSessions(from: [sMerged1], pullRequestsByCwd: [:]).isEmpty)
+    }
+
+    @Test @MainActor func storeMergedActiveSessionsExcludesArchivedSessions() async {
+        let suiteName = "HypergravityTests.MergedArchive.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let sMerged1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp/merged-1", title: "Merged 1", updatedAt: nil)
+        let sMerged2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp/merged-2", title: "Merged 2", updatedAt: nil)
+        let sOpen = ACPSessionSummary(sessionId: "s3", cwd: "/tmp/open", title: "Open", updatedAt: nil)
+        store.sessions = [sMerged1, sMerged2, sOpen]
+        store.pullRequestsByCwd = [
+            "/tmp/merged-1": makePR(1, status: .merged),
+            "/tmp/merged-2": makePR(2, status: .merged),
+            "/tmp/open": makePR(3, status: .open)
+        ]
+
+        #expect(store.hasMergedActiveSessions)
+        #expect(store.mergedActiveSessions.map(\.sessionId) == ["s1", "s2"])
+
+        await store.archiveSession(sMerged1)
+
+        #expect(store.hasMergedActiveSessions)
+        #expect(store.mergedActiveSessions.map(\.sessionId) == ["s2"])
+
+        await store.archiveSession(sMerged2)
+
+        #expect(!store.hasMergedActiveSessions)
+        #expect(store.mergedActiveSessions.isEmpty)
+    }
+
     @Test @MainActor func storeArchiveAndUnarchivePersistsAndClearsActiveSession() async {
         let suiteName = "HypergravityTests.Archive.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

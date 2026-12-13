@@ -162,6 +162,8 @@ struct SidebarView: View {
                         .padding(.vertical, 2)
                         .tag(SidebarSelection.utility(.storage))
 
+                    sessionsSectionHeader
+
                     ForEach(store.groupedActiveSessions) { group in
                         Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
                             ForEach(group.sessions) { session in
@@ -322,6 +324,38 @@ struct SidebarView: View {
                 .disabled(!store.isConnected)
             }
         }
+    }
+
+    private var sessionsSectionHeader: some View {
+        HStack(spacing: 6) {
+            Text("Sessions")
+                .font(.body)
+                .fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Menu {
+                Button {
+                    archiveSessions(store.mergedActiveSessions)
+                } label: {
+                    Label("Archive All Merged Sessions", systemImage: "archivebox")
+                }
+                .disabled(!store.hasMergedActiveSessions)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Session Actions")
+            .accessibilityLabel(Text("Session Actions"))
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 2)
     }
 
     @ViewBuilder

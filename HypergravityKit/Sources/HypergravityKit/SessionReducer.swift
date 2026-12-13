@@ -350,6 +350,19 @@ nonisolated func prunedArchivedSessionIds(
     return archivedIds.intersection(validIds)
 }
 
+/// 未アーカイブのセッション一覧から、紐づく PR がマージ済みのセッションを抽出する。
+nonisolated func mergedActiveSessions(
+    from activeSessions: [ACPSessionSummary],
+    pullRequestsByCwd: [String: GitHubPullRequest]
+) -> [ACPSessionSummary] {
+    guard !pullRequestsByCwd.isEmpty else { return [] }
+    return activeSessions.filter { session in
+        let normalized = normalizeWorkspacePath(session.cwd)
+        guard !normalized.isEmpty else { return false }
+        return pullRequestsByCwd[normalized]?.status == .merged
+    }
+}
+
 /// `session_info_update` で受け取ったタイトルや更新日時をセッション一覧へ反映する。
 /// まだ一覧に存在せず `loadedSession` がある（かつ削除済みでない）場合は先頭に追加する。
 nonisolated func applySessionInfoUpdateToSummaries(

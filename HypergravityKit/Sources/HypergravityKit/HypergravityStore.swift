@@ -193,6 +193,23 @@ final class HypergravityStore {
         partitionSessionsByArchive(sessions, archivedIds: archivedSessionIds).archived
     }
 
+    var mergedActiveSessions: [ACPSessionSummary] {
+        HypergravityKit.mergedActiveSessions(
+            from: activeSessions,
+            pullRequestsByCwd: pullRequestsByCwd
+        )
+    }
+
+    var hasMergedActiveSessions: Bool {
+        guard !pullRequestsByCwd.isEmpty else { return false }
+        return sessions.contains { session in
+            guard !archivedSessionIds.contains(session.sessionId) else { return false }
+            let normalized = normalizeWorkspacePath(session.cwd)
+            guard !normalized.isEmpty else { return false }
+            return pullRequestsByCwd[normalized]?.status == .merged
+        }
+    }
+
     var isLoadingSession: Bool {
         activeSessionId.map { loadingSessionIds.contains($0) } ?? false
     }
