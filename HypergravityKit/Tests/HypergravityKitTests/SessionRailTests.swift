@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import HypergravityKit
 
@@ -422,15 +423,49 @@ struct SessionRailTests {
         #expect(loadLocalThumbnailImage(from: missingURL) == nil)
         #expect(loadLocalThumbnailImage(from: FileManager.default.temporaryDirectory) == nil)
 
-        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-        let pngData = try #require(Data(base64Encoded: pngBase64))
-        let existingURL = FileManager.default.temporaryDirectory
-            .appending(path: "hypergravity-existing-\(UUID().uuidString).png")
-        try pngData.write(to: existingURL)
+        let existingURL = try makeTemporaryPNG(prefix: "hypergravity-existing")
         defer { try? FileManager.default.removeItem(at: existingURL) }
 
         let loaded = loadLocalThumbnailImage(from: existingURL)
         #expect(loaded != nil)
         #expect(loaded?.size == NSSize(width: 1, height: 1))
+    }
+
+    @Test @MainActor func toolCallThumbnailViewLoadsUncachedLocalImageFile() async throws {
+        let imageURL = try makeTemporaryPNG(prefix: "hypergravity-thumb-view")
+        defer { try? FileManager.default.removeItem(at: imageURL) }
+
+        let hostingView = NSHostingView(
+            rootView: ToolCallThumbnailView(thumbnail: .file(imageURL), onPreview: { _ in })
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: -10000, y: -10000, width: 320, height: 200),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hostingView
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while hostingView.fittingSize.width == 0 || hostingView.fittingSize.height == 0 {
+            guard ContinuousClock.now < deadline else { break }
+            hostingView.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        #expect(hostingView.fittingSize.width >= 1)
+        #expect(hostingView.fittingSize.height >= 1)
+    }
+
+    private func makeTemporaryPNG(prefix: String) throws -> URL {
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let pngData = try #require(Data(base64Encoded: pngBase64))
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "\(prefix)-\(UUID().uuidString).png")
+        try pngData.write(to: url)
+        return url
     }
 }
