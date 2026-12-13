@@ -1,8 +1,8 @@
-<p align="center">
+<h1 align="center">
   <img src="docs/app-icon.png" width="128" height="128" alt="Hypergravity App Icon" />
-</p>
-
-<h1 align="center">Hypergravity</h1>
+  <br />
+  Hypergravity
+</h1>
 
 <p align="center">
   <strong>The Anti-Antigravity.app — a <em>truly</em> native macOS Agent Coding app.</strong><br />
