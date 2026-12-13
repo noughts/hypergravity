@@ -41,4 +41,26 @@ struct PromptQueueTests {
         store.steerNextQueuedPrompt()
         #expect(store.activeQueuedPrompts == [item])
     }
+
+    @MainActor
+    @Test
+    func sendPromptToSessionDoesNothingWithoutClientAndPreservesComposerDraft() throws {
+        let suiteName = "HypergravityTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        store.loadedSessions["sess-1"] = SessionState(
+            sessionId: "sess-1",
+            cwd: "/tmp/repo",
+            title: "Test",
+            updatedAt: nil,
+            isRunning: true
+        )
+        store.composerText = "Draft message"
+
+        store.sendPrompt("Create a PR and merge it.", to: "sess-1")
+        #expect(store.queuedPromptsBySession["sess-1"] == nil)
+        #expect(store.composerText == "Draft message")
+    }
 }
