@@ -325,6 +325,7 @@ struct SidebarView: View {
                 }
             }
         }
+        .padding(.leading, 12)
         .padding(.vertical, 2)
         .tag(SidebarSelection.session(session.sessionId))
     }
