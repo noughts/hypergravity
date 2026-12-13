@@ -472,4 +472,41 @@ struct MarkdownTests {
         #expect((childStyle?.firstLineHeadIndent ?? 0) == 18)
         #expect((childStyle?.headIndent ?? 0) > (childStyle?.firstLineHeadIndent ?? 0))
     }
+
+    @Test func inlineMarkdownAutoLinksBareAndInlineCodeHTTPURLs() {
+        // インラインコードで囲まれた URL 単体がリンクになること（実例再現）
+        let codeURLSource = "開発サーバーは `http://localhost:3001` で起動したまま残してあります。"
+        let codeURLNS = makeInlineCodeNSAttributedString(from: inlineMarkdown(codeURLSource))
+        let codeURLRange = (codeURLNS.string as NSString).range(of: "http://localhost:3001")
+        #expect(codeURLNS.attribute(.link, at: codeURLRange.location, effectiveRange: nil) as? URL == URL(string: "http://localhost:3001"))
+        #expect(codeURLNS.attribute(.inlineCode, at: codeURLRange.location, effectiveRange: nil) as? Bool == true)
+
+        // 末尾スラッシュ付きのインラインコード URL もリンクになること
+        let codeTrailingSlash = makeInlineCodeNSAttributedString(from: inlineMarkdown("`http://localhost:3001/`"))
+        #expect(codeTrailingSlash.attribute(.link, at: 0, effectiveRange: nil) as? URL == URL(string: "http://localhost:3001/"))
+
+        // 裸の URL（末尾スラッシュや日本語・句読点隣接を含む）がリンクになること
+        let bareSource = "確認用: http://localhost:3001/ と（https://example.com/wiki/Swift_(lang).）や http://127.0.0.1:8080で起動"
+        let bareNS = makeInlineCodeNSAttributedString(from: inlineMarkdown(bareSource))
+        let bareStr = bareNS.string as NSString
+        let localRange = bareStr.range(of: "http://localhost:3001/")
+        let wikiRange = bareStr.range(of: "https://example.com/wiki/Swift_(lang)")
+        let ipRange = bareStr.range(of: "http://127.0.0.1:8080")
+        #expect(bareNS.attribute(.link, at: localRange.location, effectiveRange: nil) as? URL == URL(string: "http://localhost:3001/"))
+        #expect(bareNS.attribute(.link, at: wikiRange.location, effectiveRange: nil) as? URL == URL(string: "https://example.com/wiki/Swift_(lang)"))
+        #expect(bareNS.attribute(.link, at: NSMaxRange(wikiRange), effectiveRange: nil) == nil)
+        #expect(bareNS.attribute(.link, at: ipRange.location, effectiveRange: nil) as? URL == URL(string: "http://127.0.0.1:8080"))
+        #expect(bareNS.attribute(.link, at: NSMaxRange(ipRange), effectiveRange: nil) == nil)
+
+        // 明示的な Markdown リンク先を上書きしないこと
+        let explicitNS = makeInlineCodeNSAttributedString(from: inlineMarkdown("[http://localhost:3001](https://example.com)"))
+        #expect(explicitNS.attribute(.link, at: 0, effectiveRange: nil) as? URL == URL(string: "https://example.com"))
+
+        // URL を含むコマンド片やプレースホルダー、ファイル名はリンクにしないこと
+        let nonLinkNS = makeInlineCodeNSAttributedString(from: inlineMarkdown("`curl http://localhost:3001` と `http://...` と README.md"))
+        let nonLinkStr = nonLinkNS.string as NSString
+        #expect(nonLinkNS.attribute(.link, at: nonLinkStr.range(of: "http://localhost:3001").location, effectiveRange: nil) == nil)
+        #expect(nonLinkNS.attribute(.link, at: nonLinkStr.range(of: "http://...").location, effectiveRange: nil) == nil)
+        #expect(nonLinkNS.attribute(.link, at: nonLinkStr.range(of: "README.md").location, effectiveRange: nil) == nil)
+    }
 }

@@ -41,11 +41,17 @@ nonisolated func thoughtLines(_ text: String) -> [String] {
 
 /// Markdown のインライン書式を解釈した文字列。解釈できなければ素の文字列。
 nonisolated func inlineMarkdown(_ source: String) -> AttributedString {
-    guard let parsed = try? AttributedString(
+    let base: AttributedString
+    if let parsed = try? AttributedString(
         markdown: source,
         options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    ) else { return AttributedString(source) }
-    return applyingUnparsedStrongEmphasis(parsed)
+    ) {
+        base = applyingUnparsedStrongEmphasis(parsed)
+    } else {
+        base = AttributedString(source)
+    }
+    guard source.contains("://") else { return base }
+    return applyingDetectedLinks(base)
 }
 
 /// 翻訳に渡す行。コード片（ファイルパスや識別子）は訳さないよう印を付ける。
