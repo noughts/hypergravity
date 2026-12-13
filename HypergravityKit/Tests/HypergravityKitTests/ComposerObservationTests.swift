@@ -103,6 +103,44 @@ struct ComposerObservationTests {
         #expect(composerReturnKeyAction(modifierFlags: [.command, .shift], behavior: .commandReturn) == .insertNewline)
     }
 
+    @Test func shouldCancelActiveTurnOnKeyDownOnlyMatchesPlainEscapeWhileRunning() {
+        func canCancel(
+            keyCode: UInt16 = 53,
+            modifierFlags: NSEvent.ModifierFlags = [],
+            isRepeat: Bool = false,
+            isRunning: Bool = true,
+            hasMarkedText: Bool = false,
+            isTerminalFocused: Bool = false,
+            hasBlockingModalOrPopover: Bool = false
+        ) -> Bool {
+            shouldCancelActiveTurnOnKeyDown(
+                keyCode: keyCode,
+                modifierFlags: modifierFlags,
+                isRepeat: isRepeat,
+                isRunning: isRunning,
+                hasMarkedText: hasMarkedText,
+                isTerminalFocused: isTerminalFocused,
+                hasBlockingModalOrPopover: hasBlockingModalOrPopover
+            )
+        }
+
+        #expect(canCancel())
+        #expect(canCancel(modifierFlags: [.function]))
+
+        // 推論中でないとき・キーリピート・IME 変換中・ターミナルフォーカス中・モーダル/ポップオーバー表示中は反応しない
+        #expect(!canCancel(isRunning: false))
+        #expect(!canCancel(isRepeat: true))
+        #expect(!canCancel(hasMarkedText: true))
+        #expect(!canCancel(isTerminalFocused: true))
+        #expect(!canCancel(hasBlockingModalOrPopover: true))
+
+        // 修飾キー付きや Escape 以外のキーには反応しない
+        for modifier: NSEvent.ModifierFlags in [.shift, .control, .option, .command] {
+            #expect(!canCancel(modifierFlags: modifier))
+        }
+        #expect(!canCancel(keyCode: 36))
+    }
+
     @MainActor
     @Test func sendKeyBehaviorPersistsToUserDefaults() {
         let suiteName = "HypergravitySendKeyTest.\(UUID().uuidString)"
