@@ -14,17 +14,17 @@ Turns out, you don't need half a gigabyte of app bundle and a small fleet of hel
 
 ### Real-World Benchmark (Fresh Launch, Idle)
 
-Measured on the same Apple Silicon Mac, comparing `Hypergravity.app` against the Electron-based `Antigravity.app` right after launch:
+Measured on the same Apple Silicon Mac, comparing a Release build of `Hypergravity.app` against the Electron-based `Antigravity.app` right after launch:
 
 | Metric | Hypergravity (SwiftUI) | Antigravity.app (Electron) | Difference |
 | --- | ---: | ---: | --- |
 | **UI Memory** (Physical Footprint) | **68.0 MB** (1 process) | 420.7 MB (10 processes) | **~6× less (84% reduction)** |
-| **UI RSS** | **143.3 MB** | 1,229.8 MB | **~8.6× less (88% reduction)** |
-| **Total Memory** (incl. backend, Physical Footprint) | **288.5 MB** (4 processes) | 629.9 MB (12 processes) | **Less than half (54% reduction)** |
-| **Total RSS** (incl. backend) | **501.2 MB** | 1,534.9 MB | **~3× less (67% reduction)** |
-| **App Bundle Size** | **32 MB** (Debug build) | 516 MB | **Over 16× smaller** |
+| **UI RSS** | **136.7 MB** | 1,229.8 MB | **~9× less (89% reduction)** |
+| **Total Memory** (incl. backend, Physical Footprint) | **288.3 MB** (4 processes) | 629.9 MB (12 processes) | **Less than half (54% reduction)** |
+| **Total RSS** (incl. backend) | **488.9 MB** | 1,534.9 MB | **~3.1× less (68% reduction)** |
+| **App Bundle Size** | **17.9 MB** (15.4 MB binary) | 516 MB | **~29× smaller** |
 
-> Measured on macOS (arm64) at idle using `top -l 1 -stats pid,mem` (Physical Footprint) and `ps` (RSS). Backend totals include `agy` / `language_server` and MCP bridges. Yes, the 32 MB bundle is even an unoptimized Debug build.
+> Measured on macOS (arm64) at idle using `top -l 1 -stats pid,mem` (Physical Footprint) and `ps` (RSS). Backend totals include `agy` / `language_server` and MCP bridges.
 
 ---
 
