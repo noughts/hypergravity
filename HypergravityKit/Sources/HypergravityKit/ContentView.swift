@@ -15,7 +15,7 @@ struct ContentView: View {
     }
 
     @Bindable var store: HypergravityStore
-    @FocusState private var isComposerFocused: Bool
+    @State private var isComposerFocused = false
     @State private var selectedUtilityPage: SidebarUtilityPage?
     @State private var prRefreshTrigger = 0
     @State private var thoughtTranslation = ThoughtTranslationCoordinator()

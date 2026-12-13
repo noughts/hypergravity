@@ -1295,6 +1295,11 @@ final class HypergravityStore {
         }
     }
 
+    func canPasteImagesFromPasteboard(_ pasteboard: NSPasteboard = .general) -> Bool {
+        guard supportsImagePrompt else { return false }
+        return pasteboardMayContainImage(pasteboard)
+    }
+
     @discardableResult
     func pasteImagesFromPasteboard(_ pasteboard: NSPasteboard = .general) -> Bool {
         guard supportsImagePrompt else { return false }

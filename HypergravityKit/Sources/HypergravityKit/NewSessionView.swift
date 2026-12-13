@@ -3,7 +3,7 @@ import SwiftUI
 
 struct NewSessionView: View {
     @Bindable var store: HypergravityStore
-    var isComposerFocused: FocusState<Bool>.Binding
+    @Binding var isComposerFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,7 +24,7 @@ struct NewSessionView: View {
 
                         Button {
                             store.chooseWorkspaceFolder()
-                            isComposerFocused.wrappedValue = true
+                            isComposerFocused = true
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "folder.badge.plus")
@@ -77,7 +77,7 @@ struct NewSessionView: View {
                 isRunning: false,
                 errorMessage: store.activeErrorMessage,
                 replySuggestionSource: nil,
-                isFocused: isComposerFocused
+                isFocused: $isComposerFocused
             )
             .zIndex(10)
         }
@@ -125,7 +125,7 @@ struct NewSessionView: View {
         return HStack(spacing: 4) {
             Button {
                 store.selectWorkspaceDirectory(path)
-                isComposerFocused.wrappedValue = true
+                isComposerFocused = true
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "folder")

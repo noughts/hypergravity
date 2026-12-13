@@ -9,7 +9,7 @@ struct SidebarView: View {
 
     @Bindable var store: HypergravityStore
     @Binding var selectedUtilityPage: SidebarUtilityPage?
-    var isComposerFocused: FocusState<Bool>.Binding
+    @Binding var isComposerFocused: Bool
 
     /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は selectedUtilityPage と store の activeSession から導出する
     @State private var multiSelection: Set<SidebarSelection> = []
@@ -103,7 +103,7 @@ struct SidebarView: View {
                     selectedUtilityPage = nil
                     multiSelection = []
                     store.startNewSessionDraft()
-                    isComposerFocused.wrappedValue = true
+                    isComposerFocused = true
                 } label: {
                     Label("New Session", systemImage: "plus")
                         .frame(maxWidth: .infinity, alignment: .leading)

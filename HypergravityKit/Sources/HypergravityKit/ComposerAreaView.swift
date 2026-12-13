@@ -12,7 +12,8 @@ struct ComposerAreaView: View {
     let errorMessage: String?
     let replySuggestionSource: ReplySuggestionSource?
     var replySuggestionCache: ReplySuggestionCache = .shared
-    var isFocused: FocusState<Bool>.Binding
+    var pasteboard: NSPasteboard = .general
+    @Binding var isFocused: Bool
 
     private struct MentionSearchTrigger: Equatable {
         let isActive: Bool
@@ -86,7 +87,7 @@ struct ComposerAreaView: View {
         composerSelection = TextSelection(insertionPoint: cursorIndex)
         selectedMentionIndex = 0
         dismissedMentionStartOffset = nil
-        isFocused.wrappedValue = true
+        isFocused = true
     }
 
     var body: some View {
@@ -225,11 +226,13 @@ struct ComposerAreaView: View {
                             ComposerTextView(
                                 text: $store.composerText,
                                 selection: $composerSelection,
-                                isFocused: isFocused,
+                                isFocused: $isFocused,
                                 accessibilityLabel: placeholderString,
                                 minLines: 1,
                                 maxLines: 8,
                                 sendKeyBehavior: store.sendKeyBehavior,
+                                canPasteImages: { store.canPasteImagesFromPasteboard(pasteboard) },
+                                onPasteImages: { store.pasteImagesFromPasteboard(pasteboard) },
                                 onSubmit: {
                                     if shouldShowFileMentionPicker, !activeCandidates.isEmpty {
                                         selectFileMention(activeCandidates[clampedMentionIndex])
@@ -390,18 +393,18 @@ struct ComposerAreaView: View {
             store.handleDroppedImageProviders(providers)
         }
         .onAppear {
-            installPasteMonitor()
+            installKeyDownMonitor()
         }
         .onDisappear {
-            removePasteMonitor()
+            removeKeyDownMonitor()
         }
     }
 
-    private func installPasteMonitor() {
-        removePasteMonitor()
+    private func installKeyDownMonitor() {
+        removeKeyDownMonitor()
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
-            guard isFocused.wrappedValue else {
+            guard isFocused else {
                 return event
             }
             if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
@@ -455,18 +458,11 @@ struct ComposerAreaView: View {
                 return nil
             }
 
-            if flags == .command,
-               event.charactersIgnoringModifiers?.lowercased() == "v",
-               store.supportsImagePrompt {
-                if store.pasteImagesFromPasteboard() {
-                    return nil
-                }
-            }
             return event
         }
     }
 
-    private func removePasteMonitor() {
+    private func removeKeyDownMonitor() {
         if let monitor = keyDownMonitor {
             NSEvent.removeMonitor(monitor)
             keyDownMonitor = nil
@@ -548,11 +544,13 @@ nonisolated func composerNSRange(from selection: TextSelection?, in text: String
 private struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var selection: TextSelection?
-    var isFocused: FocusState<Bool>.Binding
+    @Binding var isFocused: Bool
     let accessibilityLabel: String
     let minLines: Int
     let maxLines: Int
     let sendKeyBehavior: SendKeyBehavior
+    let canPasteImages: () -> Bool
+    let onPasteImages: () -> Bool
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -594,11 +592,18 @@ private struct ComposerTextView: NSViewRepresentable {
         textView.unregisterDraggedTypes()
         textView.setAccessibilityLabel(accessibilityLabel)
         textView.delegate = context.coordinator
-        textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
-            coordinator?.handleFocusChange(focused)
+        textView.onFocusChange = { [weak coordinator = context.coordinator, weak textView] in
+            guard let textView else { return }
+            coordinator?.syncFocusState(from: textView)
         }
         textView.onCommandReturn = { [weak coordinator = context.coordinator] event in
             coordinator?.handleCommandReturn(event) ?? false
+        }
+        textView.canPasteImages = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.canPasteImages() ?? false
+        }
+        textView.onPasteImages = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onPasteImages() ?? false
         }
         textView.string = text
 
@@ -645,14 +650,15 @@ private struct ComposerTextView: NSViewRepresentable {
             }
         }
 
-        if isFocused.wrappedValue,
+        if isFocused,
+           !coordinator.lastSyncedIsFocused,
            let window = textView.window,
            window.firstResponder !== textView,
            !coordinator.pendingFocusRequest {
             coordinator.pendingFocusRequest = true
             DispatchQueue.main.async {
                 coordinator.pendingFocusRequest = false
-                guard coordinator.parent.isFocused.wrappedValue,
+                guard coordinator.parent.isFocused,
                       let window = textView.window,
                       window.firstResponder !== textView else {
                     return
@@ -701,6 +707,7 @@ private struct ComposerTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
         var pendingFocusRequest = false
+        var lastSyncedIsFocused = false
         var isApplyingExternalUpdate = false
         var lastReportedHeight: CGFloat?
 
@@ -708,11 +715,13 @@ private struct ComposerTextView: NSViewRepresentable {
             self.parent = parent
         }
 
-        func handleFocusChange(_ focused: Bool) {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if self.parent.isFocused.wrappedValue != focused {
-                    self.parent.isFocused.wrappedValue = focused
+        func syncFocusState(from textView: NSTextView) {
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView else { return }
+                let actualFocused = textView.window?.firstResponder === textView
+                self.lastSyncedIsFocused = actualFocused
+                if self.parent.isFocused != actualFocused {
+                    self.parent.isFocused = actualFocused
                 }
             }
         }
@@ -801,8 +810,30 @@ private final class ComposerScrollView: NSScrollView {
 }
 
 private final class ComposerNSTextView: NSTextView {
-    var onFocusChange: ((Bool) -> Void)?
+    var onFocusChange: (() -> Void)?
     var onCommandReturn: ((NSEvent) -> Bool)?
+    var canPasteImages: (() -> Bool)?
+    var onPasteImages: (() -> Bool)?
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if super.validateUserInterfaceItem(item) {
+            return true
+        }
+        if item.action == #selector(NSText.paste(_:)),
+           isEditable,
+           !hasMarkedText(),
+           canPasteImages?() == true {
+            return true
+        }
+        return false
+    }
+
+    override func paste(_ sender: Any?) {
+        if !hasMarkedText(), onPasteImages?() == true {
+            return
+        }
+        super.paste(sender)
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if window?.firstResponder === self,
@@ -817,7 +848,7 @@ private final class ComposerNSTextView: NSTextView {
     override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
         if result {
-            onFocusChange?(true)
+            onFocusChange?()
         }
         return result
     }
@@ -825,7 +856,7 @@ private final class ComposerNSTextView: NSTextView {
     override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
         if result {
-            onFocusChange?(false)
+            onFocusChange?()
         }
         return result
     }
@@ -953,7 +984,7 @@ private struct ComposerImageThumbnailView: View {
 }
 
 #Preview("Queued Prompts") {
-    @Previewable @FocusState var isFocused: Bool
+    @Previewable @State var isFocused = false
     let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
     let store = HypergravityStore(userDefaults: defaults)
     let now = ISO8601DateFormatter().string(from: Date())
@@ -993,7 +1024,7 @@ private struct ComposerImageThumbnailView: View {
 }
 
 #Preview("Composer Reply Suggestion") {
-    @Previewable @FocusState var isFocused: Bool
+    @Previewable @State var isFocused = false
     let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
     let store = HypergravityStore(userDefaults: defaults)
     store.connectionState = .ready(
@@ -1025,7 +1056,7 @@ private struct ComposerImageThumbnailView: View {
 }
 
 #Preview("Composer Multiline Wrapping") {
-    @Previewable @FocusState var isFocused: Bool
+    @Previewable @State var isFocused = false
     let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
     let store = HypergravityStore(userDefaults: defaults)
     store.connectionState = .ready(
