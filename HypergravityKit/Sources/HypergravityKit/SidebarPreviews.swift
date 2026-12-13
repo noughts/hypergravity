@@ -115,6 +115,14 @@ private func sidebarPreview(
             updatedAt: now,
             isRunning: true
         )
+        store.loadedSessions["s-hg-2"] = SessionState(
+            sessionId: "s-hg-2",
+            cwd: hypergravityCwd,
+            title: "Group sessions by project",
+            updatedAt: now,
+            isRunning: true,
+            isWaitingForBackgroundTasks: true
+        )
         store.activeSessionId = "s-hg-1"
     }
 }
