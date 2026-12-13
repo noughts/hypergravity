@@ -210,7 +210,7 @@ struct TimelineScrollView: View {
                         }
                     }
 
-                    if session.isRunning {
+                    if session.isActivelyRunning {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
@@ -223,6 +223,15 @@ struct TimelineScrollView: View {
                         }
                         .padding(.top, 4)
                         .id("running-indicator")
+                    } else if session.isWaitingForBackgroundTasks {
+                        HStack(spacing: 8) {
+                            Image(systemName: "clock")
+                            Text("Waiting for background tasks…")
+                        }
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
+                        .id("waiting-background-tasks-indicator")
                     }
 
                     Color.clear
@@ -275,8 +284,8 @@ struct TimelineScrollView: View {
                     }
                 }
             }
-            .onChange(of: session.isRunning) { _, isRunning in
-                if isRunning && tracker.state.isPinnedToBottom {
+            .onChange(of: session.isActivelyRunning) { _, isActivelyRunning in
+                if isActivelyRunning && tracker.state.isPinnedToBottom {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
             }
@@ -386,4 +395,25 @@ struct TimelineScrollView: View {
         initialScrollState: TimelineScrollState(isPinnedToBottom: false, hasUnreadMessages: true)
     )
     .frame(width: 640, height: 480)
+}
+
+#Preview("Waiting for Background Tasks") {
+    let now = Date()
+    let session = SessionState(
+        sessionId: "preview-waiting-bg",
+        cwd: "/Users/example/project",
+        title: "Preview Waiting Background Tasks",
+        timeline: [
+            .userMessage(id: "u-1", text: "閉じていいかな？", timestamp: now.addingTimeInterval(-15)),
+            .agentMessage(id: "a-1", text: "はい、閉じて大丈夫です！バックグラウンドのダウンロードはまだ進行中ですが、そのまま閉じて問題ありません。", timestamp: now.addingTimeInterval(-8)),
+        ],
+        isRunning: true,
+        isWaitingForBackgroundTasks: true
+    )
+    TimelineScrollView(
+        session: session,
+        groupToolCalls: true,
+        thoughtTranslationStrategy: .highFidelity
+    )
+    .frame(width: 560, height: 220)
 }

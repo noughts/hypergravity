@@ -407,7 +407,7 @@ struct SessionRailView: View {
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
                         Group {
-                            if session.isRunning {
+                            if session.isActivelyRunning {
                                 TimelineView(.periodic(from: .now, by: 1)) { context in
                                     Text(formatSessionDuration(durationSummary.duration(isRunning: true, now: context.date)))
                                 }
@@ -423,7 +423,7 @@ struct SessionRailView: View {
                         formatSessionDurationRange(
                             firstMessageAt: durationSummary.firstMessageAt,
                             lastMessageAt: durationSummary.lastMessageAt,
-                            isRunning: session.isRunning,
+                            isRunning: session.isActivelyRunning,
                             locale: locale
                         )
                     )

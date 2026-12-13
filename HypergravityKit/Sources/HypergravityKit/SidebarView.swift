@@ -388,7 +388,7 @@ struct SidebarView: View {
                         .font(.body)
                         .foregroundStyle(.blue)
                         .help("Input required")
-                } else if loadedState.isRunning {
+                } else if loadedState.isActivelyRunning {
                     ProgressView()
                         .controlSize(.mini)
                         .help("Running")

@@ -868,6 +868,7 @@ final class HypergravityStore {
                         pendingPermissions: updated.pendingPermissions,
                         pendingElicitations: updated.pendingElicitations,
                         isRunning: updated.isRunning,
+                        isWaitingForBackgroundTasks: updated.isWaitingForBackgroundTasks,
                         errorMessage: updated.errorMessage,
                         gitBranch: updated.gitBranch,
                         isWorktree: updated.isWorktree
@@ -1105,7 +1106,7 @@ final class HypergravityStore {
         images: [ACPImageContent] = []
     ) {
         guard let session = loadedSessions[sessionId] else { return }
-        if session.isRunning {
+        if session.isActivelyRunning {
             queuedPromptsBySession[sessionId, default: []].append(
                 QueuedPrompt(text: text, images: images)
             )
@@ -1172,6 +1173,7 @@ final class HypergravityStore {
             in: session.updating(
                 timeline: session.timeline + [userItem],
                 isRunning: true,
+                isWaitingForBackgroundTasks: false,
                 errorMessage: .some(nil)
             ),
             sentAt: sentAt

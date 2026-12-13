@@ -63,4 +63,80 @@ struct PromptQueueTests {
         #expect(store.queuedPromptsBySession["sess-1"] == nil)
         #expect(store.composerText == "Draft message")
     }
+
+    @Test
+    func usageUpdateAfterAgentMessageEntersBackgroundTaskWaitingState() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var state = SessionState(
+            sessionId: "sess-bg",
+            cwd: "/tmp/repo",
+            timeline: [
+                .userMessage(id: "u-1", text: "閉じていいかな？", timestamp: base),
+            ],
+            isRunning: true
+        )
+
+        #expect(state.isActivelyRunning)
+        #expect(!state.isWaitingForBackgroundTasks)
+
+        // ツール実行前の usageUpdate（末尾が agentThought）では待機状態にならない
+        state = applySessionUpdate(.agentThoughtChunk("Checking status"), to: state, receivedAt: base.addingTimeInterval(1))
+        state = applySessionUpdate(.usageUpdate(ACPUsage(used: 100, size: 1000)), to: state, receivedAt: base.addingTimeInterval(2))
+        #expect(state.isActivelyRunning)
+        #expect(!state.isWaitingForBackgroundTasks)
+
+        // テキスト応答の後の usageUpdate でバックグラウンドタスク待機状態に入る
+        state = applySessionUpdate(.agentMessageChunk("はい、閉じて大丈夫です！"), to: state, receivedAt: base.addingTimeInterval(3))
+        #expect(state.isActivelyRunning)
+        #expect(!state.isWaitingForBackgroundTasks)
+
+        state = applySessionUpdate(.usageUpdate(ACPUsage(used: 200, size: 1000)), to: state, receivedAt: base.addingTimeInterval(4))
+        #expect(state.isRunning)
+        #expect(state.isWaitingForBackgroundTasks)
+        #expect(!state.isActivelyRunning)
+        #expect(thinkingStartedAt(for: state) == nil)
+
+        // メタデータ更新では待機状態を維持する
+        state = applySessionUpdate(.sessionInfoUpdate(title: "Updated Title", updatedAt: nil), to: state, receivedAt: base.addingTimeInterval(5))
+        #expect(state.isWaitingForBackgroundTasks)
+        #expect(!state.isActivelyRunning)
+
+        // バックグラウンドタスク完了などの reactive wakeup で再びアクティブ実行に戻る
+        let completedCall = ToolCallState(
+            toolCallId: "call-1",
+            name: "run_command",
+            title: "Download simulator",
+            kind: "execute",
+            status: .completed,
+            outputText: nil
+        )
+        state = applySessionUpdate(.toolCallUpdate(completedCall), to: state, receivedAt: base.addingTimeInterval(10))
+        #expect(state.isRunning)
+        #expect(!state.isWaitingForBackgroundTasks)
+        #expect(state.isActivelyRunning)
+
+        // isRunning が false になると待機状態も自動で解除される
+        state = applySessionUpdate(.agentMessageChunk("完了しました"), to: state, receivedAt: base.addingTimeInterval(11))
+        state = applySessionUpdate(.usageUpdate(ACPUsage(used: 300, size: 1000)), to: state, receivedAt: base.addingTimeInterval(12))
+        #expect(state.isWaitingForBackgroundTasks)
+
+        state = state.updating(isRunning: false)
+        #expect(!state.isRunning)
+        #expect(!state.isWaitingForBackgroundTasks)
+        #expect(!state.isActivelyRunning)
+    }
+
+    @Test
+    func usageUpdateDoesNotEnterWaitingStateWhenSessionIsNotRunning() {
+        var state = SessionState(
+            sessionId: "sess-replay",
+            cwd: "/tmp/repo",
+            isRunning: false
+        )
+        state = applySessionUpdate(.agentMessageChunk("Replayed reply"), to: state)
+        state = applySessionUpdate(.usageUpdate(ACPUsage(used: 150, size: 1000)), to: state)
+        #expect(!state.isRunning)
+        #expect(!state.isWaitingForBackgroundTasks)
+        #expect(!state.isActivelyRunning)
+    }
 }

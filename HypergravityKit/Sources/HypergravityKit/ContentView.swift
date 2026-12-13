@@ -284,7 +284,7 @@ struct ContentView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
-                if let steps = pinnedChecklist(in: session.timeline, isRunning: session.isRunning) {
+                if let steps = pinnedChecklist(in: session.timeline, isRunning: session.isActivelyRunning) {
                     ChecklistView(steps: steps, initiallyExpanded: true)
                         .timelineCard()
                         .padding(.horizontal, 16)
@@ -293,11 +293,11 @@ struct ContentView: View {
                 ComposerAreaView(
                     store: store,
                     workspacePath: session.cwd.isEmpty ? store.selectedWorkspacePath : session.cwd,
-                    isRunning: session.isRunning,
+                    isRunning: session.isActivelyRunning,
                     errorMessage: store.activeErrorMessage,
                     replySuggestionSource: replySuggestionSource(
                         in: session.timeline,
-                        isRunning: session.isRunning
+                        isRunning: session.isActivelyRunning
                     ),
                     isFocused: $isComposerFocused
                 )

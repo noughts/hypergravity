@@ -197,9 +197,14 @@ nonisolated struct SessionState: Equatable, Sendable {
     let pendingPermissions: [ACPPermissionRequest]
     let pendingElicitations: [ACPElicitationRequest]
     let isRunning: Bool
+    let isWaitingForBackgroundTasks: Bool
     let errorMessage: String?
     let gitBranch: String?
     let isWorktree: Bool
+
+    var isActivelyRunning: Bool {
+        isRunning && !isWaitingForBackgroundTasks
+    }
 
     init(
         sessionId: String,
@@ -216,6 +221,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         pendingPermissions: [ACPPermissionRequest] = [],
         pendingElicitations: [ACPElicitationRequest] = [],
         isRunning: Bool = false,
+        isWaitingForBackgroundTasks: Bool = false,
         errorMessage: String? = nil,
         gitBranch: String? = nil,
         isWorktree: Bool = false
@@ -234,6 +240,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         self.pendingPermissions = pendingPermissions
         self.pendingElicitations = pendingElicitations
         self.isRunning = isRunning
+        self.isWaitingForBackgroundTasks = isRunning ? isWaitingForBackgroundTasks : false
         self.errorMessage = errorMessage
         self.gitBranch = gitBranch
         self.isWorktree = isWorktree
@@ -252,6 +259,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         pendingPermissions: [ACPPermissionRequest]? = nil,
         pendingElicitations: [ACPElicitationRequest]? = nil,
         isRunning: Bool? = nil,
+        isWaitingForBackgroundTasks: Bool? = nil,
         errorMessage: String?? = nil,
         gitBranch: String?? = nil,
         isWorktree: Bool? = nil
@@ -271,6 +279,7 @@ nonisolated struct SessionState: Equatable, Sendable {
             pendingPermissions: pendingPermissions ?? self.pendingPermissions,
             pendingElicitations: pendingElicitations ?? self.pendingElicitations,
             isRunning: isRunning ?? self.isRunning,
+            isWaitingForBackgroundTasks: isWaitingForBackgroundTasks ?? self.isWaitingForBackgroundTasks,
             errorMessage: errorMessage ?? self.errorMessage,
             gitBranch: gitBranch ?? self.gitBranch,
             isWorktree: isWorktree ?? self.isWorktree
@@ -570,25 +579,43 @@ nonisolated func applySessionUpdate(
     }
 
     let responseMetrics = recordActivePromptMetrics(update, receivedAt: receivedAt, in: state.responseMetrics)
+    let isWaitingForBackgroundTasks = nextWaitingForBackgroundTasks(
+        after: update,
+        timeline: timeline,
+        isRunning: state.isRunning,
+        current: state.isWaitingForBackgroundTasks
+    )
 
-    return SessionState(
-        sessionId: state.sessionId,
-        cwd: state.cwd,
-        additionalDirectories: state.additionalDirectories,
+    return state.updating(
         title: title,
-        updatedAt: updatedAt,
+        updatedAt: .some(updatedAt),
         timeline: timeline,
         configOptions: configOptions,
         availableCommands: availableCommands,
-        usage: usage,
+        usage: .some(usage),
         responseMetrics: responseMetrics,
-        pendingPermissions: state.pendingPermissions,
-        pendingElicitations: state.pendingElicitations,
-        isRunning: state.isRunning,
-        errorMessage: state.errorMessage,
-        gitBranch: state.gitBranch,
-        isWorktree: state.isWorktree
+        isWaitingForBackgroundTasks: isWaitingForBackgroundTasks
     )
+}
+
+private nonisolated func nextWaitingForBackgroundTasks(
+    after update: ACPSessionUpdate,
+    timeline: [TimelineItem],
+    isRunning: Bool,
+    current: Bool
+) -> Bool {
+    guard isRunning else { return false }
+    switch update {
+    case .usageUpdate:
+        if case .agentMessage = timeline.last {
+            return true
+        }
+        return false
+    case .userMessageChunk, .agentMessageChunk, .agentThoughtChunk, .toolCall, .toolCallUpdate, .plan:
+        return false
+    case .configOptionUpdate, .availableCommandsUpdate, .sessionInfoUpdate, .currentModeUpdate, .ignored:
+        return current
+    }
 }
 
 nonisolated func beginPromptMetrics(
@@ -1570,7 +1597,7 @@ nonisolated func toolCallGroupRows(_ toolCalls: [ToolCallState]) -> [ToolCallGro
 /// 実行中セッションの「思考中...」インジケーターに表示する経過時間の基準時刻を返す。
 /// ツール実行の完了後やプロンプト送信後など、現在の思考フェーズが始まった時刻を既存データから導出する。
 nonisolated func thinkingStartedAt(for session: SessionState) -> Date? {
-    guard session.isRunning else { return nil }
+    guard session.isActivelyRunning else { return nil }
 
     let fallbackStart = session.responseMetrics.activePrompt?.sentAt
     var index = session.timeline.count - 1
