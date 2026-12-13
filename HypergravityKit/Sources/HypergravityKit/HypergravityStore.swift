@@ -4,6 +4,35 @@ import Observation
 import os
 import UniformTypeIdentifiers
 
+/// 入力欄のドラフト状態（テキストと添付画像）。
+nonisolated struct ComposerDraft: Equatable, Sendable {
+    var text: String
+    var images: [ACPImageContent]
+
+    init(text: String = "", images: [ACPImageContent] = []) {
+        self.text = text
+        self.images = images
+    }
+
+    var isEmpty: Bool {
+        text.isEmpty && images.isEmpty
+    }
+}
+
+/// 入力欄ドラフトを保持する対象画面の識別子。
+nonisolated enum ComposerDraftKey: Hashable, Sendable {
+    case newSession
+    case session(String)
+
+    init(sessionId: String?) {
+        if let sessionId {
+            self = .session(sessionId)
+        } else {
+            self = .newSession
+        }
+    }
+}
+
 /// ターン完了まで手元で保留しているプロンプト 1 件。
 nonisolated struct QueuedPrompt: Identifiable, Equatable, Sendable {
     let id: UUID
@@ -131,8 +160,7 @@ final class HypergravityStore {
     }
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var quotaUsage: QuotaUsage?
-    var composerText: String = ""
-    var composerImages: [ACPImageContent] = []
+    var composerDrafts: [ComposerDraftKey: ComposerDraft] = [:]
     var transientErrorMessage: String?
     var isCreatingSession: Bool = false
 
@@ -171,6 +199,35 @@ final class HypergravityStore {
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
+    }
+
+    var activeComposerDraftKey: ComposerDraftKey {
+        ComposerDraftKey(sessionId: activeSessionId)
+    }
+
+    var composerText: String {
+        get { composerDrafts[activeComposerDraftKey]?.text ?? "" }
+        set { updateComposerDraft(for: activeComposerDraftKey) { $0.text = newValue } }
+    }
+
+    var composerImages: [ACPImageContent] {
+        get { composerDrafts[activeComposerDraftKey]?.images ?? [] }
+        set { updateComposerDraft(for: activeComposerDraftKey) { $0.images = newValue } }
+    }
+
+    private func updateComposerDraft(
+        for key: ComposerDraftKey,
+        _ mutate: (inout ComposerDraft) -> Void
+    ) {
+        let current = composerDrafts[key] ?? ComposerDraft()
+        var next = current
+        mutate(&next)
+        guard next != current else { return }
+        if next.isEmpty {
+            composerDrafts.removeValue(forKey: key)
+        } else {
+            composerDrafts[key] = next
+        }
     }
 
     var activeQueuedPrompts: [QueuedPrompt] {
@@ -801,6 +858,10 @@ final class HypergravityStore {
                     if activeSessionId == summary.sessionId {
                         activeSessionId = loaded.sessionId
                     }
+                    if let migratedDraft = composerDrafts.removeValue(forKey: .session(summary.sessionId)),
+                       composerDrafts[.session(loaded.sessionId)] == nil {
+                        composerDrafts[.session(loaded.sessionId)] = migratedDraft
+                    }
                 } else {
                     loadedSessions[summary.sessionId] = updated
                 }
@@ -897,6 +958,7 @@ final class HypergravityStore {
         activePromptTokens.removeValue(forKey: summary.sessionId)
         autoFixTasks.removeValue(forKey: summary.sessionId)?.cancel()
         queuedPromptsBySession.removeValue(forKey: summary.sessionId)
+        composerDrafts.removeValue(forKey: .session(summary.sessionId))
         loadedSessions.removeValue(forKey: summary.sessionId)
         loadingSessionIds.remove(summary.sessionId)
         if activeSessionId == summary.sessionId {
@@ -956,6 +1018,7 @@ final class HypergravityStore {
             activePromptTokens.removeValue(forKey: sessionId)
             autoFixTasks.removeValue(forKey: sessionId)?.cancel()
             queuedPromptsBySession.removeValue(forKey: sessionId)
+            composerDrafts.removeValue(forKey: .session(sessionId))
             loadedSessions.removeValue(forKey: sessionId)
             loadingSessionIds.remove(sessionId)
             minConfigEventSequence.removeValue(forKey: sessionId)
@@ -969,19 +1032,19 @@ final class HypergravityStore {
     }
 
     func sendCurrentPrompt() {
-        let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let imagesToSend = supportsImagePrompt ? composerImages : []
+        let initialSessionId = activeSessionId
+        let draftKey = ComposerDraftKey(sessionId: initialSessionId)
+        let draft = composerDrafts[draftKey] ?? ComposerDraft()
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let imagesToSend = supportsImagePrompt ? draft.images : []
         guard (!trimmed.isEmpty || !imagesToSend.isEmpty), client != nil else { return }
         transientErrorMessage = nil
-        composerText = ""
-        composerImages = []
+        composerDrafts.removeValue(forKey: draftKey)
 
-        if let sessionId = activeSessionId, loadedSessions[sessionId]?.isRunning == true {
+        if let sessionId = initialSessionId, loadedSessions[sessionId]?.isRunning == true {
             enqueueOrDispatchPrompt(sessionId: sessionId, text: trimmed, images: imagesToSend)
             return
         }
-
-        let initialSessionId = activeSessionId
 
         let task = Task { [weak self] in
             guard let self else { return }
@@ -994,11 +1057,13 @@ final class HypergravityStore {
 
             guard let sessionId,
                   self.loadedSessions[sessionId] != nil else {
-                if self.composerText.isEmpty {
-                    self.composerText = trimmed
-                }
-                if self.composerImages.isEmpty {
-                    self.composerImages = imagesToSend
+                self.updateComposerDraft(for: draftKey) { draft in
+                    if draft.text.isEmpty {
+                        draft.text = trimmed
+                    }
+                    if draft.images.isEmpty {
+                        draft.images = imagesToSend
+                    }
                 }
                 return
             }
@@ -1330,16 +1395,21 @@ final class HypergravityStore {
     }
 
     func addComposerImages(_ images: [ACPImageContent]) {
+        appendComposerImages(images, for: activeComposerDraftKey)
+    }
+
+    private func appendComposerImages(_ images: [ACPImageContent], for key: ComposerDraftKey) {
         guard supportsImagePrompt, !images.isEmpty else { return }
-        composerImages.append(contentsOf: images)
+        updateComposerDraft(for: key) { $0.images.append(contentsOf: images) }
     }
 
     func removeComposerImage(id: String) {
-        composerImages.removeAll { $0.id == id }
+        updateComposerDraft(for: activeComposerDraftKey) { $0.images.removeAll { $0.id == id } }
     }
 
     func chooseImages() {
         guard supportsImagePrompt else { return }
+        let targetKey = activeComposerDraftKey
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -1349,7 +1419,7 @@ final class HypergravityStore {
 
         if panel.runModal() == .OK {
             let loaded = panel.urls.compactMap { loadImageAttachment(fromFileURL: $0) }
-            addComposerImages(loaded)
+            appendComposerImages(loaded, for: targetKey)
         }
     }
 
@@ -1375,10 +1445,11 @@ final class HypergravityStore {
         }
         guard hasSupported else { return false }
 
+        let targetKey = activeComposerDraftKey
         Task { [weak self] in
             let loaded = await loadImagesFromItemProviders(providers)
             guard let self, !loaded.isEmpty else { return }
-            self.addComposerImages(loaded)
+            self.appendComposerImages(loaded, for: targetKey)
         }
         return true
     }
