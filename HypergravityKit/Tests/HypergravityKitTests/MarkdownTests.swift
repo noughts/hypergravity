@@ -103,6 +103,42 @@ struct MarkdownTests {
         ])
     }
 
+    @Test func splitMarkdownBlocksConvertsHTMLBreakTagsInTableCellsToNewlines() {
+        let md = """
+        | 項目 | 1. 映画館一覧 (`theaters`)<br>補足 | 2. タイムテーブル |
+        | --- | --- | --- |
+        | eiga.com へのリクエスト | 多い (新宿で約 48 回)<br>・ `theaters/{areaId}.json`：1 回<br/>・ `common.json`：1 回<br />・ `theater/{id}.json`：館数分 | 少ない<BR>・ `movie/{id}.json`<BR />・ `common.json` |
+        | エッジケース | A <br> B<br><br>C | コード内の `<br>` と ``<br />`` と \\<br> と <break> |
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .table(MarkdownTable(
+                headers: ["項目", "1. 映画館一覧 (`theaters`)\n補足", "2. タイムテーブル"],
+                alignments: [.leading, .leading, .leading],
+                rows: [
+                    [
+                        "eiga.com へのリクエスト",
+                        "多い (新宿で約 48 回)\n・ `theaters/{areaId}.json`：1 回\n・ `common.json`：1 回\n・ `theater/{id}.json`：館数分",
+                        "少ない\n・ `movie/{id}.json`\n・ `common.json`"
+                    ],
+                    [
+                        "エッジケース",
+                        "A\nB\n\nC",
+                        "コード内の `<br>` と ``<br />`` と \\<br> と <break>"
+                    ]
+                ]
+            ))
+        ])
+
+        // 変換後のセルテキストが inlineMarkdown でも改行とインラインコードを保てることも検証
+        guard case let .table(table) = blocks.first else {
+            Issue.record("Expected table block")
+            return
+        }
+        let rendered = inlineMarkdown(table.rows[0][1])
+        #expect(String(rendered.characters) == "多い (新宿で約 48 回)\n・ theaters/{areaId}.json：1 回\n・ common.json：1 回\n・ theater/{id}.json：館数分")
+    }
+
     @Test func splitMarkdownBlocksParsesTablesWithoutOuterPipesAndIgnoresNonTables() {
         let md = """
         Col 1 | Col 2
