@@ -1369,15 +1369,15 @@ private struct SessionChangesSection: View {
                     }
                     .padding(.top, 2)
                 }
-            }
 
-            Button(action: onCreateAndMergePullRequest) {
-                Label("Create PR & Merge", systemImage: "arrow.triangle.merge")
-                    .font(.body)
-                    .frame(maxWidth: .infinity)
+                Button(action: onCreateAndMergePullRequest) {
+                    Label("Create PR & Merge", systemImage: "arrow.triangle.merge")
+                        .font(.body)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!canSendPrompt)
             }
-            .buttonStyle(.bordered)
-            .disabled(!canSendPrompt)
         }
         .contextMenu {
             Button("Refresh") {
