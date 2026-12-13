@@ -637,23 +637,6 @@
         }
       }
     },
-    "Ask anything..." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ask anything..."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "何でも質問..."
-          }
-        }
-      }
-    },
     "Ask anything... (⏎ to send, ⇧⏎ for newline)" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2199,6 +2182,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "プラグイン指定（`plugin[@marketplace]`）、URL、またはローカルのプラグインディレクトリパスを入力してください。"
+          }
+        }
+      }
+    },
+    "Enter a prompt..." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a prompt..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指示を入力..."
           }
         }
       }

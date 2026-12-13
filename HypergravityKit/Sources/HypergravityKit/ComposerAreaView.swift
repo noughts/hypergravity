@@ -113,7 +113,7 @@ struct ComposerAreaView: View {
         let fieldShape = RoundedRectangle(cornerRadius: 19, style: .continuous)
         let isDropHighlighted = isImageDropTargeted && store.supportsImagePrompt
         let placeholderString: String = if !isRunning {
-            String(localized: "Ask anything...")
+            String(localized: "Enter a prompt...")
         } else if !queuedPrompts.isEmpty {
             switch store.sendKeyBehavior {
             case .returnKey:
