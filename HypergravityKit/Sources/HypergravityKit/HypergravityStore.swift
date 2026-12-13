@@ -711,6 +711,21 @@ final class HypergravityStore {
         _ = await ensureSessionLoaded(summary)
     }
 
+    func selectSession(id sessionId: String) async {
+        transientErrorMessage = nil
+        guard client != nil else { return }
+        var summary = sessions.first(where: { $0.sessionId == sessionId })
+        if summary == nil {
+            await refreshSessions()
+            summary = sessions.first(where: { $0.sessionId == sessionId })
+        }
+        guard let summary else {
+            transientErrorMessage = String(localized: "Session not found: \(sessionId)")
+            return
+        }
+        await selectSession(summary)
+    }
+
     /// アクティブセッションを切り替えずに、必要であれば `session/load` を実行してセッションを読み込む。
     private func ensureSessionLoaded(_ summary: ACPSessionSummary) async -> String? {
         guard let client else { return nil }

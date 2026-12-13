@@ -108,6 +108,7 @@ private struct AgentMessageView: View {
     let text: String
     let timestamp: Date?
 
+    @Environment(\.openSession) private var openSession
     /// 開く前に確認を求めているリンク
     @State private var pendingLinkURL: URL?
     /// Quick Look でプレビュー表示中のローカルファイル
@@ -140,7 +141,8 @@ private struct AgentMessageView: View {
             .padding(.top, 2)
         }
         .onHover { isHovering = $0 }
-        // http(s) はそのまま開き、読み取り可能なローカルファイルは Quick Look でプレビューする。
+        // http(s) はそのまま開き、conversation:// は対象セッションへ移動し、
+        // 読み取り可能なローカルファイルは Quick Look でプレビューする。
         // それ以外のスキームや開けないファイルは ACP の "Rendering Agent Content" に従い確認する。
         .environment(\.openURL, OpenURLAction { url in
             switch timelineLinkAction(for: url) {
@@ -148,6 +150,13 @@ private struct AgentMessageView: View {
                 return .systemAction
             case .quickLook(let fileURL):
                 previewURL = fileURL
+                return .handled
+            case .session(let sessionId):
+                if let openSession {
+                    openSession(sessionId)
+                } else {
+                    pendingLinkURL = url
+                }
                 return .handled
             case .confirm(let targetURL):
                 pendingLinkURL = targetURL
@@ -3234,14 +3243,39 @@ private nonisolated func inlineMarkdownNSFont(
     return font
 }
 
+struct OpenSessionAction: Equatable {
+    private let ownerId: ObjectIdentifier
+    private let handler: @MainActor (String) -> Void
+
+    init(owner: AnyObject, handler: @escaping @MainActor (String) -> Void) {
+        self.ownerId = ObjectIdentifier(owner)
+        self.handler = handler
+    }
+
+    @MainActor
+    func callAsFunction(_ sessionId: String) {
+        handler(sessionId)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.ownerId == rhs.ownerId
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var openSession: OpenSessionAction? = nil
+}
+
 nonisolated enum TimelineLinkAction: Equatable, Sendable {
     case system
     case quickLook(URL)
+    case session(String)
     case confirm(URL)
 }
 
 /// タイムライン上のリンクをクリックしたときの処理を決める。
-/// http(s) はシステムに任せ、読み取り可能なローカルファイルはフラグメント等を除いたパスで Quick Look 表示する。
+/// http(s) はシステムに任せ、conversation:// は対象セッションへ移動し、
+/// 読み取り可能なローカルファイルはフラグメント等を除いたパスで Quick Look 表示する。
 /// それ以外は ACP の "Rendering Agent Content" に従い開く前にユーザーの確認を求める。
 nonisolated func timelineLinkAction(
     for url: URL,
@@ -3250,10 +3284,29 @@ nonisolated func timelineLinkAction(
     if ["http", "https"].contains(url.scheme?.lowercased()) {
         return .system
     }
+    if let sessionId = conversationSessionId(for: url) {
+        return .session(sessionId)
+    }
     if let fileURL = normalizedLocalFileURL(for: url), isReadableFile(fileURL) {
         return .quickLook(fileURL)
     }
     return .confirm(url)
+}
+
+private nonisolated func conversationSessionId(for url: URL) -> String? {
+    guard url.scheme?.lowercased() == "conversation" else { return nil }
+    let path = url.path(percentEncoded: false)
+    let rawId: String
+    if let host = url.host(percentEncoded: false), !host.isEmpty {
+        guard path.isEmpty || path == "/" else { return nil }
+        rawId = host
+    } else {
+        let trimmedPath = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmedPath.contains("/") else { return nil }
+        rawId = trimmedPath
+    }
+    let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
 }
 
 private nonisolated func normalizedLocalFileURL(for url: URL) -> URL? {
