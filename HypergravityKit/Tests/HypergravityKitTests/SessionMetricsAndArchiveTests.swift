@@ -387,6 +387,72 @@ struct SessionMetricsAndArchiveTests {
         #expect(store.groupedActiveSessions[1].sessions.map(\.sessionId) == ["s2"])
     }
 
+    @Test func preferredNewSessionWorkspacePathPrefersActiveSessionAndResolvesWorktreeRoot() {
+        let resolvedRoots = [
+            "/Users/me/.hypergravity/worktrees/proj-b/swift-fox": "/Users/me/proj-b"
+        ]
+
+        // 選択中セッションがあれば保存済みワークスペースより優先し、worktree はメインリポジトリへ解決する
+        #expect(
+            preferredNewSessionWorkspacePath(
+                activeSessionCwd: "/Users/me/.hypergravity/worktrees/proj-b/swift-fox/",
+                fallbackLatestCwd: "/Users/me/proj-a",
+                hasSavedWorkspacePath: true,
+                resolvedRoots: resolvedRoots
+            ) == "/Users/me/proj-b"
+        )
+
+        // 選択中セッションがないとき、保存済みがあれば nil（現在の選択を維持）
+        #expect(
+            preferredNewSessionWorkspacePath(
+                activeSessionCwd: nil,
+                fallbackLatestCwd: "/Users/me/proj-a",
+                hasSavedWorkspacePath: true,
+                resolvedRoots: resolvedRoots
+            ) == nil
+        )
+
+        // 選択中セッションがなく保存済みもないときは最新セッションのワークスペースを使う
+        #expect(
+            preferredNewSessionWorkspacePath(
+                activeSessionCwd: nil,
+                fallbackLatestCwd: "/Users/me/proj-a/",
+                hasSavedWorkspacePath: false,
+                resolvedRoots: resolvedRoots
+            ) == "/Users/me/proj-a"
+        )
+    }
+
+    @Test @MainActor func startNewSessionDraftInheritsActiveSessionWorkspace() {
+        let suiteName = "HypergravityTests.StartNewSessionDraft.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        store.selectWorkspaceDirectory("/tmp/proj-a")
+        store.sessions = [
+            ACPSessionSummary(sessionId: "s1", cwd: "/tmp/proj-a", title: "A1", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s2", cwd: "/tmp/proj-b", title: "B1", updatedAt: nil)
+        ]
+        store.loadedSessions["s2"] = SessionState(sessionId: "s2", cwd: "/tmp/proj-b", title: "B1")
+        store.activeSessionId = "s2"
+
+        store.startNewSessionDraft()
+
+        #expect(store.activeSessionId == nil)
+        #expect(store.selectedWorkspacePath == "/tmp/proj-b")
+        #expect(defaults.string(forKey: "Hypergravity.selectedWorkspacePath") == "/tmp/proj-b")
+
+        // inheritActiveSessionWorkspace: false のときは現在のワークスペース選択を上書きしない
+        store.loadedSessions["s1"] = SessionState(sessionId: "s1", cwd: "/tmp/proj-a", title: "A1")
+        store.activeSessionId = "s1"
+        store.selectWorkspaceDirectory("/tmp/proj-c")
+        store.startNewSessionDraft(inheritActiveSessionWorkspace: false)
+
+        #expect(store.activeSessionId == nil)
+        #expect(store.selectedWorkspacePath == "/tmp/proj-c")
+    }
+
     @Test(.enabled(if: liveAgyTestsEnabled))
     @MainActor func connectStaysOnNewSessionDraftWhenNoPreviousSession() async {
         let env = ProcessInfo.processInfo.environment

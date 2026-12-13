@@ -100,9 +100,12 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
+                    let inheritActiveSessionWorkspace = selectedUtilityPage == nil
                     selectedUtilityPage = nil
                     multiSelection = []
-                    store.startNewSessionDraft()
+                    store.startNewSessionDraft(
+                        inheritActiveSessionWorkspace: inheritActiveSessionWorkspace
+                    )
                     isComposerFocused = true
                 } label: {
                     Label("New Session", systemImage: "plus")

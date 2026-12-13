@@ -1008,6 +1008,28 @@ private nonisolated func resolvedWorkspaceRoot(
     return normalizedCwd
 }
 
+/// 新規セッション画面を開くときに選択状態にするワークスペースパスを決定する。
+/// アクティブなセッションがある場合はそのセッションのワークスペース（worktree ならメインリポジトリルート）を優先し、
+/// なければ保存済みワークスペースが未設定のときだけ最新セッションのワークスペースへフォールバックする。
+nonisolated func preferredNewSessionWorkspacePath(
+    activeSessionCwd: String?,
+    fallbackLatestCwd: String?,
+    hasSavedWorkspacePath: Bool,
+    resolvedRoots: [String: String] = [:]
+) -> String? {
+    for case let rawCwd? in [activeSessionCwd, hasSavedWorkspacePath ? nil : fallbackLatestCwd] {
+        let normalized = normalizeWorkspacePath(rawCwd)
+        if !normalized.isEmpty {
+            return resolvedWorkspaceRoot(
+                for: rawCwd,
+                normalizedCwd: normalized,
+                resolvedRoots: resolvedRoots
+            )
+        }
+    }
+    return nil
+}
+
 /// セッション一覧をプロジェクト（フォルダ）ごとにグルーピングする。
 /// グループはフォルダ名のアルファベット順（フォルダ未設定グループは末尾）で固定し、
 /// グループ内セッションの順序は元のセッション一覧の出現順（最新順）を保つ。
