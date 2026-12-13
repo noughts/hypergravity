@@ -551,14 +551,36 @@ final class HypergravityStore {
         }
     }
 
-    func startNewSessionDraft() {
+    func startNewSessionDraft(inheritActiveSessionWorkspace: Bool = true) {
+        let activeSessionCwd: String? = if inheritActiveSessionWorkspace {
+            activeSession?.cwd ?? activeSessionId.flatMap { id in
+                sessions.first(where: { $0.sessionId == id })?.cwd
+            }
+        } else {
+            nil
+        }
+        let hasActiveSessionWorkspace = activeSessionCwd.map { !normalizeWorkspacePath($0).isEmpty } ?? false
+
         activeSessionId = nil
         transientErrorMessage = nil
         pendingConfigOverrides = [:]
-        if let latestCwd = (activeSessions.first ?? sessions.first)?.cwd, !latestCwd.isEmpty,
-           userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") == nil {
-            selectedWorkspacePath = normalizeWorkspacePath(resolvedWorkspaceRoots[latestCwd] ?? latestCwd)
+
+        let hasSavedWorkspacePath = userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") != nil
+        let fallbackLatestCwd: String? = if !hasActiveSessionWorkspace && !hasSavedWorkspacePath {
+            sessions.first(where: { !archivedSessionIds.contains($0.sessionId) })?.cwd ?? sessions.first?.cwd
+        } else {
+            nil
         }
+
+        if let workspacePath = preferredNewSessionWorkspacePath(
+            activeSessionCwd: activeSessionCwd,
+            fallbackLatestCwd: fallbackLatestCwd,
+            hasSavedWorkspacePath: hasSavedWorkspacePath,
+            resolvedRoots: resolvedWorkspaceRoots
+        ) {
+            applySelectedWorkspacePath(workspacePath, persist: hasActiveSessionWorkspace)
+        }
+
         refreshSelectedWorkspaceGitInfo()
         Task { await refreshSessions() }
     }
@@ -566,15 +588,21 @@ final class HypergravityStore {
     func selectWorkspaceDirectory(_ path: String) {
         let normalized = normalizeWorkspacePath(path)
         guard !normalized.isEmpty else { return }
+        transientErrorMessage = nil
+        applySelectedWorkspacePath(normalized, persist: true)
+        refreshSelectedWorkspaceGitInfo()
+    }
+
+    private func applySelectedWorkspacePath(_ normalized: String, persist: Bool) {
         let didChangeWorkspace = normalized != selectedWorkspacePath
         selectedWorkspacePath = normalized
-        transientErrorMessage = nil
         if didChangeWorkspace {
             selectedWorktreeBaseRef = nil
             selectedWorkspaceBranches = .empty
         }
-        userDefaults.set(normalized, forKey: "Hypergravity.selectedWorkspacePath")
-        refreshSelectedWorkspaceGitInfo()
+        if persist, didChangeWorkspace || userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") != normalized {
+            userDefaults.set(normalized, forKey: "Hypergravity.selectedWorkspacePath")
+        }
     }
 
     func addFavoriteWorkspace(_ path: String) {
@@ -857,7 +885,7 @@ final class HypergravityStore {
         loadedSessions.removeValue(forKey: summary.sessionId)
         loadingSessionIds.remove(summary.sessionId)
         if activeSessionId == summary.sessionId {
-            startNewSessionDraft()
+            startNewSessionDraft(inheritActiveSessionWorkspace: false)
         }
     }
 
@@ -921,7 +949,7 @@ final class HypergravityStore {
         pendingSessionListIds.removeAll { sessionIds.contains($0) }
         sessions.removeAll { sessionIds.contains($0.sessionId) }
         if let activeSessionId, sessionIds.contains(activeSessionId) {
-            startNewSessionDraft()
+            startNewSessionDraft(inheritActiveSessionWorkspace: false)
         }
     }
 
@@ -1262,7 +1290,7 @@ final class HypergravityStore {
         if panel.runModal() == .OK, let url = panel.url {
             selectWorkspaceDirectory(url.path)
             if activeSession != nil {
-                startNewSessionDraft()
+                startNewSessionDraft(inheritActiveSessionWorkspace: false)
             }
         }
     }
