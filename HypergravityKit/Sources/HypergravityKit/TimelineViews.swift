@@ -1514,7 +1514,7 @@ private final class ToolCallThumbnailCache {
     }
 }
 
-private struct ToolCallThumbnailView: View {
+struct ToolCallThumbnailView: View {
     let thumbnail: ToolCallThumbnail
     let onPreview: (URL) -> Void
     @State private var loadedImage: NSImage?
@@ -1531,7 +1531,7 @@ private struct ToolCallThumbnailView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if let nsImage = loadedImage {
                 thumbnailContainer(nsImage)
             } else if case .file(let url) = thumbnail,
