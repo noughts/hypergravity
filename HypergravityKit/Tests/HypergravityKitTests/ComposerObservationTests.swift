@@ -180,7 +180,7 @@ struct ComposerObservationTests {
     @Test func composerAreaViewClearingTextAfterSelectionDoesNotCrash() throws {
         struct HostWrapper: View {
             @Bindable var store: HypergravityStore
-            @FocusState var isFocused: Bool
+            @State var isFocused = false
 
             var body: some View {
                 ComposerAreaView(
@@ -245,7 +245,7 @@ struct ComposerObservationTests {
     @Test func composerAreaViewUsesTextKit1AndFillsAvailableWidth() throws {
         struct HostWrapper: View {
             @Bindable var store: HypergravityStore
-            @FocusState var isFocused: Bool
+            @State var isFocused = false
 
             var body: some View {
                 VStack(spacing: 12) {
@@ -409,12 +409,190 @@ struct ComposerObservationTests {
         #expect(composerTextView.markedRange() == NSRange(location: 14, length: 14))
         #expect(composerTextView.selectedRange() == NSRange(location: 28, length: 0))
     }
+
+    @MainActor
+    @Test func pasteboardMayContainImageDetectsImageTypesAndRejectsPlainTextAndRTF() throws {
+        let pngData = try makeSamplePNGData()
+
+        let pngPasteboard = NSPasteboard.withUniqueName()
+        defer { pngPasteboard.releaseGlobally() }
+        pngPasteboard.setData(pngData, forType: .png)
+        #expect(pasteboardMayContainImage(pngPasteboard))
+
+        let tiffOnlyPasteboard = NSPasteboard.withUniqueName()
+        defer { tiffOnlyPasteboard.releaseGlobally() }
+        tiffOnlyPasteboard.setData(Data([0x49, 0x49]), forType: .tiff)
+        #expect(pasteboardMayContainImage(tiffOnlyPasteboard))
+
+        let rtfWithTiffPasteboard = NSPasteboard.withUniqueName()
+        defer { rtfWithTiffPasteboard.releaseGlobally() }
+        rtfWithTiffPasteboard.setData(Data([0x49, 0x49]), forType: .tiff)
+        rtfWithTiffPasteboard.setString("{\\rtf1 hello}", forType: .rtf)
+        #expect(!pasteboardMayContainImage(rtfWithTiffPasteboard))
+
+        let textPasteboard = NSPasteboard.withUniqueName()
+        defer { textPasteboard.releaseGlobally() }
+        textPasteboard.setString("plain text", forType: .string)
+        #expect(!pasteboardMayContainImage(textPasteboard))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HypergravityPasteboardTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let imageURL = tempDir.appendingPathComponent("sample.png")
+        try pngData.write(to: imageURL)
+        let imageFilePasteboard = NSPasteboard.withUniqueName()
+        defer { imageFilePasteboard.releaseGlobally() }
+        imageFilePasteboard.writeObjects([imageURL as NSURL])
+        #expect(pasteboardMayContainImage(imageFilePasteboard))
+
+        let textURL = tempDir.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: textURL)
+        let textFilePasteboard = NSPasteboard.withUniqueName()
+        defer { textFilePasteboard.releaseGlobally() }
+        textFilePasteboard.writeObjects([textURL as NSURL])
+        #expect(!pasteboardMayContainImage(textFilePasteboard))
+    }
+
+    @MainActor
+    @Test func composerTextViewPastesImagesAndValidatesPasteMenuItem() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let pngData = try makeSamplePNGData()
+        pasteboard.setData(pngData, forType: .png)
+
+        let hosted = try makeHostedComposer(pasteboard: pasteboard)
+        let pasteMenuItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+
+        // 画像のみのクリップボードでも「編集 > ペースト」が有効になり、paste(_:) で画像が添付される
+        #expect(hosted.textView.validateUserInterfaceItem(pasteMenuItem))
+        hosted.textView.paste(nil)
+        #expect(hosted.store.composerImages.count == 1)
+        #expect(hosted.store.composerImages.first?.mimeType == "image/png")
+        #expect(hosted.store.composerText.isEmpty)
+
+        // 画像非対応のエージェントではメニューも無効になり、ペーストしても添付されない
+        hosted.store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.27",
+            promptCapabilities: ACPPromptCapabilities(image: false)
+        )
+        #expect(!hosted.textView.validateUserInterfaceItem(pasteMenuItem))
+        hosted.textView.paste(nil)
+        #expect(hosted.store.composerImages.count == 1)
+    }
+
+    @MainActor
+    @Test func composerAreaViewSynchronizesFocusBindingWithFirstResponder() async throws {
+        let hosted = try makeHostedComposer()
+        #expect(!hosted.focusBox.isFocused)
+
+        // 入力欄が firstResponder になると isFocused が true に同期される
+        #expect(hosted.window.makeFirstResponder(hosted.textView))
+        await Task.yield()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(hosted.focusBox.isFocused)
+
+        // フォーカスが外れると isFocused が false に同期される
+        #expect(hosted.window.makeFirstResponder(nil))
+        await Task.yield()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(!hosted.focusBox.isFocused)
+
+        // 外部から isFocused = true を設定すると firstResponder が入力欄に戻る
+        hosted.focusBox.isFocused = true
+        hosted.window.layoutIfNeeded()
+        hosted.hosting.layoutSubtreeIfNeeded()
+        await Task.yield()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(hosted.window.firstResponder === hosted.textView)
+    }
+}
+
+@MainActor
+private func makeHostedComposer(
+    pasteboard: NSPasteboard = .general
+) throws -> (
+    store: HypergravityStore,
+    focusBox: FocusBox,
+    window: NSWindow,
+    hosting: NSHostingView<FocusTrackingHostView>,
+    textView: NSTextView
+) {
+    let defaults = UserDefaults(suiteName: "HypergravityComposerHost.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.27",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+
+    let focusBox = FocusBox()
+    let hosting = NSHostingView(rootView: FocusTrackingHostView(store: store, pasteboard: pasteboard, focusBox: focusBox))
+    hosting.frame = NSRect(origin: .zero, size: CGSize(width: 680, height: 140))
+    let window = NSWindow(
+        contentRect: hosting.frame,
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
+    window.contentView = hosting
+    window.layoutIfNeeded()
+    hosting.layoutSubtreeIfNeeded()
+
+    let textView = try #require(findEditableTextView(in: hosting))
+    return (store, focusBox, window, hosting, textView)
+}
+
+@MainActor
+@Observable
+private final class FocusBox {
+    var isFocused = false
+}
+
+private struct FocusTrackingHostView: View {
+    @Bindable var store: HypergravityStore
+    let pasteboard: NSPasteboard
+    @Bindable var focusBox: FocusBox
+
+    var body: some View {
+        ComposerAreaView(
+            store: store,
+            workspacePath: "/tmp/paste-workspace",
+            isRunning: false,
+            errorMessage: nil,
+            replySuggestionSource: nil,
+            pasteboard: pasteboard,
+            isFocused: $focusBox.isFocused
+        )
+        .font(.title2)
+        .frame(width: 680)
+    }
+}
+
+private func makeSamplePNGData() throws -> Data {
+    let rep = try #require(
+        NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 2,
+            pixelsHigh: 2,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+    )
+    return try #require(rep.representation(using: .png, properties: [:]))
 }
 
 private struct IMEReproHostView: View {
     @Bindable var store: HypergravityStore
     let siblingTextView: NSTextView
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
 
     var body: some View {
         VStack(spacing: 0) {

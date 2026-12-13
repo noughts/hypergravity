@@ -79,6 +79,33 @@ nonisolated func loadImageAttachment(fromFileURL url: URL) -> ACPImageContent? {
     )
 }
 
+private let directPasteboardImageTypes: [(type: NSPasteboard.PasteboardType, utType: UTType, filename: String)] = [
+    (.png, .png, "Pasted Image.png"),
+    (NSPasteboard.PasteboardType(UTType.jpeg.identifier), .jpeg, "Pasted Image.jpg"),
+    (NSPasteboard.PasteboardType(UTType.gif.identifier), .gif, "Pasted Image.gif"),
+    (NSPasteboard.PasteboardType(UTType.webP.identifier), .webP, "Pasted Image.webp")
+]
+
+func pasteboardMayContainImage(_ pasteboard: NSPasteboard) -> Bool {
+    let availableTypes = Set(pasteboard.types ?? [])
+    if directPasteboardImageTypes.contains(where: { availableTypes.contains($0.type) }) {
+        return true
+    }
+    if availableTypes.contains(.tiff), !availableTypes.contains(.rtf) {
+        return true
+    }
+    guard availableTypes.contains(.fileURL) else {
+        return false
+    }
+    return pasteboard.canReadObject(
+        forClasses: [NSURL.self],
+        options: [
+            .urlReadingFileURLsOnly: true,
+            .urlReadingContentsConformToTypes: [UTType.image.identifier]
+        ]
+    )
+}
+
 func extractImagesFromPasteboard(_ pasteboard: NSPasteboard) -> [ACPImageContent] {
     if let urls = pasteboard.readObjects(
         forClasses: [NSURL.self],
@@ -90,15 +117,9 @@ func extractImagesFromPasteboard(_ pasteboard: NSPasteboard) -> [ACPImageContent
         }
     }
 
-    let directTypes: [(NSPasteboard.PasteboardType, UTType, String)] = [
-        (.png, .png, "Pasted Image.png"),
-        (NSPasteboard.PasteboardType(UTType.jpeg.identifier), .jpeg, "Pasted Image.jpg"),
-        (NSPasteboard.PasteboardType(UTType.gif.identifier), .gif, "Pasted Image.gif"),
-        (NSPasteboard.PasteboardType(UTType.webP.identifier), .webP, "Pasted Image.webp")
-    ]
-    for (pbType, utType, name) in directTypes {
-        if let data = pasteboard.data(forType: pbType),
-           let image = normalizeImagePayload(data, contentType: utType, filename: name) {
+    for entry in directPasteboardImageTypes {
+        if let data = pasteboard.data(forType: entry.type),
+           let image = normalizeImagePayload(data, contentType: entry.utType, filename: entry.filename) {
             return [image]
         }
     }
