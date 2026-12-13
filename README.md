@@ -1,6 +1,22 @@
-# Hypergravity
+<p align="center">
+  <img src="docs/app-icon.png" width="128" height="128" alt="Hypergravity App Icon" />
+</p>
 
-**A native macOS Agent Coding app—because talking to a coding agent shouldn't require booting ten Chromium processes.**
+<h1 align="center">Hypergravity</h1>
+
+<p align="center">
+  <strong>The Anti-Antigravity.app — a <em>truly</em> native macOS Agent Coding app.</strong><br />
+  Because talking to a coding agent shouldn't require booting ten Chromium processes.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-26.7%2B-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS 26.7+" />
+  <img src="https://img.shields.io/badge/SwiftUI-100%25%20Native-F05138?style=flat-square&logo=swift&logoColor=white" alt="100% Native SwiftUI" />
+  <img src="https://img.shields.io/badge/Electron-0%20processes-34C759?style=flat-square" alt="Zero Electron" />
+  <img src="https://img.shields.io/badge/UI%20Memory-68%20MB-0A84FF?style=flat-square" alt="68 MB UI Memory" />
+</p>
+
+<br />
 
 Hypergravity is a fast, ultra-thin, 100% SwiftUI client built specifically for Antigravity CLI (`agy`) and the Agent Client Protocol (ACP). It brings near-zero GUI overhead and zero opinionated bloat—no author dogma, no hidden prompt gymnastics—just pure **Gemini 4 Neon** in an app that actually respects your Mac's memory, battery, and native conventions.
 
