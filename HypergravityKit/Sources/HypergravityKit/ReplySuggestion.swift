@@ -70,10 +70,39 @@ nonisolated func truncatedForReplySuggestion(
     return String(text.prefix(maxCharacters)) + "…"
 }
 
-/// テキストの主言語を判定する。
-nonisolated func dominantReplyLanguage(_ text: String) -> NLLanguage? {
+/// 返信候補の生成時にノイズとなるフェンスコードブロックを `[code]` へ圧縮する。
+nonisolated func stripCodeBlocksForReplySuggestion(_ text: String) -> String {
+    text.replacing(#/```[\s\S]*?```/#, with: "[code]")
+}
+
+/// 言語判定の前処理として、コードブロックとインラインコードを取り除く。
+nonisolated private func naturalLanguageTextForDetection(_ text: String) -> String {
+    text.replacing(#/```[\s\S]*?```|`[^`]+`/#, with: " ")
+}
+
+/// 文字列にひらがな・カタカナが含まれるかを判定する。
+nonisolated private func containsJapaneseKana(_ text: String) -> Bool {
+    text.unicodeScalars.contains { scalar in
+        (0x3040...0x309F).contains(scalar.value) || (0x30A0...0x30FF).contains(scalar.value)
+    }
+}
+
+/// 会話の主言語を判定する。
+/// コード片に引っ張られないようコード部分を除去し、直前のユーザー発話も加味する。
+nonisolated func dominantReplyLanguage(for source: ReplySuggestionSource) -> NLLanguage? {
+    let cleanedUser = source.previousUserMessage.map(naturalLanguageTextForDetection) ?? ""
+    if containsJapaneseKana(cleanedUser) {
+        return .japanese
+    }
+    let cleanedAgent = naturalLanguageTextForDetection(source.agentMessage)
+    if containsJapaneseKana(cleanedAgent) {
+        return .japanese
+    }
+    let sample = cleanedAgent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ? cleanedUser
+        : cleanedAgent
     let recognizer = NLLanguageRecognizer()
-    recognizer.processString(text)
+    recognizer.processString(sample)
     guard let language = recognizer.dominantLanguage, language != .undetermined else {
         return nil
     }
@@ -95,36 +124,57 @@ nonisolated func replySuggestionInstructions(
 
     if language == .japanese {
         return """
-        \(localePrefix)あなたはチャット入力欄のオートコンプリート機能です。
-        AIアシスタントの発言に対して、人間ユーザーがAIへ送る次の短い返答を1文だけ出力してください。
-        引用符や前置き、説明は書かず、返答文だけを返してください。
+        \(localePrefix)開発者チャットの入力補完です。AIアシスタントの発言に対して、人間ユーザーが次にAIへ送る短い1文だけを出力してください。
+        - 人間の立場からAIへの返答だけを書く。引用符、前置き、話者ラベルは書かない。
+        - AIの質問をオウム返ししない。会話に出てこない作業を勝手に作らない。
+        - AIの提案・確認には承諾や選択で答え、エラーや原因報告には修正を依頼する。
+        - 実装・検証の完了報告には、コミットやPR作成、差分確認など次の工程を依頼する。
+        - ユーザーしか知らない情報（ファイルパス等）の質問、挨拶、用語説明など明確な返答が予測できない場合は「NONE」とだけ出力する。
 
-        例1:
-        AIの発言: テストを追加しました。実行しますか？
-        人間の返答: はい、実行してください。
+        例:
+        AI: テストを追加しました。実行しますか？
+        返答: はい、実行してください。
 
-        例2:
-        AIの発言: ログイン処理のバグを修正しました。
-        人間の返答: ありがとう、テストも実行してください。
+        AI: 案1（UserDefaults）と案2（JSON）があります。どちらにしますか？
+        返答: 案1のUserDefaultsで進めてください。
 
-        例3:
-        AIの発言: 案Aと案Bのどちらで進めますか？
-        人間の返答: 案Aで進めてください。
+        AI: `App.swift:42` でビルドエラーが出ました。
+        返答: エラーの原因を調べて修正してください。
+
+        AI: 修正を適用し、全テストとビルドが通過しました。
+        返答: 変更をコミットしてください。
+
+        AI: `secrets.env` が見つかりませんでした。パスを教えてください。
+        返答: NONE
+
+        AI: こんにちは！今日は何をお手伝いしましょうか？
+        返答: NONE
         """
     }
 
     return """
-    \(localePrefix)You are an autocomplete feature for a chat input box.
-    Suggest the single most likely short next message from a human user to an AI coding assistant.
-    Match the language of the AI assistant's message. Output only one short sentence with no quotes or explanations.
+    \(localePrefix)You are a chat autocomplete for a developer talking to an AI coding assistant.
+    Output only the human user's single short next message to the AI, with no quotes, labels, or explanations.
+    - Always write from the human user's perspective, never echo the AI's question back.
+    - Answer proposals, confirmations, and choices directly; ask to fix reported errors or root causes.
+    - After completed implementation and passing checks, ask for the next workflow step such as committing or creating a PR.
+    - Output only "NONE" when the AI asks for unknown user-specific info (like a file path), greets the user, or simply explains a concept.
 
-    Example 1:
-    AI: I updated the API client. Should I add unit tests?
-    User reply: Yes, please add unit tests.
+    Examples:
+    AI: I updated the config. Should I commit the changes?
+    Reply: Yes, please commit the changes.
 
-    Example 2:
-    AI: I fixed the login bug in AuthController.swift.
-    User reply: Thanks, please run the test suite now.
+    AI: Would you prefer Option 1 (SQLite) or Option 2 (JSON)?
+    Reply: Let's go with Option 1 (SQLite).
+
+    AI: Build failed with a syntax error in App.swift.
+    Reply: Please fix the build error.
+
+    AI: I refactored AuthService and all 20 tests pass.
+    Reply: Please commit the changes.
+
+    AI: I couldn't find `secrets.env`. Where is it located?
+    Reply: NONE
     """
 }
 
@@ -134,8 +184,8 @@ nonisolated func replySuggestionPrompt(
     language: NLLanguage? = nil
 ) -> String {
     let agentExcerpt = truncatedForReplySuggestion(
-        source.agentMessage,
-        maxCharacters: 1500,
+        stripCodeBlocksForReplySuggestion(source.agentMessage),
+        maxCharacters: 1200,
         keepTail: true
     )
     let userExcerpt = source.previousUserMessage.map {
@@ -144,8 +194,8 @@ nonisolated func replySuggestionPrompt(
 
     let (userLabel, agentLabel, replyLabel): (String, String, String) =
         language == .japanese
-        ? ("直前のユーザーの発言", "AIの発言", "人間の返答")
-        : ("Previous user message", "AI", "User reply")
+        ? ("直前のユーザー", "AI", "返答")
+        : ("Previous user", "AI", "Reply")
 
     var lines: [String] = []
     if let userExcerpt {
@@ -156,13 +206,18 @@ nonisolated func replySuggestionPrompt(
     return lines.joined(separator: "\n")
 }
 
-/// 生成された返信候補から不要な改行や囲み引用符を取り除き、表示・入力に適した形に整える。
+/// 生成された返信候補から不要な改行・話者ラベル・囲み引用符を取り除き、表示・入力に適した形に整える。
+/// 予測不能を示す `NONE` 応答は `nil` に変換する。
 nonisolated func normalizedReplySuggestion(_ raw: String, maxCharacters: Int = 120) -> String? {
     let firstLine = raw
         .components(separatedBy: .newlines)
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .first { !$0.isEmpty }
     guard var text = firstLine else { return nil }
+
+    text = text
+        .replacing(#/^(?:(?:人間の)?返答|ユーザー|人間|User reply|Reply|User|Human)[:：]\s*/#.ignoresCase(), with: "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
 
     let quotePairs: [(Character, Character)] = [
         ("\"", "\""),
@@ -174,6 +229,9 @@ nonisolated func normalizedReplySuggestion(_ raw: String, maxCharacters: Int = 1
         text = String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
         break
     }
+
+    let lowered = text.trimmingCharacters(in: CharacterSet(charactersIn: ".。")).lowercased()
+    guard lowered != "none" else { return nil }
 
     guard !text.isEmpty, text.count <= maxCharacters else { return nil }
     return text
@@ -225,19 +283,19 @@ nonisolated func generateReplySuggestion(
     guard replySuggestionModel.isAvailable else { return nil }
     guard !Task.isCancelled else { return nil }
 
-    let agentExcerpt = truncatedForReplySuggestion(
-        source.agentMessage,
-        maxCharacters: 1500,
-        keepTail: true
-    )
-    let language = dominantReplyLanguage(agentExcerpt)
+    let language = dominantReplyLanguage(for: source)
     let session = LanguageModelSession(
         model: replySuggestionModel,
         instructions: replySuggestionInstructions(locale: locale, language: language)
     )
+    let options = GenerationOptions(
+        samplingMode: .greedy,
+        maximumResponseTokens: 60
+    )
     do {
         let response = try await session.respond(
-            to: replySuggestionPrompt(for: source, language: language)
+            to: replySuggestionPrompt(for: source, language: language),
+            options: options
         )
         guard !Task.isCancelled else { return nil }
         return normalizedReplySuggestion(response.content)
