@@ -386,7 +386,6 @@ private func makePreviewStore(
     store.activeSessionId = session.sessionId
     return store
 }
-#endif
 
 #Preview("Main Window with Session Rail") {
     let sessionId = "0294816f-9d90-4ded-bc6b-f09088871e1c"
@@ -508,3 +507,4 @@ private func makePreviewStore(
     ContentView(store: store)
         .frame(width: 1200, height: 740)
 }
+#endif
