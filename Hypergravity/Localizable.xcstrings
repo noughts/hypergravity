@@ -586,6 +586,23 @@
         }
       }
     },
+    "Archive All Merged Sessions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive All Merged Sessions"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マージ済みのセッションを全てアーカイブ"
+          }
+        }
+      }
+    },
     "Archive Conversation" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5025,6 +5042,23 @@
         }
       }
     },
+    "Session Actions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session Actions"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションの操作"
+          }
+        }
+      }
+    },
     "Session ID" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5055,6 +5089,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "セッションが見つかりません: %@"
+          }
+        }
+      }
+    },
+    "Sessions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessions"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッション"
           }
         }
       }
