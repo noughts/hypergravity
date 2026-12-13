@@ -266,6 +266,9 @@ struct ContentView: View {
                     thoughtTranslationStrategy: store.thoughtTranslationStrategy
                 )
                 .id(session.sessionId)
+                .environment(\.openSession, OpenSessionAction(owner: store) { sessionId in
+                    Task { await store.selectSession(id: sessionId) }
+                })
                 if !session.pendingPermissions.isEmpty || !session.pendingElicitations.isEmpty {
                     VStack(spacing: 8) {
                         ForEach(session.pendingPermissions) { request in

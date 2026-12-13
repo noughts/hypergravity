@@ -4991,6 +4991,23 @@
         }
       }
     },
+    "Session not found: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session not found: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションが見つかりません: %@"
+          }
+        }
+      }
+    },
     "Show Original" : {
       "comment" : "Button that shows the untranslated thinking text",
       "extractionState" : "stale",

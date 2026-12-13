@@ -429,6 +429,32 @@ struct MarkdownTests {
         #expect(timelineLinkAction(for: URL(string: "https://example.com")!) == .system)
         #expect(timelineLinkAction(for: URL(string: "HTTP://example.com")!) == .system)
 
+        // conversation:// は対象セッションへの移動として扱う
+        #expect(
+            timelineLinkAction(for: URL(string: "conversation://6b9ce8e7-1ec1-4335-b03d-13a2492c7279")!)
+                == .session("6b9ce8e7-1ec1-4335-b03d-13a2492c7279")
+        )
+        #expect(
+            timelineLinkAction(for: URL(string: "CONVERSATION://AbC-123/")!)
+                == .session("AbC-123")
+        )
+        #expect(
+            timelineLinkAction(for: URL(string: "conversation://session-1#step-2")!)
+                == .session("session-1")
+        )
+        #expect(
+            timelineLinkAction(for: URL(string: "conversation:///session-2")!)
+                == .session("session-2")
+        )
+        #expect(
+            timelineLinkAction(for: URL(string: "conversation:session-3")!)
+                == .session("session-3")
+        )
+        let emptyConversationURL = URL(string: "conversation://")!
+        #expect(timelineLinkAction(for: emptyConversationURL) == .confirm(emptyConversationURL))
+        let extraPathConversationURL = URL(string: "conversation://session-1/extra")!
+        #expect(timelineLinkAction(for: extraPathConversationURL) == .confirm(extraPathConversationURL))
+
         // 読み取り可能なローカルファイルは Quick Look で開く（スペースや行番号フラグメント付きも正規化される）
         #expect(timelineLinkAction(for: imageFile) == .quickLook(URL(filePath: imageFile.path(percentEncoded: false))))
         let fragmentURL = URL(string: "\(sourceFile.absoluteString)#L10-L20")!
