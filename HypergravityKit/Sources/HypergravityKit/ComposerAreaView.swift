@@ -459,7 +459,7 @@ struct ComposerAreaView: View {
            let session = store.activeSession,
            let source = HypergravityKit.replySuggestionSource(
                in: session.timeline,
-               isRunning: session.isRunning
+               isRunning: session.isActivelyRunning
            ),
            case .some(.some(let suggestion)) = replySuggestionCache.cachedSuggestion(for: source) {
             store.composerText = suggestion
@@ -473,7 +473,7 @@ struct ComposerAreaView: View {
     private func handleEscapeCancelKeyDown(_ event: NSEvent) -> Bool {
         guard event.keyCode == 53,
               !event.isARepeat,
-              store.activeSession?.isRunning == true,
+              store.activeSession?.isActivelyRunning == true,
               let hostWindow = hostWindowBox.window,
               event.window === hostWindow else {
             return false

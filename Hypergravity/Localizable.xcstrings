@@ -5940,6 +5940,17 @@
         }
       }
     },
+    "Waiting for background tasks…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドタスクを待機中…"
+          }
+        }
+      }
+    },
     "Waiting for output…" : {
       "extractionState" : "manual",
       "localizations" : {
