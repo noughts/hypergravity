@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftTerm
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -23,6 +24,7 @@ struct ComposerAreaView: View {
 
     @State private var isImageDropTargeted = false
     @State private var keyDownMonitor: Any?
+    @State private var hostWindowBox = WeakWindowBox()
     @State private var composerSelection: TextSelection?
     @State private var workspaceFileIndex: FileMentionIndex = .empty
     @State private var mentionCandidates: [FileMentionCandidate] = []
@@ -233,6 +235,7 @@ struct ComposerAreaView: View {
                                 sendKeyBehavior: store.sendKeyBehavior,
                                 canPasteImages: { store.canPasteImagesFromPasteboard(pasteboard) },
                                 onPasteImages: { store.pasteImagesFromPasteboard(pasteboard) },
+                                onWindowChange: { hostWindowBox.window = $0 },
                                 onSubmit: {
                                     if shouldShowFileMentionPicker, !activeCandidates.isEmpty {
                                         selectFileMention(activeCandidates[clampedMentionIndex])
@@ -403,63 +406,102 @@ struct ComposerAreaView: View {
     private func installKeyDownMonitor() {
         removeKeyDownMonitor()
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
-            guard isFocused else {
-                return event
-            }
-            if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
-               textView.hasMarkedText() {
-                return event
-            }
-
-            if let action = fileMentionPickerKeyAction(
-                keyCode: event.keyCode,
-                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
-                modifierFlags: event.modifierFlags
-            ),
-               let mention = currentActiveMention,
-               !isMentionDismissed(mention) {
-                let clampedIndex = mentionCandidates.isEmpty
-                    ? nil
-                    : min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
-                switch (action, clampedIndex) {
-                case (.dismiss, _) where !mentionCandidates.isEmpty || isLoadingWorkspaceFiles:
-                    dismissedMentionStartOffset = store.composerText.distance(
-                        from: store.composerText.startIndex,
-                        to: mention.range.lowerBound
-                    )
-                    return nil
-                case (.moveDown, let index?):
-                    selectedMentionIndex = (index + 1) % mentionCandidates.count
-                    return nil
-                case (.moveUp, let index?):
-                    selectedMentionIndex = (index - 1 + mentionCandidates.count) % mentionCandidates.count
-                    return nil
-                case (.confirm, let index?):
-                    selectFileMention(mentionCandidates[index])
-                    return nil
-                default:
-                    break
-                }
-            }
-
-            if flags.isEmpty,
-               event.keyCode == 48,
-               store.composerText.isEmpty,
-               store.composerImages.isEmpty,
-               let session = store.activeSession,
-               let source = HypergravityKit.replySuggestionSource(
-                   in: session.timeline,
-                   isRunning: session.isRunning
-               ),
-               case .some(.some(let suggestion)) = replySuggestionCache.cachedSuggestion(for: source) {
-                store.composerText = suggestion
-                composerSelection = TextSelection(insertionPoint: suggestion.endIndex)
+            if handleFocusedComposerKeyDown(event) {
                 return nil
             }
-
+            if handleEscapeCancelKeyDown(event) {
+                return nil
+            }
             return event
         }
+    }
+
+    private func handleFocusedComposerKeyDown(_ event: NSEvent) -> Bool {
+        guard isFocused else { return false }
+        if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+           textView.hasMarkedText() {
+            return false
+        }
+
+        if let action = fileMentionPickerKeyAction(
+            keyCode: event.keyCode,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            modifierFlags: event.modifierFlags
+        ),
+           let mention = currentActiveMention,
+           !isMentionDismissed(mention) {
+            let clampedIndex = mentionCandidates.isEmpty
+                ? nil
+                : min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
+            switch (action, clampedIndex) {
+            case (.dismiss, _) where !mentionCandidates.isEmpty || isLoadingWorkspaceFiles:
+                dismissedMentionStartOffset = store.composerText.distance(
+                    from: store.composerText.startIndex,
+                    to: mention.range.lowerBound
+                )
+                return true
+            case (.moveDown, let index?):
+                selectedMentionIndex = (index + 1) % mentionCandidates.count
+                return true
+            case (.moveUp, let index?):
+                selectedMentionIndex = (index - 1 + mentionCandidates.count) % mentionCandidates.count
+                return true
+            case (.confirm, let index?):
+                selectFileMention(mentionCandidates[index])
+                return true
+            default:
+                break
+            }
+        }
+
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        if flags.isEmpty,
+           event.keyCode == 48,
+           store.composerText.isEmpty,
+           store.composerImages.isEmpty,
+           let session = store.activeSession,
+           let source = HypergravityKit.replySuggestionSource(
+               in: session.timeline,
+               isRunning: session.isRunning
+           ),
+           case .some(.some(let suggestion)) = replySuggestionCache.cachedSuggestion(for: source) {
+            store.composerText = suggestion
+            composerSelection = TextSelection(insertionPoint: suggestion.endIndex)
+            return true
+        }
+
+        return false
+    }
+
+    private func handleEscapeCancelKeyDown(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 53,
+              !event.isARepeat,
+              store.activeSession?.isRunning == true,
+              let hostWindow = hostWindowBox.window,
+              event.window === hostWindow else {
+            return false
+        }
+
+        let firstResponder = hostWindow.firstResponder
+        let hasMarkedText = (firstResponder as? NSTextView)?.hasMarkedText() == true
+        let isTerminalFocused = firstResponder is TerminalView
+        let hasBlockingModalOrPopover = hostWindow.attachedSheet != nil
+            || (hostWindow.childWindows?.contains(where: { $0.isVisible && $0 is NSPanel && !$0.ignoresMouseEvents }) ?? false)
+
+        guard shouldCancelActiveTurnOnKeyDown(
+            keyCode: event.keyCode,
+            modifierFlags: event.modifierFlags,
+            isRepeat: event.isARepeat,
+            isRunning: true,
+            hasMarkedText: hasMarkedText,
+            isTerminalFocused: isTerminalFocused,
+            hasBlockingModalOrPopover: hasBlockingModalOrPopover
+        ) else {
+            return false
+        }
+
+        store.cancelActiveTurn()
+        return true
     }
 
     private func removeKeyDownMonitor() {
@@ -492,6 +534,31 @@ nonisolated func composerReturnKeyAction(
     let modifiers = modifierFlags.intersection([.shift, .option, .control, .command])
     let isSubmit = modifiers == .command || (behavior == .returnKey && modifiers.isEmpty)
     return isSubmit ? .submit : .insertNewline
+}
+
+/// キーイベントが実行中セッションの推論停止（Escape）に該当するかを判定する純粋関数。
+nonisolated func shouldCancelActiveTurnOnKeyDown(
+    keyCode: UInt16,
+    modifierFlags: NSEvent.ModifierFlags,
+    isRepeat: Bool,
+    isRunning: Bool,
+    hasMarkedText: Bool,
+    isTerminalFocused: Bool,
+    hasBlockingModalOrPopover: Bool
+) -> Bool {
+    guard isRunning,
+          !isRepeat,
+          !hasMarkedText,
+          !isTerminalFocused,
+          !hasBlockingModalOrPopover else {
+        return false
+    }
+    let modifiers = modifierFlags.intersection([.shift, .option, .control, .command])
+    return modifiers.isEmpty && keyCode == 53
+}
+
+private final class WeakWindowBox {
+    weak var window: NSWindow?
 }
 
 /// 入力欄の高さを最小行数〜最大行数の範囲に収める純粋関数。
@@ -551,6 +618,7 @@ private struct ComposerTextView: NSViewRepresentable {
     let sendKeyBehavior: SendKeyBehavior
     let canPasteImages: () -> Bool
     let onPasteImages: () -> Bool
+    let onWindowChange: (NSWindow?) -> Void
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -604,6 +672,9 @@ private struct ComposerTextView: NSViewRepresentable {
         }
         textView.onPasteImages = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteImages() ?? false
+        }
+        textView.onWindowChange = { [weak coordinator = context.coordinator] window in
+            coordinator?.parent.onWindowChange(window)
         }
         textView.string = text
 
@@ -814,6 +885,12 @@ private final class ComposerNSTextView: NSTextView {
     var onCommandReturn: ((NSEvent) -> Bool)?
     var canPasteImages: (() -> Bool)?
     var onPasteImages: (() -> Bool)?
+    var onWindowChange: ((NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChange?(window)
+    }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if super.validateUserInterfaceItem(item) {
