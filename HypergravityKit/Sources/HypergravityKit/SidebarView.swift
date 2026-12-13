@@ -138,14 +138,17 @@ struct SidebarView: View {
                             sessionRow(session, showWorkspaceName: false)
                         }
                     } header: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "folder")
+                        Label {
                             if group.displayName.isEmpty {
                                 Text("Other")
                             } else {
                                 Text(group.displayName)
                             }
+                        } icon: {
+                            Image(systemName: "folder")
                         }
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .help(group.workspacePath.map(abbreviateHomePath) ?? "")
                     }
