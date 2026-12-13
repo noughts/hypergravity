@@ -126,24 +126,42 @@ nonisolated func replySuggestionInstructions(
         return """
         \(localePrefix)開発者チャットの入力補完です。AIアシスタントの発言に対して、人間ユーザーが次にAIへ送る短い1文だけを出力してください。
         - 人間の立場からAIへの返答だけを書く。引用符、前置き、話者ラベルは書かない。
-        - AIの質問をオウム返ししない。会話に出てこない作業を勝手に作らない。
-        - AIの提案・確認には承諾や選択で答え、エラーや原因報告には修正を依頼する。
-        - 実装・検証の完了報告には、コミットやPR作成、差分確認など次の工程を依頼する。
-        - ユーザーしか知らない情報（ファイルパス等）の質問、挨拶、用語説明など明確な返答が予測できない場合は「NONE」とだけ出力する。
+        - AIや直前のユーザーの質問をオウム返ししない。会話に出てこない作業を勝手に作らない。
+        - 返答を書くのは次の3つの場合だけ:
+          1. AIが「〜しますか？」「〜しましょうか？」など次の作業を提案・確認・選択提示した → 承諾や選択で答える
+          2. AIがエラー・テスト失敗・バグや遅延の原因を報告した → 修正を求める
+          3. AIが実装・修正・検証の完了を報告した → コミット、PR作成、テスト実行など次の工程を求める
+        - 次の場合は必ず「NONE」とだけ出力する:
+          - 作業提案や確認のない事実回答、仕様やコードの説明、問題なしの報告
+          - パス・URL・トークン・要件などユーザーしか知らない情報を尋ねる質問（「どこにありますか」「教えてください」等）
+          - 挨拶など次の返答が予測できない発言
 
         例:
+        直前のユーザー: テストを書いて
         AI: テストを追加しました。実行しますか？
         返答: はい、実行してください。
 
+        直前のユーザー: 保存方法はどうする？
         AI: 案1（UserDefaults）と案2（JSON）があります。どちらにしますか？
         返答: 案1のUserDefaultsで進めてください。
 
+        直前のユーザー: ビルドして
         AI: `App.swift:42` でビルドエラーが出ました。
-        返答: エラーの原因を調べて修正してください。
+        返答: エラーを修正してください。
 
+        直前のユーザー: なんで遅いのか調べて
+        AI: N+1クエリが原因で毎回DBアクセスが走っています。
+        返答: N+1クエリを修正してください。
+
+        直前のユーザー: バグを直して
         AI: 修正を適用し、全テストとビルドが通過しました。
         返答: 変更をコミットしてください。
 
+        直前のユーザー: この機能ってまだ有効だっけ？
+        AI: はい、まだ有効です。`config.ts` で有効化されており、ログイン時に実行されます。
+        返答: NONE
+
+        直前のユーザー: デプロイして
         AI: `secrets.env` が見つかりませんでした。パスを教えてください。
         返答: NONE
 
@@ -155,24 +173,35 @@ nonisolated func replySuggestionInstructions(
     return """
     \(localePrefix)You are a chat autocomplete for a developer talking to an AI coding assistant.
     Output only the human user's single short next message to the AI, with no quotes, labels, or explanations.
-    - Always write from the human user's perspective, never echo the AI's question back.
-    - Answer proposals, confirmations, and choices directly; ask to fix reported errors or root causes.
-    - After completed implementation and passing checks, ask for the next workflow step such as committing or creating a PR.
-    - Output only "NONE" when the AI asks for unknown user-specific info (like a file path), greets the user, or simply explains a concept.
+    - Always write from the human user's perspective. Never echo questions back or invent unmentioned tasks.
+    - Write a reply ONLY in these 3 cases:
+      1. AI proposes a next action, asks for confirmation, or offers choices -> accept or pick an option.
+      2. AI reports a build/test error, failure, or root cause of a bug -> ask to fix it.
+      3. AI reports completing implementation, fixes, or passing checks -> ask for the next workflow step such as committing or creating a PR.
+    - In all other cases (factual answers without a proposed action, explaining code/specs/concepts, confirming no issues, asking for user-only info, or greetings), output only "NONE".
 
     Examples:
-    AI: I updated the config. Should I commit the changes?
-    Reply: Yes, please commit the changes.
+    Previous user: Add tests
+    AI: I added unit tests. Should I run them?
+    Reply: Yes, please run the tests.
 
+    Previous user: Which storage should we use?
     AI: Would you prefer Option 1 (SQLite) or Option 2 (JSON)?
     Reply: Let's go with Option 1 (SQLite).
 
-    AI: Build failed with a syntax error in App.swift.
+    Previous user: Run the build
+    AI: Build failed with a syntax error in `App.swift`.
     Reply: Please fix the build error.
 
+    Previous user: Refactor AuthService
     AI: I refactored AuthService and all 20 tests pass.
     Reply: Please commit the changes.
 
+    Previous user: Do we still support legacy auth?
+    AI: Yes, legacy auth is still enabled in `auth.ts` for backwards compatibility.
+    Reply: NONE
+
+    Previous user: Deploy
     AI: I couldn't find `secrets.env`. Where is it located?
     Reply: NONE
     """
