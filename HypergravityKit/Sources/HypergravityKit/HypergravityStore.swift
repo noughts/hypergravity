@@ -962,9 +962,7 @@ final class HypergravityStore {
         composerImages = []
 
         if let sessionId = activeSessionId, loadedSessions[sessionId]?.isRunning == true {
-            queuedPromptsBySession[sessionId, default: []].append(
-                QueuedPrompt(text: trimmed, images: imagesToSend)
-            )
+            enqueueOrDispatchPrompt(sessionId: sessionId, text: trimmed, images: imagesToSend)
             return
         }
 
@@ -980,7 +978,7 @@ final class HypergravityStore {
             }
 
             guard let sessionId,
-                  let session = self.loadedSessions[sessionId] else {
+                  self.loadedSessions[sessionId] != nil else {
                 if self.composerText.isEmpty {
                     self.composerText = trimmed
                 }
@@ -990,16 +988,33 @@ final class HypergravityStore {
                 return
             }
 
-            if session.isRunning {
-                self.queuedPromptsBySession[sessionId, default: []].append(
-                    QueuedPrompt(text: trimmed, images: imagesToSend)
-                )
-                return
-            }
-
-            self.dispatchPrompt(sessionId: sessionId, text: trimmed, images: imagesToSend)
+            self.enqueueOrDispatchPrompt(sessionId: sessionId, text: trimmed, images: imagesToSend)
         }
         _ = task
+    }
+
+    func sendPrompt(_ text: String, to sessionId: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              client != nil,
+              loadedSessions[sessionId] != nil else { return }
+        transientErrorMessage = nil
+        enqueueOrDispatchPrompt(sessionId: sessionId, text: trimmed)
+    }
+
+    private func enqueueOrDispatchPrompt(
+        sessionId: String,
+        text: String,
+        images: [ACPImageContent] = []
+    ) {
+        guard let session = loadedSessions[sessionId] else { return }
+        if session.isRunning {
+            queuedPromptsBySession[sessionId, default: []].append(
+                QueuedPrompt(text: text, images: images)
+            )
+            return
+        }
+        dispatchPrompt(sessionId: sessionId, text: text, images: images)
     }
 
     func removeQueuedPrompt(id: UUID) {

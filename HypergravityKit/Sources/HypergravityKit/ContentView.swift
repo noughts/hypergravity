@@ -153,6 +153,13 @@ struct ContentView: View {
                                             fallbackBranch: session.gitBranch
                                         )
                                     }
+                                },
+                                canSendPrompt: store.isConnected,
+                                onCreateAndMergePullRequest: {
+                                    store.sendPrompt(
+                                        String(localized: "Create a PR and merge it."),
+                                        to: session.sessionId
+                                    )
                                 }
                             ) { configId, value in
                                 store.setConfigOption(configId: configId, value: value)

@@ -1526,6 +1526,23 @@
         }
       }
     },
+    "Create a PR and merge it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create a PR and merge it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PRを作成してマージしてください。"
+          }
+        }
+      }
+    },
     "Create an isolated Git worktree for this session" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1539,6 +1556,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このセッション用に独立した Git ワークツリーを作成"
+          }
+        }
+      }
+    },
+    "Create PR & Merge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create PR & Merge"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PRを作成してマージ"
           }
         }
       }

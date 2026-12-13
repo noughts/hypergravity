@@ -7,6 +7,8 @@ struct SessionRailView: View {
     let skipPermissionPrompts: Bool
     var pullRequest: GitHubPullRequest? = nil
     var onRefreshPullRequest: () -> Void = {}
+    var canSendPrompt: Bool = true
+    var onCreateAndMergePullRequest: () -> Void = {}
     var previewChanges: SessionChangesSummary? = nil
     var previewCost: SessionCostSummary? = nil
     var previewContextBreakdown: SessionContextBreakdown? = nil
@@ -179,7 +181,9 @@ struct SessionRailView: View {
                 SessionChangesSection(
                     summary: displayedChanges,
                     cwd: session.cwd,
-                    onRefresh: { changesRefreshTrigger += 1 }
+                    canSendPrompt: canSendPrompt,
+                    onRefresh: { changesRefreshTrigger += 1 },
+                    onCreateAndMergePullRequest: onCreateAndMergePullRequest
                 )
 
                 Divider()
@@ -1278,7 +1282,9 @@ private struct SessionPerformanceSection: View {
 private struct SessionChangesSection: View {
     let summary: SessionChangesSummary
     let cwd: String
+    let canSendPrompt: Bool
     let onRefresh: () -> Void
+    let onCreateAndMergePullRequest: () -> Void
 
     @State private var isExpanded = false
 
@@ -1364,6 +1370,14 @@ private struct SessionChangesSection: View {
                     .padding(.top, 2)
                 }
             }
+
+            Button(action: onCreateAndMergePullRequest) {
+                Label("Create PR & Merge", systemImage: "arrow.triangle.merge")
+                    .font(.body)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(!canSendPrompt)
         }
         .contextMenu {
             Button("Refresh") {
