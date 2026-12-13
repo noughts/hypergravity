@@ -2366,11 +2366,30 @@ private nonisolated func splitMarkdownTableCells(_ line: String) -> [String] {
 
         if codeFenceTicks == 0 && ch == "\\" {
             let nextIdx = content.index(after: idx)
-            if nextIdx < content.endIndex && content[nextIdx] == "|" {
-                current.append("|")
-                idx = content.index(after: nextIdx)
-                continue
+            if nextIdx < content.endIndex {
+                let nextCh = content[nextIdx]
+                if nextCh == "|" {
+                    current.append("|")
+                    idx = content.index(after: nextIdx)
+                    continue
+                }
+                if nextCh == "\\" || nextCh == "<" {
+                    current.append(ch)
+                    current.append(nextCh)
+                    idx = content.index(after: nextIdx)
+                    continue
+                }
             }
+        }
+
+        if codeFenceTicks == 0, ch == "<",
+           let match = content[idx...].prefixMatch(of: #/(?i)<br[ \t]*(?:/[ \t]*)?>[ \t]*/#) {
+            while current.last == " " || current.last == "\t" {
+                current.removeLast()
+            }
+            current.append("\n")
+            idx = match.range.upperBound
+            continue
         }
 
         if codeFenceTicks == 0 && ch == "|" {
@@ -3692,13 +3711,14 @@ private struct ToolCallImageThumbnailsPreview: View {
                 | B. シンプルに一律 100 pt | 一律 100 pt | 2回で Lv 3、5回で Lv 4。1日の上限 (50回) まで回ると 5,000 pt | ルールが最も分かりやすい。ただし6時間おきの再チェックインで自宅でも稼げてしまう |
                 | C. 控えめに一律 50 pt | 一律 50 pt | 初回1回で Lv 2、4回で Lv 3、10回で初回レポート1本分 | My Land コインのインフレを最も抑えられる。「現地に行ったご褒美」としてちょうどよい |
                 | D. インラインコード付き | `100 pt` / `30 pt` | `checkIn()` を初回実行すると `Lv 1→2` になり、さらに新規5スポット回ると `500 pt` に到達する | `MarkdownTableView` の `InlineMarkdownText` が折り返されても省略されないことの確認 |
+                | E. セル内改行 (`<br>`) | 多い (新宿で約 48 回)<br>・ `theaters/{areaId}.json`：1 回<br/>・ `common.json`：1 回 | 少ない (実質 1〜2 回)<br>・ `movie/{id}.json`<br />・ `common.json` | コード内の `<br>` は変換されない |
                 """,
                 timestamp: Date()
             )
         }
         .padding(20)
     }
-    .frame(width: 560, height: 680)
+    .frame(width: 680, height: 820)
     .preferredColorScheme(.dark)
 }
 #Preview("Markdown Code Block Copy") {
