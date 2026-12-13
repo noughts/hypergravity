@@ -101,12 +101,6 @@ struct ContentView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle(windowTitle)
                 .toolbar {
-                    if store.isLoadingSession {
-                        ToolbarItem(placement: .automatic) {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                    }
                     if let summary = activeSessionSummary {
                         ToolbarItem(placement: .primaryAction) {
                             Button {
@@ -260,15 +254,20 @@ struct ContentView: View {
                 ProgressView("Starting Antigravity CLI...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let session = store.activeSession {
-                TimelineScrollView(
-                    session: session,
-                    groupToolCalls: store.groupToolCalls,
-                    thoughtTranslationStrategy: store.thoughtTranslationStrategy
-                )
-                .id(session.sessionId)
-                .environment(\.openSession, OpenSessionAction(owner: store) { sessionId in
-                    Task { await store.selectSession(id: sessionId) }
-                })
+                if store.isLoadingSession {
+                    ProgressView("Loading session...")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    TimelineScrollView(
+                        session: session,
+                        groupToolCalls: store.groupToolCalls,
+                        thoughtTranslationStrategy: store.thoughtTranslationStrategy
+                    )
+                    .id(session.sessionId)
+                    .environment(\.openSession, OpenSessionAction(owner: store) { sessionId in
+                        Task { await store.selectSession(id: sessionId) }
+                    })
+                }
                 if !session.pendingPermissions.isEmpty || !session.pendingElicitations.isEmpty {
                     VStack(spacing: 8) {
                         ForEach(session.pendingPermissions) { request in
@@ -360,138 +359,152 @@ func abbreviateHomePath(_ path: String) -> String {
     return path
 }
 
-#Preview("Main Window with Session Rail") {
+#if DEBUG
+private func makePreviewStore(
+    session: SessionState,
+    isLoading: Bool = false
+) -> HypergravityStore {
     let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
     let store = HypergravityStore(userDefaults: defaults)
-    let sessionId = "0294816f-9d90-4ded-bc6b-f09088871e1c"
-    let cwd = "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f"
-
     store.connectionState = .ready(
         serverName: "Antigravity ACP Server",
-        serverVersion: "1.5.26",
+        serverVersion: "1.5.30",
         promptCapabilities: ACPPromptCapabilities(image: true)
     )
     store.sessions = [
         ACPSessionSummary(
+            sessionId: session.sessionId,
+            cwd: session.cwd,
+            title: session.title,
+            updatedAt: session.updatedAt
+        )
+    ]
+    store.loadedSessions[session.sessionId] = session
+    if isLoading {
+        store.loadingSessionIds.insert(session.sessionId)
+    }
+    store.activeSessionId = session.sessionId
+    return store
+}
+#endif
+
+#Preview("Main Window with Session Rail") {
+    let sessionId = "0294816f-9d90-4ded-bc6b-f09088871e1c"
+    let cwd = "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f"
+    let store = makePreviewStore(
+        session: SessionState(
             sessionId: sessionId,
             cwd: cwd,
             title: "Add Session Rail",
-            updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120))
-        )
-    ]
-    store.loadedSessions[sessionId] = SessionState(
-        sessionId: sessionId,
-        cwd: cwd,
-        title: "Add Session Rail",
-        updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120)),
-        timeline: [
-            .userMessage(id: "u1", text: "Add a session rail on the right side showing context usage and changed line counts."),
-            .toolCall(
-                ToolCallState(
-                    toolCallId: "t1",
-                    name: "edit_file",
-                    title: "Edit ContentView.swift",
-                    kind: "edit",
-                    status: .completed,
-                    locations: ["\(cwd)/HypergravityKit/Sources/HypergravityKit/ContentView.swift"],
-                    diffs: [
-                        ACPFileDiff(
-                            path: "\(cwd)/HypergravityKit/Sources/HypergravityKit/ContentView.swift",
-                            oldText: "a\nb\nc\nd\ne\n",
-                            newText: "a\nB\nc\nD\nE\nF\n"
-                        )
-                    ],
-                    outputText: nil
+            updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120)),
+            timeline: [
+                .userMessage(id: "u1", text: "Add a session rail on the right side showing context usage and changed line counts."),
+                .toolCall(
+                    ToolCallState(
+                        toolCallId: "t1",
+                        name: "edit_file",
+                        title: "Edit ContentView.swift",
+                        kind: "edit",
+                        status: .completed,
+                        locations: ["\(cwd)/HypergravityKit/Sources/HypergravityKit/ContentView.swift"],
+                        diffs: [
+                            ACPFileDiff(
+                                path: "\(cwd)/HypergravityKit/Sources/HypergravityKit/ContentView.swift",
+                                oldText: "a\nb\nc\nd\ne\n",
+                                newText: "a\nB\nc\nD\nE\nF\n"
+                            )
+                        ],
+                        outputText: nil
+                    )
+                ),
+                .agentMessage(id: "a1", text: "Added the ACP-compliant session rail inspector to the right side of the window.")
+            ],
+            configOptions: [
+                ACPConfigOption(
+                    id: "model",
+                    name: "Model",
+                    category: "model",
+                    type: "select",
+                    currentValue: "gemini-3-pro",
+                    options: [
+                        ACPConfigChoice(value: "gemini-3-pro", name: "Gemini 3 Pro", description: nil)
+                    ]
                 )
-            ),
-            .agentMessage(id: "a1", text: "Added the ACP-compliant session rail inspector to the right side of the window.")
-        ],
-        configOptions: [
-            ACPConfigOption(
-                id: "model",
-                name: "Model",
-                category: "model",
-                type: "select",
-                currentValue: "gemini-3-pro",
-                options: [
-                    ACPConfigChoice(value: "gemini-3-pro", name: "Gemini 3 Pro", description: nil)
-                ]
-            )
-        ],
-        availableCommands: [
-            ACPSlashCommand(name: "compact", description: "Compact conversation history")
-        ],
-        usage: ACPUsage(used: 168_000, size: 1_048_576),
-        gitBranch: "hypergravity/brisk-summit-ab5f",
-        isWorktree: true
+            ],
+            availableCommands: [
+                ACPSlashCommand(name: "compact", description: "Compact conversation history")
+            ],
+            usage: ACPUsage(used: 168_000, size: 1_048_576),
+            gitBranch: "hypergravity/brisk-summit-ab5f",
+            isWorktree: true
+        )
     )
-    store.activeSessionId = sessionId
 
-    return ContentView(store: store)
+    ContentView(store: store)
         .font(.title2)
         .frame(width: 1200, height: 740)
 }
 
 #Preview("Narrow Window with Session Rail") {
-    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
-    let store = HypergravityStore(userDefaults: defaults)
     let sessionId = "0294816f-9d90-4ded-bc6b-f09088871e1c"
     let cwd = "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f"
-
-    store.connectionState = .ready(
-        serverName: "Antigravity ACP Server",
-        serverVersion: "1.5.26",
-        promptCapabilities: ACPPromptCapabilities(image: true)
-    )
-    store.sessions = [
-        ACPSessionSummary(
+    let store = makePreviewStore(
+        session: SessionState(
             sessionId: sessionId,
             cwd: cwd,
             title: "Add Session Rail",
-            updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120))
+            updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120)),
+            timeline: [
+                .userMessage(id: "u1", text: "Add a session rail on the right side showing context usage and changed line counts."),
+                .agentMessage(id: "a1", text: "Added the ACP-compliant session rail to the right side of the window.")
+            ],
+            configOptions: [
+                ACPConfigOption(
+                    id: "model",
+                    name: "Model",
+                    category: "model",
+                    type: "select",
+                    currentValue: "gemini-3-pro",
+                    options: [
+                        ACPConfigChoice(value: "gemini-3-pro", name: "Gemini 3 Pro", description: nil)
+                    ]
+                ),
+                ACPConfigOption(
+                    id: "thought_level",
+                    name: "Thinking Level",
+                    category: "thought_level",
+                    type: "select",
+                    currentValue: "medium",
+                    options: [
+                        ACPConfigChoice(value: "medium", name: "Medium", description: nil)
+                    ]
+                )
+            ],
+            availableCommands: [
+                ACPSlashCommand(name: "compact", description: "Compact conversation history")
+            ],
+            usage: ACPUsage(used: 168_000, size: 1_048_576),
+            gitBranch: "hypergravity/brisk-summit-ab5f",
+            isWorktree: true
         )
-    ]
-    store.loadedSessions[sessionId] = SessionState(
-        sessionId: sessionId,
-        cwd: cwd,
-        title: "Add Session Rail",
-        updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120)),
-        timeline: [
-            .userMessage(id: "u1", text: "Add a session rail on the right side showing context usage and changed line counts."),
-            .agentMessage(id: "a1", text: "Added the ACP-compliant session rail to the right side of the window.")
-        ],
-        configOptions: [
-            ACPConfigOption(
-                id: "model",
-                name: "Model",
-                category: "model",
-                type: "select",
-                currentValue: "gemini-3-pro",
-                options: [
-                    ACPConfigChoice(value: "gemini-3-pro", name: "Gemini 3 Pro", description: nil)
-                ]
-            ),
-            ACPConfigOption(
-                id: "thought_level",
-                name: "Thinking Level",
-                category: "thought_level",
-                type: "select",
-                currentValue: "medium",
-                options: [
-                    ACPConfigChoice(value: "medium", name: "Medium", description: nil)
-                ]
-            )
-        ],
-        availableCommands: [
-            ACPSlashCommand(name: "compact", description: "Compact conversation history")
-        ],
-        usage: ACPUsage(used: 168_000, size: 1_048_576),
-        gitBranch: "hypergravity/brisk-summit-ab5f",
-        isWorktree: true
     )
-    store.activeSessionId = sessionId
 
-    return ContentView(store: store)
+    ContentView(store: store)
         .font(.title2)
         .frame(width: 760, height: 740)
+}
+
+#Preview("Loading Session") {
+    let store = makePreviewStore(
+        session: SessionState(
+            sessionId: "loading-session-preview",
+            cwd: "/Users/noughts/.hypergravity/worktrees/kandinsky-video-sr/fern-pebble-7215",
+            title: "Apple Silicon MLX Video Super Resolution Optimization",
+            updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-10800))
+        ),
+        isLoading: true
+    )
+
+    ContentView(store: store)
+        .frame(width: 1200, height: 740)
 }
