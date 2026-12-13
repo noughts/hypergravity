@@ -181,6 +181,7 @@ struct SessionRailView: View {
                 SessionChangesSection(
                     summary: displayedChanges,
                     cwd: session.cwd,
+                    isRunning: session.isRunning,
                     canSendPrompt: canSendPrompt,
                     onRefresh: { changesRefreshTrigger += 1 },
                     onCreateAndMergePullRequest: onCreateAndMergePullRequest
@@ -1282,6 +1283,7 @@ private struct SessionPerformanceSection: View {
 private struct SessionChangesSection: View {
     let summary: SessionChangesSummary
     let cwd: String
+    let isRunning: Bool
     let canSendPrompt: Bool
     let onRefresh: () -> Void
     let onCreateAndMergePullRequest: () -> Void
@@ -1370,13 +1372,15 @@ private struct SessionChangesSection: View {
                     .padding(.top, 2)
                 }
 
-                Button(action: onCreateAndMergePullRequest) {
-                    Label("Create PR & Merge", systemImage: "arrow.triangle.merge")
-                        .font(.body)
-                        .frame(maxWidth: .infinity)
+                if !isRunning {
+                    Button(action: onCreateAndMergePullRequest) {
+                        Label("Create PR & Merge", systemImage: "arrow.triangle.merge")
+                            .font(.body)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!canSendPrompt)
                 }
-                .buttonStyle(.bordered)
-                .disabled(!canSendPrompt)
             }
         }
         .contextMenu {
@@ -2524,4 +2528,41 @@ private func backgroundTaskKindBadge(
         task: sampleTask,
         previewSnapshot: sampleSnapshot
     )
+}
+
+#Preview("Changes Section States") {
+    let changes = SessionChangesSummary(files: [
+        FileChangeSummary(path: "/repo/Sources/SessionRailView.swift", addedLines: 115, removedLines: 2, isNewFile: false)
+    ])
+    VStack(alignment: .leading, spacing: 16) {
+        SessionChangesSection(
+            summary: changes,
+            cwd: "/repo",
+            isRunning: false,
+            canSendPrompt: true,
+            onRefresh: {},
+            onCreateAndMergePullRequest: {}
+        )
+        Divider()
+        SessionChangesSection(
+            summary: changes,
+            cwd: "/repo",
+            isRunning: true,
+            canSendPrompt: true,
+            onRefresh: {},
+            onCreateAndMergePullRequest: {}
+        )
+        Divider()
+        SessionChangesSection(
+            summary: SessionChangesSummary(files: []),
+            cwd: "/repo",
+            isRunning: false,
+            canSendPrompt: true,
+            onRefresh: {},
+            onCreateAndMergePullRequest: {}
+        )
+    }
+    .padding(16)
+    .font(.title3)
+    .frame(width: 280)
 }
