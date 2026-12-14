@@ -74,6 +74,9 @@ final class HypergravityStore {
     var useWorktreeForNewSession: Bool {
         didSet {
             userDefaults.set(useWorktreeForNewSession, forKey: "Hypergravity.useWorktreeForNewSession")
+            if useWorktreeForNewSession && !oldValue {
+                prefetchSelectedWorktreeRemote()
+            }
         }
     }
     var groupToolCalls: Bool {
@@ -146,9 +149,24 @@ final class HypergravityStore {
             }
         }
     }
+    private struct SelectedWorkspaceGitSnapshot {
+        let path: String
+        let info: GitWorkspaceInspection
+        var branches: GitWorktreeBaseBranches
+    }
+
     var queuedPromptsBySession: [String: [QueuedPrompt]] = [:]
-    var selectedWorkspaceGitInfo: GitWorkspaceInspection = .notGit
-    var selectedWorkspaceBranches: GitWorktreeBaseBranches = .empty
+    private var selectedWorkspaceGitSnapshot: SelectedWorkspaceGitSnapshot?
+    var selectedWorkspaceGitInfo: GitWorkspaceInspection {
+        selectedWorkspaceGitSnapshot?.path == selectedWorkspacePath
+            ? (selectedWorkspaceGitSnapshot?.info ?? .notGit)
+            : .notGit
+    }
+    var selectedWorkspaceBranches: GitWorktreeBaseBranches {
+        selectedWorkspaceGitSnapshot?.path == selectedWorkspacePath
+            ? (selectedWorkspaceGitSnapshot?.branches ?? .empty)
+            : .empty
+    }
     var selectedWorktreeBaseRef: String? {
         didSet {
             guard selectedWorktreeBaseRef != oldValue,
@@ -156,6 +174,7 @@ final class HypergravityStore {
                   let repoRoot = selectedWorkspaceGitInfo.canonicalRepositoryRoot
             else { return }
             saveWorktreeBaseRef(refName, for: repoRoot)
+            prefetchSelectedWorktreeRemote()
         }
     }
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
@@ -175,6 +194,8 @@ final class HypergravityStore {
     /// 最新のプロンプト世代だけが完了処理・`isRunning = false`・次キュー送信を行うように識別する。
     private var activePromptTokens: [String: UUID] = [:]
     private var workspaceInspectionTask: Task<Void, Never>?
+    private var remotePrefetchTask: Task<Void, Never>?
+    private let remotePrefetcher = GitRemotePrefetcher()
     private var modelConfigOptionsTask: Task<Void, Never>?
     private var sessionsRefreshTask: Task<Void, Never>?
     private var terminationObserver: NSObjectProtocol?
@@ -547,8 +568,6 @@ final class HypergravityStore {
         eventFlushTask?.cancel()
         eventFlushTask = nil
         pendingEventBuffer.withLock { $0.removeAll() }
-        workspaceInspectionTask?.cancel()
-        workspaceInspectionTask = nil
         modelConfigOptionsTask?.cancel()
         modelConfigOptionsTask = nil
         sessionsRefreshTask?.cancel()
@@ -671,8 +690,8 @@ final class HypergravityStore {
         let didChangeWorkspace = normalized != selectedWorkspacePath
         selectedWorkspacePath = normalized
         if didChangeWorkspace {
+            selectedWorkspaceGitSnapshot = nil
             selectedWorktreeBaseRef = nil
-            selectedWorkspaceBranches = .empty
         }
         if persist, didChangeWorkspace || userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") != normalized {
             userDefaults.set(normalized, forKey: "Hypergravity.selectedWorkspacePath")
@@ -707,12 +726,28 @@ final class HypergravityStore {
             let gitBranch: String?
             let isWorktree: Bool
 
-            let baseInspection = await inspectGitWorkspace(at: baseCwd)
+            let normalizedBaseCwd = normalizeWorkspacePath(baseCwd)
+            if cwd == nil && normalizedBaseCwd == selectedWorkspacePath && selectedWorkspaceGitSnapshot?.path != normalizedBaseCwd {
+                await workspaceInspectionTask?.value
+            }
+            let cachedSnapshot = (cwd == nil && selectedWorkspaceGitSnapshot?.path == normalizedBaseCwd)
+                ? selectedWorkspaceGitSnapshot
+                : nil
+            let baseInspection: GitWorkspaceInspection
+            if let cachedSnapshot {
+                baseInspection = cachedSnapshot.info
+            } else {
+                baseInspection = await inspectGitWorkspace(at: baseCwd)
+            }
+
             if cwd == nil && useWorktreeForNewSession && baseInspection.isGitRepository {
+                let effectiveBaseRef = selectedWorktreeBaseRefSnapshot
+                    ?? cachedSnapshot?.branches.defaultBranch?.refName
                 let worktree = try await createGitWorktree(
                     for: baseCwd,
-                    baseRef: selectedWorktreeBaseRefSnapshot,
-                    inspection: baseInspection
+                    baseRef: effectiveBaseRef,
+                    inspection: baseInspection,
+                    remotePrefetcher: remotePrefetcher
                 )
                 targetCwd = worktree.worktreePath
                 gitBranch = worktree.branchName
@@ -770,7 +805,7 @@ final class HypergravityStore {
                 loadedSessions: loadedSessions,
                 deletedIds: deletedSessionIds
             ).sessions
-            await refreshSessions()
+            Task { await refreshSessions() }
             return created.sessionId
         } catch {
             transientErrorMessage = error.localizedDescription
@@ -1678,13 +1713,43 @@ final class HypergravityStore {
                 branches = .empty
             }
             guard !Task.isCancelled, let self, self.selectedWorkspacePath == targetPath else { return }
-            self.selectedWorkspaceGitInfo = info
-            self.selectedWorkspaceBranches = branches
+            self.selectedWorkspaceGitSnapshot = SelectedWorkspaceGitSnapshot(
+                path: targetPath,
+                info: info,
+                branches: branches
+            )
             let savedRef = repoRoot.flatMap { self.savedWorktreeBaseRef(for: $0) }
             self.selectedWorktreeBaseRef = resolveSelectedWorktreeBaseRef(
                 saved: savedRef,
                 availableBranches: branches
             )
+            self.prefetchSelectedWorktreeRemote()
+        }
+    }
+
+    private func prefetchSelectedWorktreeRemote() {
+        guard useWorktreeForNewSession,
+              let repoRoot = selectedWorkspaceGitInfo.canonicalRepositoryRoot,
+              let baseRef = selectedWorktreeBaseRef ?? selectedWorkspaceBranches.defaultBranch?.refName,
+              let remoteName = remoteNameForRef(baseRef) else {
+            return
+        }
+        let targetPath = selectedWorkspacePath
+        remotePrefetchTask?.cancel()
+        remotePrefetchTask = Task { [weak self] in
+            guard let self else { return }
+            let didFetch = await self.remotePrefetcher.prefetch(
+                repositoryRoot: repoRoot,
+                remoteName: remoteName
+            )
+            guard didFetch, !Task.isCancelled, self.selectedWorkspacePath == targetPath else { return }
+            let updatedBranches = await listGitWorktreeBaseBranches(in: repoRoot)
+            guard !Task.isCancelled,
+                  var snapshot = self.selectedWorkspaceGitSnapshot,
+                  snapshot.path == targetPath,
+                  snapshot.branches != updatedBranches else { return }
+            snapshot.branches = updatedBranches
+            self.selectedWorkspaceGitSnapshot = snapshot
         }
     }
 

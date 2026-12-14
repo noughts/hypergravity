@@ -976,6 +976,86 @@ struct GitWorktreeTests {
         #expect(resolveLinkedWorktreeMainRepositoryRoot(at: tempRoot.appendingPathComponent("missing").path) == nil)
     }
 
+    @Test func isGitRemoteFetchFreshRespectsTTLBoundary() {
+        let base = ContinuousClock().now
+        let ttl: Duration = .seconds(30)
+
+        #expect(isGitRemoteFetchFresh(lastSucceededAt: nil, now: base, freshDuration: ttl) == false)
+        #expect(isGitRemoteFetchFresh(lastSucceededAt: base, now: base.advanced(by: .seconds(0)), freshDuration: ttl) == true)
+        #expect(isGitRemoteFetchFresh(lastSucceededAt: base, now: base.advanced(by: .seconds(29)), freshDuration: ttl) == true)
+        #expect(isGitRemoteFetchFresh(lastSucceededAt: base, now: base.advanced(by: .seconds(30)), freshDuration: ttl) == false)
+        #expect(isGitRemoteFetchFresh(lastSucceededAt: base, now: base.advanced(by: .seconds(45)), freshDuration: ttl) == false)
+    }
+
+    @Test func gitRemotePrefetcherSkipsRedundantFetchAndFallsBackOnFailure() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-prefetch-\(UUID().uuidString)", isDirectory: true)
+        let originBareDir = tempRoot.appendingPathComponent("origin.git", isDirectory: true)
+        let upstreamCloneDir = tempRoot.appendingPathComponent("upstream", isDirectory: true)
+        let localCloneDir = tempRoot.appendingPathComponent("local", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        try runTestGit(["init", "--bare", "--initial-branch=main", originBareDir.path], in: tempRoot)
+        try runTestGit(["clone", originBareDir.path, upstreamCloneDir.path], in: tempRoot)
+        try runTestGit(["config", "user.email", "test@example.com"], in: upstreamCloneDir)
+        try runTestGit(["config", "user.name", "Test User"], in: upstreamCloneDir)
+        try Data("v1\n".utf8).write(to: upstreamCloneDir.appendingPathComponent("file.txt"))
+        try runTestGit(["add", "file.txt"], in: upstreamCloneDir)
+        try runTestGit(["commit", "-m", "v1"], in: upstreamCloneDir)
+        try runTestGit(["push", "-u", "origin", "main"], in: upstreamCloneDir)
+
+        try runTestGit(["clone", originBareDir.path, localCloneDir.path], in: tempRoot)
+
+        // Advance origin/main remotely
+        try Data("v2\n".utf8).write(to: upstreamCloneDir.appendingPathComponent("file.txt"))
+        try runTestGit(["add", "file.txt"], in: upstreamCloneDir)
+        try runTestGit(["commit", "-m", "v2"], in: upstreamCloneDir)
+        try runTestGit(["push", "origin", "main"], in: upstreamCloneDir)
+
+        let prefetcher = GitRemotePrefetcher()
+        let prefetched = await prefetcher.prefetch(repositoryRoot: localCloneDir.path, remoteName: "origin")
+        #expect(prefetched == true)
+        // Fresh hit returns false without re-fetching
+        let freshHit = await prefetcher.prefetch(repositoryRoot: localCloneDir.path, remoteName: "origin")
+        #expect(freshHit == false)
+
+        // Break origin URL after prefetch; createGitWorktree should skip redundant fetch and still use v2
+        try runTestGit(["remote", "set-url", "origin", "/nonexistent/origin.git"], in: localCloneDir)
+        let worktree = try await createGitWorktree(
+            for: localCloneDir.path,
+            baseDirectory: worktreesBase.path,
+            remotePrefetcher: prefetcher
+        )
+        let content = try String(
+            contentsOf: URL(fileURLWithPath: worktree.worktreePath).appendingPathComponent("file.txt"),
+            encoding: .utf8
+        )
+        #expect(content == "v2\n")
+        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: worktreesBase.path)
+
+        // With a fresh prefetcher against broken origin, prefetch fails quietly and createGitWorktree surfaces the fetch error
+        let failingPrefetcher = GitRemotePrefetcher()
+        let failedPrefetch = await failingPrefetcher.prefetch(repositoryRoot: localCloneDir.path, remoteName: "origin")
+        #expect(failedPrefetch == false)
+
+        do {
+            _ = try await createGitWorktree(
+                for: localCloneDir.path,
+                baseDirectory: worktreesBase.path,
+                remotePrefetcher: failingPrefetcher
+            )
+            Issue.record("Expected createGitWorktree to fall back to git fetch and throw")
+        } catch let error as GitWorktreeError {
+            guard case .gitCommandFailed(let args, _, _) = error else {
+                Issue.record("Unexpected GitWorktreeError: \(error)")
+                return
+            }
+            #expect(args == ["fetch", "origin"])
+        }
+    }
+
     private func runTestGit(_ args: [String], in dir: URL) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
