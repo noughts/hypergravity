@@ -124,4 +124,61 @@ struct SessionContextBreakdownTests {
         )
         #expect(fullResult?.totalUsedTokens == 15_500)
     }
+
+    @Test func loadSessionContextBreakdownIfChangedSkipsWhenStampUnchangedAndReloadsOnChange() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-context-stamp-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let sessionId = "stamp-session"
+        let logsDir = tempRoot
+            .appendingPathComponent(sessionId, isDirectory: true)
+            .appendingPathComponent(".system_generated", isDirectory: true)
+            .appendingPathComponent("logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+
+        let transcriptURL = logsDir.appendingPathComponent("transcript_full.jsonl")
+        let initial = #"{"step_index":0,"type":"USER_INPUT","content":"Hello"}"# + "\n"
+            + #"{"step_index":1,"type":"PLANNER_RESPONSE","input_tokens":10000,"cache_read_tokens":0,"output_tokens":200,"content":"Reply"}"#
+        try initial.write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let usage1 = ACPUsage(used: 10_200, size: 1_000_000)
+        let first = loadSessionContextBreakdownIfChanged(
+            sessionId: sessionId,
+            reportedUsage: usage1,
+            previousStamp: nil,
+            brainDirectoryURL: tempRoot
+        )
+        #expect(first?.breakdown?.totalUsedTokens == 10_200)
+
+        let unchanged = loadSessionContextBreakdownIfChanged(
+            sessionId: sessionId,
+            reportedUsage: usage1,
+            previousStamp: first?.stamp,
+            brainDirectoryURL: tempRoot
+        )
+        #expect(unchanged == nil)
+
+        let usage2 = ACPUsage(used: 12_000, size: 1_000_000)
+        let usageChanged = loadSessionContextBreakdownIfChanged(
+            sessionId: sessionId,
+            reportedUsage: usage2,
+            previousStamp: first?.stamp,
+            brainDirectoryURL: tempRoot
+        )
+        #expect(usageChanged?.breakdown?.totalUsedTokens == 12_000)
+
+        let grown = initial + "\n"
+            + #"{"step_index":2,"type":"USER_INPUT","content":"Follow up"}"# + "\n"
+            + #"{"step_index":3,"type":"PLANNER_RESPONSE","input_tokens":18000,"cache_read_tokens":0,"output_tokens":300,"content":"Second reply"}"#
+        try grown.write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let fileChanged = loadSessionContextBreakdownIfChanged(
+            sessionId: sessionId,
+            reportedUsage: nil,
+            previousStamp: usageChanged?.stamp,
+            brainDirectoryURL: tempRoot
+        )
+        #expect(fileChanged?.breakdown?.totalUsedTokens == 18_300)
+    }
 }

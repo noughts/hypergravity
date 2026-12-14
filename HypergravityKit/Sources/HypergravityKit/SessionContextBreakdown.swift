@@ -266,13 +266,33 @@ nonisolated func agyTranscriptFullFileURL(
         .appendingPathComponent("transcript_full.jsonl", isDirectory: false)
 }
 
-/// 副作用: 指定セッションの `transcript_full.jsonl`（無ければ `transcript.jsonl`）を読み込み、
-/// コンテキスト使用量のカテゴリ別概算内訳を返す。
-nonisolated func loadSessionContextBreakdown(
+nonisolated struct SessionContextBreakdownFileStamp: Equatable, Sendable {
+    let modificationDate: Date?
+    let fileSize: Int64?
+}
+
+nonisolated struct SessionContextBreakdownPollStamp: Equatable, Sendable {
+    let sourcePath: String?
+    let fileStamp: SessionContextBreakdownFileStamp
+    let reportedUsage: ACPUsage?
+}
+
+private nonisolated func contextBreakdownFileStamp(at url: URL) -> SessionContextBreakdownFileStamp {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+    return SessionContextBreakdownFileStamp(
+        modificationDate: attributes?[.modificationDate] as? Date,
+        fileSize: (attributes?[.size] as? NSNumber)?.int64Value
+    )
+}
+
+/// `transcript_full.jsonl` / `transcript.jsonl` の更新スタンプを確認し、変化があれば再計算して返す（副作用: ファイル I/O）。
+/// 変化がない場合は `nil`（更新不要）を返す。
+nonisolated func loadSessionContextBreakdownIfChanged(
     sessionId: String,
     reportedUsage: ACPUsage?,
+    previousStamp: SessionContextBreakdownPollStamp?,
     brainDirectoryURL: URL = defaultAgyBrainDirectoryURL()
-) -> SessionContextBreakdown? {
+) -> (breakdown: SessionContextBreakdown?, stamp: SessionContextBreakdownPollStamp)? {
     let trimmedId = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedId.isEmpty else { return nil }
 
@@ -280,19 +300,59 @@ nonisolated func loadSessionContextBreakdown(
         sessionId: trimmedId,
         brainDirectoryURL: brainDirectoryURL
     )
-    let compactURL = agyTranscriptFileURL(
-        sessionId: trimmedId,
-        brainDirectoryURL: brainDirectoryURL
-    )
+    let fullStamp = contextBreakdownFileStamp(at: fullURL)
 
-    let text: String
-    if let fullText = try? String(contentsOf: fullURL, encoding: .utf8) {
-        text = fullText
-    } else if let compactText = try? String(contentsOf: compactURL, encoding: .utf8) {
-        text = compactText
+    let targetURL: URL?
+    let activeStamp: SessionContextBreakdownFileStamp
+    if fullStamp.modificationDate != nil {
+        targetURL = fullURL
+        activeStamp = fullStamp
     } else {
+        let compactURL = agyTranscriptFileURL(
+            sessionId: trimmedId,
+            brainDirectoryURL: brainDirectoryURL
+        )
+        let compactStamp = contextBreakdownFileStamp(at: compactURL)
+        if compactStamp.modificationDate != nil {
+            targetURL = compactURL
+            activeStamp = compactStamp
+        } else {
+            targetURL = nil
+            activeStamp = compactStamp
+        }
+    }
+
+    let stamp = SessionContextBreakdownPollStamp(
+        sourcePath: targetURL?.path,
+        fileStamp: activeStamp,
+        reportedUsage: reportedUsage
+    )
+    if let previousStamp, previousStamp == stamp {
         return nil
     }
 
-    return parseSessionContextBreakdown(from: text, reportedUsage: reportedUsage)
+    guard let targetURL,
+          let text = try? String(contentsOf: targetURL, encoding: .utf8) else {
+        return (breakdown: nil, stamp: stamp)
+    }
+
+    return (
+        breakdown: parseSessionContextBreakdown(from: text, reportedUsage: reportedUsage),
+        stamp: stamp
+    )
+}
+
+/// 副作用: 指定セッションの `transcript_full.jsonl`（無ければ `transcript.jsonl`）を読み込み、
+/// コンテキスト使用量のカテゴリ別概算内訳を返す。
+nonisolated func loadSessionContextBreakdown(
+    sessionId: String,
+    reportedUsage: ACPUsage?,
+    brainDirectoryURL: URL = defaultAgyBrainDirectoryURL()
+) -> SessionContextBreakdown? {
+    loadSessionContextBreakdownIfChanged(
+        sessionId: sessionId,
+        reportedUsage: reportedUsage,
+        previousStamp: nil,
+        brainDirectoryURL: brainDirectoryURL
+    )?.breakdown
 }
