@@ -18,7 +18,6 @@ struct ContentView: View {
     @State private var isComposerFocused = false
     @State private var selectedUtilityPage: SidebarUtilityPage?
     @State private var prRefreshTrigger = 0
-    @State private var thoughtTranslation = ThoughtTranslationCoordinator()
     @State private var inspectorTab: SessionInspectorTab = .info
     @State private var terminalManager = SessionTerminalManager()
 
@@ -216,9 +215,9 @@ struct ContentView: View {
             prRefreshTrigger += 1
             Task { await store.refreshQuotaUsage() }
         }
-        .environment(\.thoughtTranslationCoordinator, thoughtTranslation)
+        .environment(\.thoughtTranslationCoordinator, store.thoughtTranslation)
         .environment(\.sessionTerminalManager, terminalManager)
-        .background(ThoughtTranslationHostView(coordinator: thoughtTranslation))
+        .background(ThoughtTranslationHostView(coordinator: store.thoughtTranslation))
         .onAppear {
             terminalManager.onRunRequest = { command in
                 guard let session = store.activeSession else { return }

@@ -182,6 +182,7 @@ final class HypergravityStore {
     var composerDrafts: [ComposerDraftKey: ComposerDraft] = [:]
     var transientErrorMessage: String?
     var isCreatingSession: Bool = false
+    let thoughtTranslation = ThoughtTranslationCoordinator()
 
     private let userDefaults: UserDefaults
     private var client: ACPProcessClient?
@@ -1627,6 +1628,7 @@ final class HypergravityStore {
         var didChangeLoadedSessions = false
         var updatedSessions = sessions
         var didChangeSessions = false
+        var hasLiveThoughtChunk = false
 
         for envelope in batch {
             switch envelope.event {
@@ -1635,6 +1637,9 @@ final class HypergravityStore {
                     cachedSlashCommands = commands
                 }
                 if let current = updatedLoadedSessions[sessionId] {
+                    if receivedAt != nil, case .agentThoughtChunk(let chunk) = update, !chunk.isEmpty {
+                        hasLiveThoughtChunk = true
+                    }
                     if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
                         switch update {
                         case .configOptionUpdate, .currentModeUpdate:
@@ -1697,6 +1702,21 @@ final class HypergravityStore {
         }
         if didChangeSessions {
             sessions = updatedSessions
+        }
+
+        if hasLiveThoughtChunk {
+            let pretranslationTargets = liveThoughtPretranslationTargets(
+                from: batch,
+                loadedSessionIds: Set(updatedLoadedSessions.keys),
+                activeSessionId: activeSessionId
+            )
+            for target in pretranslationTargets {
+                thoughtTranslation.prefetchIfInstalled(
+                    text: target.text,
+                    strategy: thoughtTranslationStrategy,
+                    prioritize: target.prioritize
+                )
+            }
         }
     }
 

@@ -1030,7 +1030,7 @@ private struct ThoughtBlockView: View {
         } else if let pendingRequest {
             // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
             Button("Translate", systemImage: "translate") {
-                translationCoordinator?.enqueue(pendingRequest)
+                translationCoordinator?.enqueue(pendingRequest, prioritize: true)
             }
             .buttonStyle(.link)
             .font(.subheadline)
@@ -1040,27 +1040,12 @@ private struct ThoughtBlockView: View {
     /// システム言語でない Thinking の翻訳を準備する。言語データがあればすぐ訳し、なければボタンを出す（副作用: 言語データの状態取得）。
     private func prepareTranslation() async {
         pendingRequest = nil
-        guard cacheEntry?.hasTranslations != true else { return }
-        let target = systemLanguage()
-        let textToDetect = text
-        let source = await Task.detached(priority: .utility) {
-            thoughtSourceLanguage(textToDetect, differentFrom: target)
-        }.value
-        guard !Task.isCancelled, let source else { return }
-        let request = ThoughtTranslationRequest(
-            text: text,
-            source: source,
-            target: target,
-            strategy: strategy
+        guard cacheEntry?.hasTranslations != true, let translationCoordinator else { return }
+        pendingRequest = await translationCoordinator.prepareTranslation(
+            for: text,
+            strategy: strategy,
+            prioritize: true
         )
-        let status = await LanguageAvailability(preferredStrategy: strategy.sessionStrategy)
-            .status(from: source, to: target)
-        guard !Task.isCancelled else { return }
-        switch status {
-        case .installed: translationCoordinator?.enqueue(request)
-        case .supported: pendingRequest = request
-        default: return
-        }
     }
 }
 
