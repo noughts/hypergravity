@@ -178,18 +178,15 @@ struct SidebarView: View {
 
             ScrollViewReader { scrollProxy in
                 List(selection: sidebarSelection) {
-                    Label("MCP Servers", systemImage: "powerplug")
-                        .font(.title3)
+                    sidebarLabel("MCP Servers", systemImage: "powerplug")
                         .padding(.vertical, 2)
                         .tag(SidebarSelection.utility(.mcpServers))
 
-                    Label("Plugins", systemImage: "puzzlepiece.extension")
-                        .font(.title3)
+                    sidebarLabel("Plugins", systemImage: "puzzlepiece.extension")
                         .padding(.vertical, 2)
                         .tag(SidebarSelection.utility(.plugins))
 
-                    Label("Storage", systemImage: "internaldrive")
-                        .font(.title3)
+                    sidebarLabel("Storage", systemImage: "internaldrive")
                         .padding(.vertical, 2)
                         .tag(SidebarSelection.utility(.storage))
 
@@ -209,6 +206,7 @@ struct SidebarView: View {
                                 }
                             } icon: {
                                 Image(systemName: "folder")
+                                    .imageScale(.medium)
                                     .foregroundStyle(.primary)
                             }
                             .font(.title3)
@@ -228,8 +226,7 @@ struct SidebarView: View {
                                     Image(systemName: isArchivedExpanded ? "chevron.down" : "chevron.right")
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
-                                    Label("Archived", systemImage: "archivebox")
-                                        .font(.title3)
+                                    sidebarLabel("Archived", systemImage: "archivebox")
                                         .foregroundStyle(.secondary)
                                     Spacer()
                                     Text("\(store.archivedSessions.count)")
@@ -353,6 +350,16 @@ struct SidebarView: View {
                 .disabled(!store.isConnected)
             }
         }
+    }
+
+    private func sidebarLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: systemImage)
+                .imageScale(.medium)
+        }
+        .font(.title3)
     }
 
     private var sessionsSectionHeader: some View {
