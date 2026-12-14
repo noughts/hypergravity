@@ -44,7 +44,7 @@ struct SidebarView: View {
     @Binding var multiSelection: Set<SidebarSelection>
     @Binding var isComposerFocused: Bool
 
-    @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
+    @State private var sessionsPendingDeletion: [ACPSessionSummary]?
     @State private var isArchivedExpanded = false
     @State private var collapsedProjectGroupIds: Set<String> = []
 
@@ -303,17 +303,15 @@ struct SidebarView: View {
                     }
                 }
                 .onDeleteCommand {
-                    sessionsPendingDeletion = sessions(in: sidebarSelection.wrappedValue)
+                    let targets = sessions(in: sidebarSelection.wrappedValue)
+                    guard !targets.isEmpty else { return }
+                    sessionsPendingDeletion = targets
                 }
                 .confirmationDialog(
-                    sessionsPendingDeletion.count == 1
+                    (sessionsPendingDeletion?.count ?? 0) == 1
                         ? Text("Delete this conversation?")
-                        : Text("Delete \(sessionsPendingDeletion.count) conversations?"),
-                    isPresented: Binding(
-                        get: { !sessionsPendingDeletion.isEmpty },
-                        set: { if !$0 { sessionsPendingDeletion = [] } }
-                    ),
-                    presenting: sessionsPendingDeletion
+                        : Text("Delete \(sessionsPendingDeletion?.count ?? 0) conversations?"),
+                    item: $sessionsPendingDeletion
                 ) { targets in
                     Button("Delete", role: .destructive) {
                         deleteSessions(targets)

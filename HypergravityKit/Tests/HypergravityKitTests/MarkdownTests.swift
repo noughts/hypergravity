@@ -573,6 +573,13 @@ struct MarkdownTests {
         #expect(nonLinkNS.attribute(.link, at: nonLinkStr.range(of: "README.md").location, effectiveRange: nil) == nil)
     }
 
+    @Test func containsInlineCodeDetectsCodeRunsOnly() {
+        #expect(!containsInlineCode(inlineMarkdown("通常のテキストと **太字** と [リンク](https://example.com)")))
+        #expect(!containsInlineCode(inlineMarkdown("裸のURL: https://example.com/path")))
+        #expect(containsInlineCode(inlineMarkdown("コマンド `swift test` を実行")))
+        #expect(containsInlineCode(inlineMarkdown("`code`")))
+    }
+
     @MainActor
     @Test func customTextViewsDoNotHijackQuickLookPreviewPanel() {
         let panel = QLPreviewPanel.shared()

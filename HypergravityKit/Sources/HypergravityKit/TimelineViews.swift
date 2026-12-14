@@ -206,11 +206,7 @@ private struct AgentMessageView: View {
         .quickLookPreview($previewURL)
         .confirmationDialog(
             "Open this link?",
-            isPresented: Binding(
-                get: { pendingLinkURL != nil },
-                set: { if !$0 { pendingLinkURL = nil } }
-            ),
-            presenting: pendingLinkURL
+            item: $pendingLinkURL
         ) { url in
             // SwiftUI の openURL は file: URL を開かないため NSWorkspace を使う
             Button("Open") { NSWorkspace.shared.open(url) }
@@ -341,25 +337,70 @@ private struct MarkdownCodeBlockView: View {
     }
 }
 
-/// `AttributedString` を TextKit 1 (`NSTextView` + `NSLayoutManager`) で描画するビュー。
-/// SwiftUI の `Text` は内部で TextKit 2 を使うため、macOS 26 で複数行の折り返しが全行均等割りになり
-/// 右側に不自然な余白が空く。また `.textSelection(.enabled)` はカスタム `TextRenderer` をバイパスするため、
-/// 常に `MarkdownTextView` を使うことで自然な右端折り返し・インラインコード背景・テキスト選択・リンククリックを両立させる。
+/// `AttributedString` にインラインコード（`.code`）が含まれるかを判定する。
+nonisolated func containsInlineCode(_ attributed: AttributedString) -> Bool {
+    attributed.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true }
+}
+
+nonisolated private func nsFontTextStyle(for style: Font.TextStyle) -> NSFont.TextStyle {
+    switch style {
+    case .largeTitle: .largeTitle
+    case .title: .title1
+    case .title2: .title2
+    case .title3: .title3
+    case .headline: .headline
+    case .subheadline: .subheadline
+    case .body: .body
+    case .callout: .callout
+    case .footnote: .footnote
+    case .caption: .caption1
+    case .caption2: .caption2
+    @unknown default: .body
+    }
+}
+
+nonisolated private func nsFontWeight(for weight: Font.Weight) -> NSFont.Weight {
+    switch weight {
+    case .ultraLight: .ultraLight
+    case .thin: .thin
+    case .light: .light
+    case .regular: .regular
+    case .medium: .medium
+    case .semibold: .semibold
+    case .bold: .bold
+    case .heavy: .heavy
+    case .black: .black
+    default: .regular
+    }
+}
+
+nonisolated private func nsTextAlignment(for alignment: TextAlignment) -> NSTextAlignment {
+    switch alignment {
+    case .leading: .left
+    case .center: .center
+    case .trailing: .right
+    }
+}
+
+/// インライン Markdown を描画するビュー。
+/// macOS 27 では SwiftUI の `Text` でも日本語の自然な右端折り返しが行われるため、
+/// インラインコードを含まないテキストは `NSTextView` を生成せず SwiftUI の `Text` で軽量に描画する。
+/// インラインコードを含む場合のみ、角丸背景の描画とテキスト選択を両立するため `MarkdownTextView` を使う。
 private struct InlineMarkdownText: View {
     let attributed: AttributedString
-    let textStyle: NSFont.TextStyle
-    let fontWeight: NSFont.Weight
+    let textStyle: Font.TextStyle
+    let fontWeight: Font.Weight
     let lineSpacing: CGFloat
-    let foregroundColor: NSColor
-    let alignment: NSTextAlignment
+    let foregroundColor: Color
+    let alignment: TextAlignment
 
     init(
         _ attributed: AttributedString,
-        textStyle: NSFont.TextStyle = .title3,
-        fontWeight: NSFont.Weight = .regular,
+        textStyle: Font.TextStyle = .title3,
+        fontWeight: Font.Weight = .regular,
         lineSpacing: CGFloat = 0,
-        foregroundColor: NSColor = .labelColor,
-        alignment: NSTextAlignment = .natural
+        foregroundColor: Color = .primary,
+        alignment: TextAlignment = .leading
     ) {
         self.attributed = attributed
         self.textStyle = textStyle
@@ -370,16 +411,25 @@ private struct InlineMarkdownText: View {
     }
 
     var body: some View {
-        MarkdownTextView(
-            content: .inline(
-                attributed: attributed,
-                textStyle: textStyle,
-                fontWeight: fontWeight,
-                lineSpacing: lineSpacing,
-                foregroundColor: foregroundColor,
-                alignment: alignment
+        if containsInlineCode(attributed) {
+            MarkdownTextView(
+                content: .inline(
+                    attributed: attributed,
+                    textStyle: nsFontTextStyle(for: textStyle),
+                    fontWeight: nsFontWeight(for: fontWeight),
+                    lineSpacing: lineSpacing,
+                    foregroundColor: NSColor(foregroundColor),
+                    alignment: nsTextAlignment(for: alignment)
+                )
             )
-        )
+        } else {
+            Text(attributed)
+                .font(.system(textStyle, weight: fontWeight))
+                .lineSpacing(lineSpacing)
+                .foregroundStyle(foregroundColor)
+                .multilineTextAlignment(alignment)
+                .textSelection(.enabled)
+        }
     }
 }
 
@@ -997,7 +1047,7 @@ private struct MarkdownTableView: View {
             inlineMarkdown(text),
             textStyle: .body,
             fontWeight: isHeader ? .semibold : .regular,
-            alignment: nsTextAlignment(for: alignment)
+            alignment: textAlignment(for: alignment)
         )
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10)
@@ -1014,11 +1064,11 @@ private struct MarkdownTableView: View {
         }
     }
 
-    private func nsTextAlignment(for alignment: MarkdownTableAlignment) -> NSTextAlignment {
+    private func textAlignment(for alignment: MarkdownTableAlignment) -> TextAlignment {
         switch alignment {
-        case .leading: return .left
+        case .leading: return .leading
         case .center: return .center
-        case .trailing: return .right
+        case .trailing: return .trailing
         }
     }
 }
@@ -1068,7 +1118,7 @@ private struct ThoughtBlockView: View {
                 InlineMarkdownText(
                     body,
                     lineSpacing: 3,
-                    foregroundColor: .secondaryLabelColor
+                    foregroundColor: .secondary
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

@@ -4,6 +4,7 @@ import SwiftUI
 struct PluginsView: View {
     private let shouldAutoReload: Bool
     /// 読み込み前は nil。Source of Truth は `agy plugin list --json`。
+    @Environment(\.appearsActive) private var appearsActive
     @State private var plugins: [AgyPlugin]?
     @State private var errorMessage: String?
     @State private var statusMessage: String?
@@ -45,8 +46,8 @@ struct PluginsView: View {
             guard shouldAutoReload else { return }
             await reload()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard shouldAutoReload, !isRunningGlobalAction, busyPluginNames.isEmpty else { return }
+        .onChange(of: appearsActive) { _, isActive in
+            guard isActive, shouldAutoReload, !isRunningGlobalAction, busyPluginNames.isEmpty else { return }
             reloadToken += 1
         }
         .sheet(isPresented: $isShowingInstallSheet) {
@@ -56,11 +57,7 @@ struct PluginsView: View {
         }
         .confirmationDialog(
             pluginPendingUninstall.map { Text("Uninstall \"\($0.name)\"?") } ?? Text("Uninstall Plugin?"),
-            isPresented: Binding(
-                get: { pluginPendingUninstall != nil },
-                set: { if !$0 { pluginPendingUninstall = nil } }
-            ),
-            presenting: pluginPendingUninstall
+            item: $pluginPendingUninstall
         ) { plugin in
             Button("Uninstall", role: .destructive) {
                 Task { await uninstallPlugin(plugin) }

@@ -231,15 +231,8 @@ private func loadImageFromItemProvider(_ provider: NSItemProvider) async -> ACPI
 
 private func loadFileURL(from provider: NSItemProvider) async -> URL? {
     await withCheckedContinuation { continuation in
-        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            if let url = item as? URL {
-                continuation.resume(returning: url)
-            } else if let data = item as? Data,
-                      let url = URL(dataRepresentation: data, relativeTo: nil) {
-                continuation.resume(returning: url)
-            } else {
-                continuation.resume(returning: nil)
-            }
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            continuation.resume(returning: url)
         }
     }
 }

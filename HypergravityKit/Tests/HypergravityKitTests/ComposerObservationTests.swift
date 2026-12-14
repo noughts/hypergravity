@@ -352,8 +352,10 @@ struct ComposerObservationTests {
             return result
         }
 
+        // macOS 27 ではインラインコードを含まない ThoughtBlockView は SwiftUI.Text で描画され、
+        // NSTextView は ComposerAreaView の 1 つだけになる
         let textViews = collectTextViews(in: hosting)
-        #expect(textViews.count == 2)
+        #expect(textViews.count == 1)
 
         for tv in textViews {
             let layoutManager = try #require(tv.layoutManager)
