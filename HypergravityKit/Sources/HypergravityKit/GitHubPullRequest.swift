@@ -87,12 +87,14 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         self.unresolvedReviewCommentIds = unresolvedReviewCommentIds
         self.unaddressedIssueCommentIds = unaddressedIssueCommentIds
     }
+
+    var hasPendingChecks: Bool {
+        isOpenPullRequestStatus(status) && (checks?.isPending == true)
+    }
 }
 
 nonisolated func pullRequestPollIntervalSeconds(for pullRequests: [String: GitHubPullRequest]) -> Int {
-    let hasPendingChecks = pullRequests.values.contains { pr in
-        isOpenPullRequestStatus(pr.status) && (pr.checks?.isPending == true)
-    }
+    let hasPendingChecks = pullRequests.values.contains { $0.hasPendingChecks }
     return hasPendingChecks ? 5 : 15
 }
 

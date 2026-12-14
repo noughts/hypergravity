@@ -46,14 +46,16 @@ private func sidebarPreview(
                 url: URL(string: "https://github.com/noughts/hypergravity/pull/61")!,
                 status: .open,
                 hasMergeConflict: true,
-                headRefName: "hypergravity/swift-falcon-517e"
+                headRefName: "hypergravity/swift-falcon-517e",
+                checks: PullRequestChecksSummary(passed: 34, failed: 0, pending: 2, skipped: 0)
             ),
             cwdQueue: GitHubPullRequest(
                 number: 60,
                 title: "Queue PR for merge",
                 url: URL(string: "https://github.com/noughts/hypergravity/pull/60")!,
                 status: .inMergeQueue(position: 2),
-                headRefName: "hypergravity/gold-pebble-236d"
+                headRefName: "hypergravity/gold-pebble-236d",
+                checks: PullRequestChecksSummary(passed: 10, failed: 0, pending: 1, skipped: 0)
             ),
             cwdDraft: GitHubPullRequest(
                 number: 59,
