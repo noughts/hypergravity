@@ -54,6 +54,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
     let title: String
     let url: URL
     let status: PullRequestStatus
+    let hasMergeConflict: Bool
     let headRefName: String
     let headRefOid: String?
     let checks: PullRequestChecksSummary?
@@ -66,6 +67,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         title: String,
         url: URL,
         status: PullRequestStatus,
+        hasMergeConflict: Bool = false,
         headRefName: String,
         headRefOid: String? = nil,
         checks: PullRequestChecksSummary? = nil,
@@ -77,6 +79,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         self.title = title
         self.url = url
         self.status = status
+        self.hasMergeConflict = hasMergeConflict
         self.headRefName = headRefName
         self.headRefOid = headRefOid
         self.checks = checks
@@ -158,6 +161,16 @@ nonisolated func resolvePullRequestStatus(
     }
 }
 
+nonisolated func resolvePullRequestHasMergeConflict(
+    status: PullRequestStatus,
+    mergeable: String?
+) -> Bool {
+    guard isOpenPullRequestStatus(status) else {
+        return false
+    }
+    return mergeable?.uppercased() == "CONFLICTING"
+}
+
 private nonisolated struct GraphQLPullRequestResponse: Decodable {
     let data: DataNode?
 
@@ -184,6 +197,7 @@ private nonisolated struct GraphQLPullRequestResponse: Decodable {
         let url: String
         let state: String
         let isDraft: Bool
+        let mergeable: String?
         let headRefName: String
         let headRefOid: String?
         let mergeQueueEntry: MergeQueueEntryNode?
@@ -420,6 +434,10 @@ private nonisolated func selectRepresentativePullRequest(
         title: selected.node.title,
         url: selected.url,
         status: selected.status,
+        hasMergeConflict: resolvePullRequestHasMergeConflict(
+            status: selected.status,
+            mergeable: selected.node.mergeable
+        ),
         headRefName: selected.node.headRefName,
         headRefOid: selected.node.headRefOid,
         checks: parseChecksSummary(from: selected.node.commits),
@@ -470,6 +488,7 @@ title
 url
 state
 isDraft
+mergeable
 headRefName
 headRefOid
 mergeQueueEntry {

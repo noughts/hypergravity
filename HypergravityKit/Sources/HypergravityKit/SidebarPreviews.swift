@@ -45,6 +45,7 @@ private func sidebarPreview(
                 title: "Show PR status in sidebar",
                 url: URL(string: "https://github.com/noughts/hypergravity/pull/61")!,
                 status: .open,
+                hasMergeConflict: true,
                 headRefName: "hypergravity/swift-falcon-517e"
             ),
             cwdQueue: GitHubPullRequest(
