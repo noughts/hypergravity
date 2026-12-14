@@ -125,10 +125,10 @@ nonisolated func replySuggestionInstructions(
     if language == .japanese {
         return """
         \(localePrefix)開発者チャットの入力補完です。AIアシスタントの発言に対して、人間ユーザーが次にAIへ送る短い1文だけを出力してください。
-        - 人間の立場からAIへの返答だけを書く。引用符、前置き、話者ラベルは書かない。
-        - AIや直前のユーザーの質問をオウム返ししない。会話に出てこない作業を勝手に作らない。
+        - 人間の立場からAIへの依頼・承諾・選択（「はい、〜してください」等）だけを書く。引用符、前置き、話者ラベルは書かない。
+        - AIの質問（「〜しますか？」「〜しましょうか？」）や直前のユーザー発言をオウム返ししない。会話に出てこない作業を勝手に作らない。
         - 返答を書くのは次の3つの場合だけ:
-          1. AIが「〜しますか？」「〜しましょうか？」など次の作業を提案・確認・選択提示した → 承諾や選択で答える
+          1. AIが「〜しますか？」「〜しましょうか？」など次の作業を提案・確認・選択提示した → 「はい、〜してください」など承諾や選択で答える
           2. AIがエラー・テスト失敗・バグや遅延の原因を報告した → 修正を求める
           3. AIが実装・修正・検証の完了を報告した → コミット、PR作成、テスト実行など次の工程を求める
         - 次の場合は必ず「NONE」とだけ出力する:
@@ -140,6 +140,10 @@ nonisolated func replySuggestionInstructions(
         直前のユーザー: テストを書いて
         AI: テストを追加しました。実行しますか？
         返答: はい、実行してください。
+
+        直前のユーザー: Build succeeded
+        AI: ビルドが完了しました。準備ができていれば本番環境へ反映しますか？
+        返答: はい、本番環境へ反映してください。
 
         直前のユーザー: 保存方法はどうする？
         AI: 案1（UserDefaults）と案2（JSON）があります。どちらにしますか？
@@ -235,6 +239,76 @@ nonisolated func replySuggestionPrompt(
     return lines.joined(separator: "\n")
 }
 
+/// 比較用に連続空白・改行を単一スペースへ正規化する。
+nonisolated private func normalizedWhitespaceForComparison(_ text: String) -> String {
+    text.replacing(#/\s+/#, with: " ")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// 生成候補が AI 視点の提案・確認疑問文（「〜しますか？」「〜ましょうか？」「Should I ...?」等）かを判定する。
+/// ユーザーから AI への丁寧な依頼疑問文（「〜してもらえますか？」「Can you ...?」等）は除外する。
+nonisolated func isAgentPerspectiveQuestion(_ text: String) -> Bool {
+    guard text.hasSuffix("？") || text.hasSuffix("?") else { return false }
+    let body = String(text.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !body.isEmpty else { return false }
+
+    let userRequestJapaneseSuffixes = [
+        "もらえますか",
+        "いただけますか",
+        "くれますか",
+        "できますか",
+    ]
+    if userRequestJapaneseSuffixes.contains(where: { body.hasSuffix($0) }) {
+        return false
+    }
+
+    let agentOfferJapaneseSuffixes = [
+        "ますか", "ましょうか",
+        "よろしいですか", "いいですか", "でしょうか",
+    ]
+    if agentOfferJapaneseSuffixes.contains(where: { body.hasSuffix($0) }) {
+        return true
+    }
+
+    let lowered = body.lowercased()
+    let agentOfferEnglishPrefixes = [
+        "should i ", "shall i ", "can i ", "may i ",
+        "would you like me to ", "do you want me to ",
+        "would you like to ", "do you want to ",
+    ]
+    return agentOfferEnglishPrefixes.contains(where: { lowered.hasPrefix($0) })
+}
+
+/// 生成候補が AI の発言や直前のユーザー発言の単純なオウム返しかを判定する。
+nonisolated private func echoesConversationTurn(_ text: String, in source: ReplySuggestionSource) -> Bool {
+    let normalizedText = normalizedWhitespaceForComparison(text)
+    guard !normalizedText.isEmpty else { return false }
+
+    let isSentenceCopy = normalizedText.hasSuffix("？")
+        || normalizedText.hasSuffix("?")
+        || normalizedText.hasSuffix("。")
+        || normalizedText.hasSuffix(".")
+
+    if isSentenceCopy {
+        let normalizedAgent = normalizedWhitespaceForComparison(
+            stripCodeBlocksForReplySuggestion(source.agentMessage)
+        )
+        if normalizedAgent.localizedCaseInsensitiveContains(normalizedText) {
+            return true
+        }
+    }
+
+    if let previousUser = source.previousUserMessage {
+        let normalizedUser = normalizedWhitespaceForComparison(previousUser)
+        if !normalizedUser.isEmpty,
+           normalizedText.caseInsensitiveCompare(normalizedUser) == .orderedSame {
+            return true
+        }
+    }
+
+    return false
+}
+
 /// 生成された返信候補から不要な改行・話者ラベル・囲み引用符を取り除き、表示・入力に適した形に整える。
 /// 予測不能を示す `NONE` 応答は `nil` に変換する。
 nonisolated func normalizedReplySuggestion(_ raw: String, maxCharacters: Int = 120) -> String? {
@@ -263,6 +337,21 @@ nonisolated func normalizedReplySuggestion(_ raw: String, maxCharacters: Int = 1
     guard lowered != "none" else { return nil }
 
     guard !text.isEmpty, text.count <= maxCharacters else { return nil }
+    return text
+}
+
+/// 正規化済みの返信候補が会話コンテキストに対して有効か（AI 視点の疑問文やオウム返しでないか）を検証する。
+nonisolated func validatedReplySuggestion(
+    _ raw: String,
+    for source: ReplySuggestionSource,
+    maxCharacters: Int = 120
+) -> String? {
+    guard let text = normalizedReplySuggestion(raw, maxCharacters: maxCharacters) else {
+        return nil
+    }
+    guard !isAgentPerspectiveQuestion(text), !echoesConversationTurn(text, in: source) else {
+        return nil
+    }
     return text
 }
 
@@ -327,7 +416,7 @@ nonisolated func generateReplySuggestion(
             options: options
         )
         guard !Task.isCancelled else { return nil }
-        return normalizedReplySuggestion(response.content)
+        return validatedReplySuggestion(response.content, for: source)
     } catch {
         return nil
     }
