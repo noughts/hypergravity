@@ -113,19 +113,59 @@ struct ToolCallTimelineTests {
         #expect(skipped == ["Store.swift"])
     }
 
-    @Test func translatedThoughtReplacesTranslatedLinesAndKeepsLineBreaks() {
-        let text = "**Planning**\n\nReading files"
-        let translated = translatedThought(text, translations: ["**Planning**": inlineMarkdown("**計画中**")])
-        #expect(String(translated.characters) == "計画中\n\nReading files")
-        #expect(translated.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
-        #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
+    @Test func translatedThoughtPartsReplacesTranslatedLinesAndDropsTrailingBlankLines() {
+        let text = "Planning\n\nReading files\n\n  \n"
+        let translated = translatedThoughtParts(text, translations: ["Reading files": AttributedString("ファイルを読む")])
+        #expect(translated.title == nil)
+        #expect(translated.body.map { String($0.characters) } == "Planning\n\nファイルを読む")
+
+        let original = translatedThoughtParts(text, translations: [:])
+        #expect(original.title == nil)
+        #expect(original.body.map { String($0.characters) } == "Planning\n\nReading files")
     }
 
-    @Test func translatedThoughtDropsTrailingBlankLines() {
-        let text = "Planning\n\nReading files\n\n  \n"
-        #expect(String(translatedThought(text, translations: ["Reading files": AttributedString("ファイルを読む")]).characters) == "Planning\n\nファイルを読む")
-        #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
-        #expect(String(translatedThought("\n \n", translations: [:]).characters) == "")
+    @Test func translatedThoughtPartsSplitsHeadingAndBodyWithTranslations() {
+        let text = "**Checking `foo.swift`**\n\nReading files\n\nSecond paragraph"
+        let translations: [String: AttributedString] = [
+            "**Checking `foo.swift`**": inlineMarkdown("**`foo.swift` を確認中**"),
+            "Reading files": AttributedString("ファイルを読む"),
+        ]
+
+        let translated = translatedThoughtParts(text, translations: translations)
+        #expect(translated.title.map { String($0.characters) } == "foo.swift を確認中")
+        #expect(translated.body.map { String($0.characters) } == "ファイルを読む\n\nSecond paragraph")
+        // ヘッダー側で一律のウェイトを当てるため strong emphasis は外し、code は維持する
+        let titleRuns = translated.title.map { Array($0.runs) } ?? []
+        #expect(titleRuns.allSatisfy { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) != true })
+        #expect(titleRuns.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+
+        let original = translatedThoughtParts(text, translations: [:])
+        #expect(original.title.map { String($0.characters) } == "Checking foo.swift")
+        #expect(original.body.map { String($0.characters) } == "Reading files\n\nSecond paragraph")
+        let originalTitleRuns = original.title.map { Array($0.runs) } ?? []
+        #expect(originalTitleRuns.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+    }
+
+    @Test func translatedThoughtPartsHandlesEdgeCases() {
+        // タイトルのみ
+        let titleOnly = translatedThoughtParts("\n**Planning**\n  \n", translations: [:])
+        #expect(titleOnly.title.map { String($0.characters) } == "Planning")
+        #expect(titleOnly.body == nil)
+
+        // 見出しなし
+        let bodyOnly = translatedThoughtParts("Just checking files.", translations: [:])
+        #expect(bodyOnly.title == nil)
+        #expect(bodyOnly.body.map { String($0.characters) } == "Just checking files.")
+
+        // 途中に ** がある行は見出しにしない
+        let multipleBold = translatedThoughtParts("**A** and **B**\n\nNext line", translations: [:])
+        #expect(multipleBold.title == nil)
+        #expect(multipleBold.body.map { String($0.characters) } == "A and B\n\nNext line")
+
+        // 空白のみ
+        let empty = translatedThoughtParts(" \n \n ", translations: [:])
+        #expect(empty.title == nil)
+        #expect(empty.body == nil)
     }
 
     @Test func normalizingTranslatedInlineCodeStripsCodeIntentFromSurroundingSpaces() {
@@ -135,7 +175,7 @@ struct ToolCallTimelineTests {
         translated.append(codeRun)
         translated.append(AttributedString("モディファイア"))
 
-        let normalized = translatedThought("raw", translations: ["raw": translated])
+        let normalized = translatedThoughtParts("raw", translations: ["raw": translated]).body ?? AttributedString()
         #expect(String(normalized.characters) == "ネイティブ  .alignmentGuide モディファイア")
 
         let codeTexts = normalized.runs
@@ -366,7 +406,7 @@ struct ToolCallTimelineTests {
         nonisolated(unsafe) var didInvalidateEntryA = false
         withObservationTracking {
             _ = entryA.hasTranslations
-            _ = entryA.renderedText(showsOriginal: false)
+            _ = entryA.renderedThought(showsOriginal: false)
         } onChange: {
             didInvalidateEntryA = true
         }
@@ -379,8 +419,8 @@ struct ToolCallTimelineTests {
         cache.store(["Hello **world**": AttributedString("こんにちは世界")], for: "Hello **world**", strategy: .highFidelity, target: japanese)
         #expect(didInvalidateEntryA)
         #expect(entryA.hasTranslations)
-        #expect(String(entryA.renderedText(showsOriginal: false).characters) == "こんにちは世界")
-        #expect(String(entryA.renderedText(showsOriginal: true).characters) == "Hello world")
+        #expect(entryA.renderedThought(showsOriginal: false).body.map { String($0.characters) } == "こんにちは世界")
+        #expect(entryA.renderedThought(showsOriginal: true).body.map { String($0.characters) } == "Hello world")
     }
 
     @Test func nextTranslationConfigurationInvalidatesMatchingKeyAndResetsOnChange() {
