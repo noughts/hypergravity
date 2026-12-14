@@ -766,7 +766,6 @@ private struct PullRequestChecksProgressBar: View {
                     }
                 }
                 .clipShape(Capsule())
-                .animation(.easeInOut(duration: 0.25), value: checks)
             }
         }
         .frame(height: 6)
