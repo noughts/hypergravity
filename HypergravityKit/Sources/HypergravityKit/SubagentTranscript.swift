@@ -293,20 +293,16 @@ nonisolated func splitThinkingHeading(_ raw: String?) -> (title: String?, body: 
     }
 
     let lines = trimmed.components(separatedBy: .newlines)
-    guard let firstLine = lines.first?.trimmingCharacters(in: .whitespaces),
-          firstLine.hasPrefix("**"),
-          firstLine.hasSuffix("**"),
-          firstLine.count > 4 else {
+    guard let firstLine = lines.first,
+          let title = extractThinkingHeading(firstLine) else {
         return (nil, trimmed)
     }
 
-    let title = String(firstLine.dropFirst(2).dropLast(2))
-        .trimmingCharacters(in: .whitespaces)
     let rest = lines.dropFirst()
         .joined(separator: "\n")
         .trimmingCharacters(in: .whitespacesAndNewlines)
     return (
-        title.isEmpty ? nil : title,
+        title,
         rest.isEmpty ? nil : rest
     )
 }

@@ -63,13 +63,49 @@ nonisolated func translationSource(_ line: String) -> AttributedString {
     return source
 }
 
-/// 翻訳済みの行を訳文に差し替えた表示用テキスト。未翻訳の行は原文のまま。
-/// 思考が改行で終わってもブロックの下に余白が出ないよう、末尾の空白だけの行は除く。
-nonisolated func translatedThought(_ text: String, translations: [String: AttributedString]) -> AttributedString {
-    var lines = text.components(separatedBy: "\n")
-    while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
-        lines.removeLast()
+/// 表示用にヘッダー見出しと本文へ分離した思考ブロック。
+nonisolated struct RenderedThought: Equatable, Sendable {
+    let title: AttributedString?
+    let body: AttributedString?
+}
+
+/// 思考テキストの先頭行が 1 行の `**見出し**` であればヘッダー用のタイトルと本文に分離し、
+/// 翻訳済みの行を訳文に差し替える。末尾の空白のみの行は除く。
+nonisolated func translatedThoughtParts(
+    _ text: String,
+    translations: [String: AttributedString]
+) -> RenderedThought {
+    let isBlank: (String) -> Bool = { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+    let trimmedLines = text.components(separatedBy: "\n")
+        .drop(while: isBlank)
+        .reversed()
+        .drop(while: isBlank)
+        .reversed()
+    guard let firstLine = trimmedLines.first else {
+        return RenderedThought(title: nil, body: nil)
     }
+
+    if let headingInner = extractThinkingHeading(firstLine) {
+        let rawTitle = translations[firstLine].map(normalizingTranslatedInlineCode)
+            ?? inlineMarkdown(headingInner)
+        let title = strippingStrongEmphasis(rawTitle)
+        let bodyLines = trimmedLines.dropFirst().drop(while: isBlank)
+        let body = bodyLines.isEmpty
+            ? nil
+            : joinedTranslatedThoughtLines(bodyLines, translations: translations)
+        return RenderedThought(title: title, body: body)
+    }
+
+    return RenderedThought(
+        title: nil,
+        body: joinedTranslatedThoughtLines(trimmedLines, translations: translations)
+    )
+}
+
+private nonisolated func joinedTranslatedThoughtLines(
+    _ lines: some Collection<String>,
+    translations: [String: AttributedString]
+) -> AttributedString {
     var result = AttributedString()
     for (index, line) in lines.enumerated() {
         if index > 0 { result.append(AttributedString("\n")) }
@@ -78,6 +114,33 @@ nonisolated func translatedThought(_ text: String, translations: [String: Attrib
         } else {
             result.append(inlineMarkdown(line))
         }
+    }
+    return result
+}
+
+/// 行全体が単一の `**見出し**` であれば内側の文字列を返す。`**A** and **B**` のように途中に `**` を含む文は除外する。
+nonisolated func extractThinkingHeading(_ line: String) -> String? {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    guard trimmed.hasPrefix("**"),
+          trimmed.hasSuffix("**"),
+          trimmed.count > 4 else {
+        return nil
+    }
+    let inner = String(trimmed.dropFirst(2).dropLast(2))
+    guard !inner.contains("**") else { return nil }
+    let trimmedInner = inner.trimmingCharacters(in: .whitespaces)
+    return trimmedInner.isEmpty ? nil : trimmedInner
+}
+
+/// ヘッダー側で一律のウェイトを当てるため、タイトル文字列の `.stronglyEmphasized` 属性のみを外す（`.code` 等は維持）。
+private nonisolated func strippingStrongEmphasis(_ attributed: AttributedString) -> AttributedString {
+    var result = attributed
+    for run in attributed.runs {
+        guard var intent = run.inlinePresentationIntent, intent.contains(.stronglyEmphasized) else {
+            continue
+        }
+        intent.remove(.stronglyEmphasized)
+        result[run.range].inlinePresentationIntent = intent.isEmpty ? nil : intent
     }
     return result
 }
@@ -134,8 +197,8 @@ final class ThoughtTranslationCache {
     final class Entry {
         private(set) var translations: [String: AttributedString] = [:]
         @ObservationIgnored private let text: String
-        @ObservationIgnored private var cachedOriginal: AttributedString?
-        @ObservationIgnored private var cachedTranslated: AttributedString?
+        @ObservationIgnored private var cachedOriginal: RenderedThought?
+        @ObservationIgnored private var cachedTranslated: RenderedThought?
 
         init(text: String) {
             self.text = text
@@ -145,19 +208,19 @@ final class ThoughtTranslationCache {
             !translations.isEmpty
         }
 
-        func renderedText(showsOriginal: Bool) -> AttributedString {
+        func renderedThought(showsOriginal: Bool) -> RenderedThought {
             if showsOriginal || translations.isEmpty {
                 if let cachedOriginal {
                     return cachedOriginal
                 }
-                let built = translatedThought(text, translations: [:])
+                let built = translatedThoughtParts(text, translations: [:])
                 cachedOriginal = built
                 return built
             }
             if let cachedTranslated {
                 return cachedTranslated
             }
-            let built = translatedThought(text, translations: translations)
+            let built = translatedThoughtParts(text, translations: translations)
             cachedTranslated = built
             return built
         }
