@@ -5791,24 +5791,6 @@
         }
       }
     },
-    "Translate" : {
-      "comment" : "Button that downloads translation languages if needed and translates the thinking text",
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Translate"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "翻訳"
-          }
-        }
-      }
-    },
     "Translation Quality" : {
       "comment" : "Picker that chooses how thinking blocks are translated",
       "extractionState" : "stale",

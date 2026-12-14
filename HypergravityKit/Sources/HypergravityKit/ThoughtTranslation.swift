@@ -317,40 +317,25 @@ nonisolated func nextTranslationConfiguration(
     )
 }
 
-/// 思考ブロックの翻訳可否とリクエストの解決結果。
-nonisolated enum ThoughtTranslationAvailability: Equatable, Sendable {
-    case notNeeded
-    case ready(ThoughtTranslationRequest)
-    case downloadRequired(ThoughtTranslationRequest)
-}
-
-/// 思考ブロックの言語判定と言語データの利用可否を調べる（副作用: 言語データの状態取得）。
-nonisolated func resolveThoughtTranslationAvailability(
+/// 思考ブロックの言語判定を行い、言語データがインストール済みなら翻訳リクエストを返す（副作用: 言語データの状態取得）。
+nonisolated func resolveInstalledThoughtTranslationRequest(
     for text: String,
     strategy: ThoughtTranslationStrategy,
     target: Locale.Language = systemLanguage()
-) async -> ThoughtTranslationAvailability {
+) async -> ThoughtTranslationRequest? {
     let source = await Task.detached(priority: .utility) {
         thoughtSourceLanguage(text, differentFrom: target)
     }.value
-    guard !Task.isCancelled, let source else { return .notNeeded }
-    let request = ThoughtTranslationRequest(
+    guard !Task.isCancelled, let source else { return nil }
+    let status = await LanguageAvailability(preferredStrategy: strategy.sessionStrategy)
+        .status(from: source, to: target)
+    guard !Task.isCancelled, status == .installed else { return nil }
+    return ThoughtTranslationRequest(
         text: text,
         source: source,
         target: target,
         strategy: strategy
     )
-    let status = await LanguageAvailability(preferredStrategy: strategy.sessionStrategy)
-        .status(from: source, to: target)
-    guard !Task.isCancelled else { return .notNeeded }
-    switch status {
-    case .installed:
-        return .ready(request)
-    case .supported:
-        return .downloadRequired(request)
-    default:
-        return .notNeeded
-    }
 }
 
 /// ライブ受信したイベントバッチから、先読み翻訳の対象となる思考テキストを抽出する。
@@ -485,7 +470,7 @@ final class ThoughtTranslationCoordinator {
     let cache: ThoughtTranslationCache
     private(set) var configuration: TranslationSession.Configuration?
 
-    private struct AvailabilityKey: Hashable {
+    private struct PrefetchKey: Hashable {
         let text: String
         let strategy: ThoughtTranslationStrategy
         let targetLanguage: String
@@ -494,7 +479,7 @@ final class ThoughtTranslationCoordinator {
     @ObservationIgnored private var queue = ThoughtTranslationQueue()
     @ObservationIgnored private var isAttached = false
     @ObservationIgnored private var lastConfiguration: TranslationSession.Configuration?
-    @ObservationIgnored private var inFlightAvailabilityTasks: [AvailabilityKey: Task<ThoughtTranslationAvailability, Never>] = [:]
+    @ObservationIgnored private var inFlightPrefetches: [PrefetchKey: Bool] = [:]
 
     init(cache: ThoughtTranslationCache = .shared) {
         self.cache = cache
@@ -522,35 +507,7 @@ final class ThoughtTranslationCoordinator {
         }
     }
 
-    /// 思考ブロックの翻訳準備を行い、言語データが利用可能ならキューへ積む。
-    /// ダウンロードが必要なときだけリクエストを返す（副作用: 言語データの状態取得）。
-    func prepareTranslation(
-        for text: String,
-        strategy: ThoughtTranslationStrategy,
-        target: Locale.Language = systemLanguage(),
-        prioritize: Bool = true
-    ) async -> ThoughtTranslationRequest? {
-        guard !text.isEmpty,
-              cache.translations(for: text, strategy: strategy, target: target) == nil else {
-            return nil
-        }
-        if queue.containsOrPromote(text: text, strategy: strategy, target: target, prioritize: prioritize) {
-            return nil
-        }
-        let availability = await sharedAvailability(for: text, strategy: strategy, target: target)
-        guard !Task.isCancelled else { return nil }
-        switch availability {
-        case .ready(let request):
-            enqueue(request, prioritize: prioritize)
-            return nil
-        case .downloadRequired(let request):
-            return request
-        case .notNeeded:
-            return nil
-        }
-    }
-
-    /// 言語データがインストール済みのときだけ、表示を待たずに思考ブロックを翻訳キューへ積む（副作用: 言語データの状態取得と非同期タスク起動）。
+    /// 言語データがインストール済みのときだけ、思考ブロックを翻訳キューへ積む（副作用: 言語データの状態取得と非同期タスク起動）。
     func prefetchIfInstalled(
         text: String,
         strategy: ThoughtTranslationStrategy,
@@ -564,30 +521,25 @@ final class ThoughtTranslationCoordinator {
         if queue.containsOrPromote(text: text, strategy: strategy, target: target, prioritize: prioritize) {
             return
         }
+        let key = PrefetchKey(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)
+        if let existingPrioritize = inFlightPrefetches[key] {
+            if prioritize && !existingPrioritize {
+                inFlightPrefetches[key] = true
+            }
+            return
+        }
+        inFlightPrefetches[key] = prioritize
         Task { [weak self] in
+            let request = await resolveInstalledThoughtTranslationRequest(
+                for: text,
+                strategy: strategy,
+                target: target
+            )
             guard let self else { return }
-            let availability = await self.sharedAvailability(for: text, strategy: strategy, target: target)
-            guard case .ready(let request) = availability else { return }
-            self.enqueue(request, prioritize: prioritize)
+            let resolvedPrioritize = self.inFlightPrefetches.removeValue(forKey: key) ?? prioritize
+            guard let request else { return }
+            self.enqueue(request, prioritize: resolvedPrioritize)
         }
-    }
-
-    private func sharedAvailability(
-        for text: String,
-        strategy: ThoughtTranslationStrategy,
-        target: Locale.Language
-    ) async -> ThoughtTranslationAvailability {
-        let key = AvailabilityKey(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)
-        if let existing = inFlightAvailabilityTasks[key] {
-            return await existing.value
-        }
-        let task = Task {
-            await resolveThoughtTranslationAvailability(for: text, strategy: strategy, target: target)
-        }
-        inFlightAvailabilityTasks[key] = task
-        let result = await task.value
-        inFlightAvailabilityTasks.removeValue(forKey: key)
-        return result
     }
 
     /// 上位ビューの `.translationTask` から呼ばれ、同じ言語ペアの思考ブロックを順に翻訳する（副作用: 翻訳の実行）。
@@ -659,5 +611,5 @@ struct ThoughtTranslationHostView: View {
 }
 
 extension EnvironmentValues {
-    @Entry var thoughtTranslationCoordinator: ThoughtTranslationCoordinator?
+    @Entry var thoughtTranslationCache: ThoughtTranslationCache?
 }
