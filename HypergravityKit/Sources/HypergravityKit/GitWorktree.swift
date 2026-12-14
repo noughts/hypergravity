@@ -379,6 +379,93 @@ private nonisolated func canonicalFilePath(for url: URL) -> String {
     url.resolvingSymlinksInPath().standardizedFileURL.path
 }
 
+nonisolated func isGitRemoteFetchFresh(
+    lastSucceededAt: ContinuousClock.Instant?,
+    now: ContinuousClock.Instant,
+    freshDuration: Duration
+) -> Bool {
+    guard let lastSucceededAt else { return false }
+    return (now - lastSucceededAt) < freshDuration
+}
+
+private nonisolated struct GitRemoteFetchKey: Hashable, Sendable {
+    let repositoryRoot: String
+    let remoteName: String
+}
+
+/// 副作用: `(repositoryRoot, remoteName)` ごとの `git fetch` を重複抑止・鮮度管理付きで行う。
+actor GitRemotePrefetcher {
+    static let defaultFreshDuration: Duration = .seconds(30)
+
+    private var inFlight: [GitRemoteFetchKey: Task<Void, Error>] = [:]
+    private var lastSucceededAt: [GitRemoteFetchKey: ContinuousClock.Instant] = [:]
+    private let clock = ContinuousClock()
+
+    /// キャッシュが新鮮ならスキップして `false` を返し、そうでなければ（進行中タスクへ合流しつつ）`git fetch` を実行して `true` を返す。
+    @discardableResult
+    func fetchIfStale(
+        repositoryRoot: String,
+        remoteName: String,
+        freshDuration: Duration = defaultFreshDuration
+    ) async throws -> Bool {
+        let key = GitRemoteFetchKey(
+            repositoryRoot: normalizeWorkspacePath(repositoryRoot),
+            remoteName: remoteName
+        )
+        if let existing = inFlight[key] {
+            try await existing.value
+            return true
+        }
+        if isGitRemoteFetchFresh(
+            lastSucceededAt: lastSucceededAt[key],
+            now: clock.now,
+            freshDuration: freshDuration
+        ) {
+            return false
+        }
+
+        let task = Task<Void, Error> {
+            try await fetchGitRemote(remoteName, in: key.repositoryRoot)
+        }
+        inFlight[key] = task
+        do {
+            try await task.value
+            inFlight.removeValue(forKey: key)
+            lastSucceededAt[key] = clock.now
+            return true
+        } catch {
+            inFlight.removeValue(forKey: key)
+            throw error
+        }
+    }
+
+    /// バックグラウンドプリフェッチ用の非 throwing ラッパー。実際に `git fetch` が成功したときのみ `true` を返す。
+    @discardableResult
+    func prefetch(
+        repositoryRoot: String,
+        remoteName: String,
+        freshDuration: Duration = defaultFreshDuration
+    ) async -> Bool {
+        (try? await fetchIfStale(
+            repositoryRoot: repositoryRoot,
+            remoteName: remoteName,
+            freshDuration: freshDuration
+        )) ?? false
+    }
+}
+
+private nonisolated func fetchGitRemote(_ remoteName: String, in repositoryRoot: String) async throws {
+    let fetchArgs = ["fetch", remoteName]
+    let fetchOutput = try await runGitCommand(arguments: fetchArgs, workingDirectory: repositoryRoot)
+    guard fetchOutput.status == 0 else {
+        throw GitWorktreeError.gitCommandFailed(
+            arguments: fetchArgs,
+            status: fetchOutput.status,
+            stderr: fetchOutput.stderr
+        )
+    }
+}
+
 // MARK: - Side-Effecting Git Operations
 
 private nonisolated func runGitCommand(
@@ -439,10 +526,16 @@ nonisolated func inspectGitWorkspace(at path: String) async -> GitWorkspaceInspe
         return .notGit
     }
 
-    guard let revParse = try? await runGitCommand(
+    async let revParseTask = try? runGitCommand(
         arguments: ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-dir", "--git-common-dir"],
         workingDirectory: path
-    ), revParse.status == 0 else {
+    )
+    async let branchTask = try? runGitCommand(
+        arguments: ["rev-parse", "--abbrev-ref", "HEAD"],
+        workingDirectory: path
+    )
+
+    guard let revParse = await revParseTask, revParse.status == 0 else {
         return .notGit
     }
 
@@ -453,10 +546,7 @@ nonisolated func inspectGitWorkspace(at path: String) async -> GitWorkspaceInspe
         return .notGit
     }
 
-    let branchOutput = try? await runGitCommand(
-        arguments: ["rev-parse", "--abbrev-ref", "HEAD"],
-        workingDirectory: path
-    )
+    let branchOutput = await branchTask
     let branch = (branchOutput?.status == 0) ? branchOutput?.stdout : nil
 
     return parseGitWorkspaceInspection(
@@ -490,7 +580,8 @@ nonisolated func createGitWorktree(
     for workspacePath: String,
     baseRef explicitBaseRef: String? = nil,
     baseDirectory: String = defaultWorktreesBaseDirectory(),
-    inspection: GitWorkspaceInspection? = nil
+    inspection: GitWorkspaceInspection? = nil,
+    remotePrefetcher: GitRemotePrefetcher? = nil
 ) async throws -> GitWorktreeInfo {
     let resolvedInspection: GitWorkspaceInspection
     if let inspection {
@@ -514,31 +605,11 @@ nonisolated func createGitWorktree(
     }
 
     if let remoteName = remoteNameForRef(baseRef) {
-        let fetchArgs = ["fetch", remoteName]
-        let fetchOutput = try await runGitCommand(arguments: fetchArgs, workingDirectory: repoRoot)
-        guard fetchOutput.status == 0 else {
-            throw GitWorktreeError.gitCommandFailed(
-                arguments: fetchArgs,
-                status: fetchOutput.status,
-                stderr: fetchOutput.stderr
-            )
+        if let remotePrefetcher {
+            try await remotePrefetcher.fetchIfStale(repositoryRoot: repoRoot, remoteName: remoteName)
+        } else {
+            try await fetchGitRemote(remoteName, in: repoRoot)
         }
-    }
-
-    let baseCheckArgs = ["rev-parse", "--verify", baseRef]
-    let baseCheck = try await runGitCommand(
-        arguments: baseCheckArgs,
-        workingDirectory: repoRoot
-    )
-    guard baseCheck.status == 0 else {
-        if normalizedExplicitBaseRef != nil {
-            throw GitWorktreeError.gitCommandFailed(
-                arguments: baseCheckArgs,
-                status: baseCheck.status,
-                stderr: baseCheck.stderr
-            )
-        }
-        throw GitWorktreeError.noCommitsInRepository
     }
 
     let worktreeName = makeWorktreeName(seed: UInt64.random(in: 0...UInt64.max))
@@ -555,6 +626,18 @@ nonisolated func createGitWorktree(
     let addArgs = ["worktree", "add", "--no-track", "-b", branchName, worktreePath, baseRef]
     let addOutput = try await runGitCommand(arguments: addArgs, workingDirectory: repoRoot)
     guard addOutput.status == 0 else {
+        let baseCheckArgs = ["rev-parse", "--verify", baseRef]
+        if let baseCheck = try? await runGitCommand(arguments: baseCheckArgs, workingDirectory: repoRoot),
+           baseCheck.status != 0 {
+            if normalizedExplicitBaseRef != nil {
+                throw GitWorktreeError.gitCommandFailed(
+                    arguments: baseCheckArgs,
+                    status: baseCheck.status,
+                    stderr: baseCheck.stderr
+                )
+            }
+            throw GitWorktreeError.noCommitsInRepository
+        }
         throw GitWorktreeError.gitCommandFailed(
             arguments: addArgs,
             status: addOutput.status,
