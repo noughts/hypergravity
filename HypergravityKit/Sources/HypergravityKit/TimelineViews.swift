@@ -3,6 +3,7 @@ import CoreText
 import ImageIO
 import os
 import QuickLook
+import QuickLookUI
 import SwiftUI
 import Translation
 
@@ -736,7 +737,13 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
     }
 }
 
-private final class InlineCodeNSTextView: NSTextView {
+final class InlineCodeNSTextView: NSTextView {
+    /// SwiftUI の `.quickLookPreview` が表示する `QLPreviewPanel` を `NSTextView` 自身の
+    /// Responder Chain 実装（本文中の全リンクを順不同で列挙する既定挙動）に乗っ取られないようにする。
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        false
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         if let textContainer,

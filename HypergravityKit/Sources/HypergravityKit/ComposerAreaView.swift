@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuickLookUI
 import SwiftTerm
 import SwiftUI
 import UniformTypeIdentifiers
@@ -893,12 +894,18 @@ private final class ComposerScrollView: NSScrollView {
     }
 }
 
-private final class ComposerNSTextView: NSTextView {
+final class ComposerNSTextView: NSTextView {
     var onFocusChange: (() -> Void)?
     var onCommandReturn: ((NSEvent) -> Bool)?
     var canPasteImages: (() -> Bool)?
     var onPasteImages: (() -> Bool)?
     var onWindowChange: ((NSWindow?) -> Void)?
+
+    /// 入力欄にフォーカスがある状態でツールコールサムネイル等の Quick Look を開いた際に、
+    /// `NSTextView` の既定実装が `QLPreviewPanel` のデータソースを乗っ取るのを防ぐ。
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        false
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
