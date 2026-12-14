@@ -1069,14 +1069,14 @@ private struct ThoughtBlockView: View {
     @ViewBuilder
     private func translationControl(hasTranslation: Bool) -> some View {
         if hasTranslation {
-            Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
+            Button(showsOriginal ? "Show Translation" : "Show Original") {
                 showsOriginal.toggle()
             }
             .buttonStyle(.link)
             .font(.subheadline)
         } else if let pendingRequest {
             // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
-            Button("Translate", systemImage: "translate") {
+            Button("Translate") {
                 translationCoordinator?.enqueue(pendingRequest, prioritize: true)
             }
             .buttonStyle(.link)
