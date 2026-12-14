@@ -55,6 +55,47 @@ struct GitHubPullRequestTests {
         )
     }
 
+    @Test func resolveMergeConflictState() {
+        #expect(resolvePullRequestHasMergeConflict(status: .open, mergeable: "CONFLICTING"))
+        #expect(resolvePullRequestHasMergeConflict(status: .draft, mergeable: "CONFLICTING"))
+        #expect(resolvePullRequestHasMergeConflict(status: .inMergeQueue(position: 1), mergeable: "conflicting"))
+        #expect(!resolvePullRequestHasMergeConflict(status: .open, mergeable: "MERGEABLE"))
+        #expect(!resolvePullRequestHasMergeConflict(status: .open, mergeable: "UNKNOWN"))
+        #expect(!resolvePullRequestHasMergeConflict(status: .open, mergeable: nil))
+        #expect(!resolvePullRequestHasMergeConflict(status: .merged, mergeable: "CONFLICTING"))
+        #expect(!resolvePullRequestHasMergeConflict(status: .closed, mergeable: "CONFLICTING"))
+    }
+
+    @Test func parseGraphQLResponseParsesMergeConflict() throws {
+        let json = """
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "nodes": [
+                  {
+                    "number": 6282,
+                    "title": "feat(territory): paint current hex automatically",
+                    "url": "https://github.com/smartnews/wanderland/pull/6282",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "mergeable": "CONFLICTING",
+                    "headRefName": "hypergravity/clear-summit-42c2",
+                    "mergeQueueEntry": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """
+
+        let pr = try #require(parsePullRequestGraphQLResponse(Data(json.utf8)).pullRequest)
+        #expect(pr.number == 6282)
+        #expect(pr.status == .open)
+        #expect(pr.hasMergeConflict)
+    }
+
     @Test func parseGraphQLResponsePrioritizesOpenOverMergedAndClosed() throws {
         let json = """
         {
@@ -184,6 +225,7 @@ struct GitHubPullRequestTests {
         #expect(batch.query.contains("$b1: String!"))
         #expect(batch.query.contains("b0: pullRequests(headRefName: $b0"))
         #expect(batch.query.contains("b1: pullRequests(headRefName: $b1"))
+        #expect(batch.query.contains("mergeable"))
         #expect(batch.query.contains("checkRunCountsByState"))
         #expect(batch.query.contains("statusContextCountsByState"))
     }

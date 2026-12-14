@@ -657,6 +657,26 @@ private struct SessionPullRequestSection: View {
                 }
             }
 
+            if pullRequest.hasMergeConflict {
+                Button {
+                    NSWorkspace.shared.open(pullRequest.url)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.body)
+                            .foregroundStyle(.orange)
+                        Text("Merge conflicts")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.orange)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(Text("This pull request has merge conflicts"))
+            }
+
             if let checks = pullRequest.checks, checks.total > 0 {
                 Button {
                     NSWorkspace.shared.open(pullRequest.url.appendingPathComponent("checks"))
@@ -2376,6 +2396,7 @@ private func backgroundTaskKindBadge(
                 title: "Add live PR status section",
                 url: URL(string: "https://github.com/noughts/hypergravity/pull/60")!,
                 status: .open,
+                hasMergeConflict: true,
                 headRefName: "hypergravity/open",
                 checks: PullRequestChecksSummary(passed: 24, failed: 2, pending: 10, skipped: 1)
             ),

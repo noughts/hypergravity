@@ -3285,6 +3285,23 @@
         }
       }
     },
+    "Merge conflicts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge conflicts"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マージコンフリクト"
+          }
+        }
+      }
+    },
     "Merge Queue" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5561,6 +5578,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "この操作は取り消せません。"
+          }
+        }
+      }
+    },
+    "This pull request has merge conflicts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This pull request has merge conflicts"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプルリクエストにはマージコンフリクトがあります"
           }
         }
       }

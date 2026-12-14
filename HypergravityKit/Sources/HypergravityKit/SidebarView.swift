@@ -471,6 +471,13 @@ private struct SidebarPullRequestRow: View {
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+            if pullRequest.hasMergeConflict {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel(Text("Merge conflicts"))
+                    .help(Text("This pull request has merge conflicts"))
+            }
         }
         .padding(.top, 2)
         .help("#\(pullRequest.number) \(pullRequest.title)")
