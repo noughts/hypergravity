@@ -723,6 +723,84 @@ struct GitWorktreeTests {
         #expect(isPathWithinDirectory("/tmp/repo/../outside.txt", directory: "/tmp/repo") == false)
     }
 
+    @Test func shouldExpandIgnoredDirectoryAndCollectCandidatePathspecs() {
+        #expect(shouldExpandIgnoredDirectory("node_modules/", for: ["CLAUDE.local.md", "/.env.local", "web/admin/.env*"]) == false)
+        #expect(shouldExpandIgnoredDirectory(".claude/worktrees/", for: ["CLAUDE.local.md", "AGENTS.override.md"]) == false)
+        #expect(shouldExpandIgnoredDirectory("secrets/", for: ["secrets/api.key"]) == true)
+        #expect(shouldExpandIgnoredDirectory("secrets/", for: ["secrets/"]) == true)
+        #expect(shouldExpandIgnoredDirectory("secrets/", for: ["secrets"]) == true)
+        #expect(shouldExpandIgnoredDirectory("secrets/", for: ["/secrets/**"]) == true)
+        #expect(shouldExpandIgnoredDirectory("secrets/", for: ["**/secrets/api.key"]) == true)
+        #expect(shouldExpandIgnoredDirectory("secrets/", for: ["!secrets/"]) == false)
+        #expect(shouldExpandIgnoredDirectory("web/admin/tmp/", for: ["web/admin/tmp/cache.env"]) == true)
+        #expect(shouldExpandIgnoredDirectory("web/admin/tmp/", for: ["web/*/tmp/cache.env"]) == true)
+        #expect(shouldExpandIgnoredDirectory("web/api/", for: ["web/admin/tmp/cache.env"]) == false)
+
+        let pathspecs = collectWorktreeIncludeCandidatePathspecs(
+            ignoredEntries: [
+                ".env.local",
+                "node_modules/",
+                "secrets/",
+                ".git/config",
+                "../outside.env",
+                "web/admin/.env[local]"
+            ],
+            patterns: ["/.env.local", "secrets/api.key", "CLAUDE.local.md"]
+        )
+        #expect(pathspecs == [
+            ":(literal).env.local",
+            ":(literal)secrets",
+            ":(literal)web/admin/.env[local]"
+        ])
+    }
+
+    @Test func worktreeIncludeExpandsTargetedIgnoredDirectoryWhileSkippingUnrelatedIgnoredDirectories() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktreeinclude-dir-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tempRoot.appendingPathComponent("sample-repo", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        try runTestGit(["init"], in: repoDir)
+        try runTestGit(["config", "user.email", "test@example.com"], in: repoDir)
+        try runTestGit(["config", "user.name", "Test User"], in: repoDir)
+
+        try writeTestFile(
+            ".gitignore",
+            content: """
+            secrets/
+            node_modules/
+            CLAUDE.local.md
+            """,
+            in: repoDir
+        )
+        try writeTestFile(
+            ".worktreeinclude",
+            content: """
+            secrets/api.key
+            CLAUDE.local.md
+            """,
+            in: repoDir
+        )
+        try runTestGit(["add", ".gitignore", ".worktreeinclude"], in: repoDir)
+        try runTestGit(["commit", "-m", "Initial commit"], in: repoDir)
+
+        try writeTestFile("secrets/api.key", content: "SECRET_KEY=1\n", in: repoDir)
+        try writeTestFile("secrets/ignored.txt", content: "NOT_INCLUDED=1\n", in: repoDir)
+        try writeTestFile("CLAUDE.local.md", content: "ROOT_CLAUDE=1\n", in: repoDir)
+        try writeTestFile("node_modules/pkg/CLAUDE.local.md", content: "VENDOR_CLAUDE=1\n", in: repoDir)
+
+        let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        let wtURL = URL(fileURLWithPath: worktree.worktreePath)
+
+        #expect(try String(contentsOf: wtURL.appendingPathComponent("secrets/api.key"), encoding: .utf8) == "SECRET_KEY=1\n")
+        #expect(try String(contentsOf: wtURL.appendingPathComponent("CLAUDE.local.md"), encoding: .utf8) == "ROOT_CLAUDE=1\n")
+        #expect(!FileManager.default.fileExists(atPath: wtURL.appendingPathComponent("secrets/ignored.txt").path))
+        #expect(!FileManager.default.fileExists(atPath: wtURL.appendingPathComponent("node_modules/pkg/CLAUDE.local.md").path))
+    }
+
     @Test func createGitWorktreeCopiesWorktreeIncludedIgnoredFiles() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("hypergravity-worktreeinclude-\(UUID().uuidString)", isDirectory: true)
@@ -732,17 +810,11 @@ struct GitWorktreeTests {
         try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempRoot) }
 
-        func writeFile(_ relativePath: String, content: String, in dir: URL) throws {
-            let url = dir.appendingPathComponent(relativePath)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(content.utf8).write(to: url)
-        }
-
         try runTestGit(["init"], in: repoDir)
         try runTestGit(["config", "user.email", "test@example.com"], in: repoDir)
         try runTestGit(["config", "user.name", "Test User"], in: repoDir)
 
-        try writeFile(
+        try writeTestFile(
             ".gitignore",
             content: """
             .env.local
@@ -753,8 +825,8 @@ struct GitWorktreeTests {
             """,
             in: repoDir
         )
-        try writeFile("web/admin/.env.example", content: "TRACKED_EXAMPLE=1\n", in: repoDir)
-        try writeFile(
+        try writeTestFile("web/admin/.env.example", content: "TRACKED_EXAMPLE=1\n", in: repoDir)
+        try writeTestFile(
             ".worktreeinclude",
             content: """
             # Local ignored files to carry into new worktrees
@@ -773,19 +845,19 @@ struct GitWorktreeTests {
         try runTestGit(["commit", "-m", "Initial commit"], in: repoDir)
 
         // Ignored local files that should be copied
-        try writeFile(".env.local", content: "ROOT_LOCAL=1\n", in: repoDir)
-        try writeFile("web/admin/.env.local", content: "ADMIN_LOCAL=1\n", in: repoDir)
-        try writeFile("web/admin/.env.development", content: "ADMIN_DEV=1\n", in: repoDir)
-        try writeFile("ios/UGCMap/GoogleService-Info.plist", content: "<plist>secret</plist>\n", in: repoDir)
-        try writeFile("packages/api/keys/token.secret", content: "API_SECRET=1\n", in: repoDir)
+        try writeTestFile(".env.local", content: "ROOT_LOCAL=1\n", in: repoDir)
+        try writeTestFile("web/admin/.env.local", content: "ADMIN_LOCAL=1\n", in: repoDir)
+        try writeTestFile("web/admin/.env.development", content: "ADMIN_DEV=1\n", in: repoDir)
+        try writeTestFile("ios/UGCMap/GoogleService-Info.plist", content: "<plist>secret</plist>\n", in: repoDir)
+        try writeTestFile("packages/api/keys/token.secret", content: "API_SECRET=1\n", in: repoDir)
 
         // Files that must NOT be copied
-        try writeFile("sub/.env.local", content: "NESTED_LOCAL=1\n", in: repoDir)
-        try writeFile("web/admin/.env.skip", content: "NEGATED=1\n", in: repoDir)
-        try writeFile("notes.untracked-only", content: "NOT_IGNORED=1\n", in: repoDir)
+        try writeTestFile("sub/.env.local", content: "NESTED_LOCAL=1\n", in: repoDir)
+        try writeTestFile("web/admin/.env.skip", content: "NEGATED=1\n", in: repoDir)
+        try writeTestFile("notes.untracked-only", content: "NOT_IGNORED=1\n", in: repoDir)
 
         // Modify tracked file locally in source repo to verify it is not copied over the worktree checkout
-        try writeFile("web/admin/.env.example", content: "MODIFIED_IN_SOURCE=1\n", in: repoDir)
+        try writeTestFile("web/admin/.env.example", content: "MODIFIED_IN_SOURCE=1\n", in: repoDir)
 
         let worktree = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
         let wtURL = URL(fileURLWithPath: worktree.worktreePath)
@@ -1054,6 +1126,12 @@ struct GitWorktreeTests {
             }
             #expect(args == ["fetch", "origin"])
         }
+    }
+
+    private func writeTestFile(_ relativePath: String, content: String, in dir: URL) throws {
+        let url = dir.appendingPathComponent(relativePath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(content.utf8).write(to: url)
     }
 
     private func runTestGit(_ args: [String], in dir: URL) throws {
