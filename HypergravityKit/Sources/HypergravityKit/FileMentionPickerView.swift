@@ -41,13 +41,8 @@ struct FileMentionPickerView: View {
     let onSelect: (FileMentionCandidate) -> Void
     let onHover: (Int) -> Void
 
-    @State private var contentHeight: CGFloat = 0
-    private let maxListHeight: CGFloat = 316
-
     var body: some View {
-        let containerShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-
-        Group {
+        ComposerFloatingPickerChrome {
             if candidates.isEmpty {
                 if isLoading {
                     HStack(spacing: 8) {
@@ -62,96 +57,51 @@ struct FileMentionPickerView: View {
                     .padding(.vertical, 10)
                 }
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
-                                FileMentionRowView(
-                                    candidate: candidate,
-                                    isSelected: index == selectedIndex,
-                                    onTap: { onSelect(candidate) },
-                                    onHover: { isHovering in
-                                        if isHovering {
-                                            onHover(index)
-                                        }
-                                    }
-                                )
-                                .id(candidate.id)
-                            }
-                        }
-                        .padding(6)
-                        .onGeometryChange(for: CGFloat.self) { geo in
-                            geo.size.height
-                        } action: { newHeight in
-                            if abs(contentHeight - newHeight) > 0.5 {
-                                contentHeight = newHeight
-                            }
-                        }
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: contentHeight > 0 ? min(contentHeight, maxListHeight) : min(CGFloat(candidates.count) * 32 + 12, maxListHeight))
-                    .onChange(of: selectedIndex) { _, newIndex in
-                        guard candidates.indices.contains(newIndex) else { return }
-                        proxy.scrollTo(candidates[newIndex].id)
-                    }
+                ComposerFloatingPickerList(
+                    items: candidates,
+                    selectedIndex: selectedIndex,
+                    onSelect: onSelect,
+                    onHover: onHover
+                ) { candidate in
+                    FileMentionRowContent(candidate: candidate)
                 }
             }
         }
-        .background(.regularMaterial, in: containerShape)
-        .overlay(
-            containerShape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.18), radius: 12, x: 0, y: 4)
     }
 }
 
-private struct FileMentionRowView: View {
+private struct FileMentionRowContent: View {
     let candidate: FileMentionCandidate
-    let isSelected: Bool
-    let onTap: () -> Void
-    let onHover: (Bool) -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 8) {
-                FileMentionTypeIcon(fileName: candidate.fileName)
-                    .frame(width: 20, alignment: .center)
+        HStack(spacing: 8) {
+            FileMentionTypeIcon(fileName: candidate.fileName)
+                .frame(width: 20, alignment: .center)
 
+            Text(highlightedMentionText(
+                candidate.fileName,
+                matchedIndices: candidate.fileNameMatchedIndices,
+                baseColor: .primary,
+                highlightColor: .accentColor
+            ))
+            .font(.body)
+            .lineLimit(1)
+            .layoutPriority(1)
+
+            if !candidate.directoryPath.isEmpty {
                 Text(highlightedMentionText(
-                    candidate.fileName,
-                    matchedIndices: candidate.fileNameMatchedIndices,
-                    baseColor: .primary,
+                    candidate.directoryPath,
+                    matchedIndices: candidate.directoryMatchedIndices,
+                    baseColor: .secondary,
                     highlightColor: .accentColor
                 ))
                 .font(.body)
                 .lineLimit(1)
-                .layoutPriority(1)
-
-                if !candidate.directoryPath.isEmpty {
-                    Text(highlightedMentionText(
-                        candidate.directoryPath,
-                        matchedIndices: candidate.directoryMatchedIndices,
-                        baseColor: .secondary,
-                        highlightColor: .accentColor
-                    ))
-                    .font(.body)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                }
-
-                Spacer(minLength: 0)
+                .truncationMode(.middle)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                isSelected ? Color.primary.opacity(0.09) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(Rectangle())
+
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .onHover(perform: onHover)
     }
 }
 
