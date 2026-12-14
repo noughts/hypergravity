@@ -472,9 +472,9 @@ private struct SidebarPullRequestRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             if pullRequest.hasMergeConflict {
-                Image(systemName: "exclamationmark.triangle.fill")
+                Image(systemName: "xmark.circle.fill")
                     .font(.subheadline)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.red)
                     .accessibilityLabel(Text("Merge conflicts"))
                     .help(Text("This pull request has merge conflicts"))
             }

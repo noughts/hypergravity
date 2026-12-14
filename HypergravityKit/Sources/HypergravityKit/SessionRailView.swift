@@ -662,12 +662,12 @@ private struct SessionPullRequestSection: View {
                     NSWorkspace.shared.open(pullRequest.url)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        Image(systemName: "xmark.circle.fill")
                             .font(.body)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.red)
                         Text("Merge conflicts")
                             .font(.body.weight(.medium))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.red)
                         Spacer(minLength: 0)
                     }
                     .padding(.top, 2)
