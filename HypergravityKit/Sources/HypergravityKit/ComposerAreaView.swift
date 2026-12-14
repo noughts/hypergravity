@@ -622,7 +622,7 @@ nonisolated func composerNSRange(from selection: TextSelection?, in text: String
 /// SwiftUI の `TextField(axis: .vertical)` は内部で TextKit 2 を使うため、macOS 26 で複数行になると
 /// 各行を均等幅に縮めて右側に不自然な余白を作る。TextKit 1 の `NSTextView` を使うことで、
 /// 単語境界と禁則処理を守りつつ右端まで自然に埋めて折り返す。
-private struct ComposerTextView: NSViewRepresentable {
+struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var selection: TextSelection?
     @Binding var isFocused: Bool
@@ -690,7 +690,6 @@ private struct ComposerTextView: NSViewRepresentable {
         textView.onWindowChange = { [weak coordinator = context.coordinator] window in
             coordinator?.parent.onWindowChange(window)
         }
-        textView.string = text
 
         let scrollView = ComposerScrollView()
         scrollView.documentView = textView

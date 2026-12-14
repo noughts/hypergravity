@@ -548,6 +548,44 @@ struct ComposerObservationTests {
     }
 
     @MainActor
+    @Test func composerTextViewDoesNotMutateSelectionDuringInitialLayout() throws {
+        for initialText in ["", "existing draft"] {
+            var selectionSetCount = 0
+
+            let view = ComposerTextView(
+                text: .constant(initialText),
+                selection: Binding(get: { nil }, set: { _ in selectionSetCount += 1 }),
+                isFocused: .constant(false),
+                accessibilityLabel: "Prompt",
+                minLines: 1,
+                maxLines: 8,
+                sendKeyBehavior: .returnKey,
+                canPasteImages: { false },
+                onPasteImages: { false },
+                onWindowChange: { _ in },
+                onSubmit: {}
+            )
+            .frame(width: 480)
+
+            let hostingView = NSHostingView(rootView: view)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 120),
+                styleMask: [.titled, .closable],
+                backing: .buffered,
+                defer: false
+            )
+            defer { window.close() }
+            window.contentView = hostingView
+            window.layoutIfNeeded()
+            hostingView.layoutSubtreeIfNeeded()
+
+            let textView = try #require(findEditableTextView(in: hostingView))
+            #expect(textView.string == initialText)
+            #expect(selectionSetCount == 0)
+        }
+    }
+
+    @MainActor
     @Test func composerDraftIsIsolatedBetweenNewSessionAndExistingSessions() {
         let defaults = UserDefaults(suiteName: "HypergravityDraftIsolation.\(UUID().uuidString)")!
         let store = HypergravityStore(userDefaults: defaults)
