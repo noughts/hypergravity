@@ -230,7 +230,7 @@ struct ContentView: View {
             prRefreshTrigger += 1
             Task { await store.refreshQuotaUsage() }
         }
-        .environment(\.thoughtTranslationCoordinator, store.thoughtTranslation)
+        .environment(\.thoughtTranslationCache, store.thoughtTranslation.cache)
         .environment(\.sessionTerminalManager, terminalManager)
         .background(ThoughtTranslationHostView(coordinator: store.thoughtTranslation))
         .onAppear {

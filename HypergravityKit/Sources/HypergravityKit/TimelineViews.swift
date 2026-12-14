@@ -5,7 +5,6 @@ import os
 import QuickLook
 import QuickLookUI
 import SwiftUI
-import Translation
 
 struct TimelineItemView: View {
     let item: TimelineItem
@@ -1028,13 +1027,11 @@ private struct ThoughtBlockView: View {
     let text: String
     let timestamp: Date?
     let strategy: ThoughtTranslationStrategy
-    @Environment(\.thoughtTranslationCoordinator) private var translationCoordinator
+    @Environment(\.thoughtTranslationCache) private var translationCache
     @State private var showsOriginal = false
-    /// 言語データが未ダウンロードのとき、ボタンで始める翻訳リクエスト。
-    @State private var pendingRequest: ThoughtTranslationRequest?
 
     private var cacheEntry: ThoughtTranslationCache.Entry? {
-        translationCoordinator?.cache.entry(for: text, strategy: strategy, target: systemLanguage())
+        translationCache?.entry(for: text, strategy: strategy, target: systemLanguage())
     }
 
     var body: some View {
@@ -1047,7 +1044,13 @@ private struct ThoughtBlockView: View {
                 Label("Thinking", systemImage: "brain")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                translationControl(hasTranslation: hasTranslation)
+                if hasTranslation {
+                    Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
+                        showsOriginal.toggle()
+                    }
+                    .buttonStyle(.link)
+                    .font(.subheadline)
+                }
                 TimelineTimestampText(timestamp: timestamp)
             }
 
@@ -1062,37 +1065,6 @@ private struct ThoughtBlockView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        // 設定で翻訳方式が変わったら、まだ訳していないブロックの準備をやり直す。
-        .task(id: [text, strategy.rawValue]) { await prepareTranslation() }
-    }
-
-    @ViewBuilder
-    private func translationControl(hasTranslation: Bool) -> some View {
-        if hasTranslation {
-            Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
-                showsOriginal.toggle()
-            }
-            .buttonStyle(.link)
-            .font(.subheadline)
-        } else if let pendingRequest {
-            // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
-            Button("Translate", systemImage: "translate") {
-                translationCoordinator?.enqueue(pendingRequest, prioritize: true)
-            }
-            .buttonStyle(.link)
-            .font(.subheadline)
-        }
-    }
-
-    /// システム言語でない Thinking の翻訳を準備する。言語データがあればすぐ訳し、なければボタンを出す（副作用: 言語データの状態取得）。
-    private func prepareTranslation() async {
-        pendingRequest = nil
-        guard cacheEntry?.hasTranslations != true, let translationCoordinator else { return }
-        pendingRequest = await translationCoordinator.prepareTranslation(
-            for: text,
-            strategy: strategy,
-            prioritize: true
-        )
     }
 }
 
@@ -3637,7 +3609,7 @@ private struct ToolCallImageThumbnailsPreview: View {
         timestamp: Date(),
         strategy: .highFidelity
     )
-    .environment(\.thoughtTranslationCoordinator, ThoughtTranslationCoordinator(cache: cache))
+    .environment(\.thoughtTranslationCache, cache)
     .padding(20)
     .frame(width: 680)
     .preferredColorScheme(.dark)
