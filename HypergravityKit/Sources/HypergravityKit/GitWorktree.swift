@@ -355,6 +355,74 @@ private nonisolated func worktreeIncludePatternContainsParentTraversal(_ pattern
     }
 }
 
+private nonisolated let worktreeCheckoutWorkers = 4
+private nonisolated let worktreeIncludePathspecChunkSize = 500
+
+nonisolated func shouldExpandIgnoredDirectory(_ directoryPath: String, for patterns: [String]) -> Bool {
+    let dirSegments = directoryPath.split(separator: "/")
+    guard !dirSegments.isEmpty else { return false }
+
+    return patterns.contains { pattern in
+        guard !pattern.hasPrefix("!") else { return false }
+        let hadTrailingSlash = pattern.hasSuffix("/")
+        let patternSegments = pattern.split(separator: "/")
+        guard !patternSegments.isEmpty else { return false }
+
+        if patternSegments.count == 1 {
+            let single = patternSegments[0]
+            guard !containsGlobMetaCharacters(single) else { return false }
+            return dirSegments.contains(single)
+        }
+
+        if patternSegments[0] == "**" {
+            let directoryCandidates = hadTrailingSlash
+                ? patternSegments.dropFirst()
+                : patternSegments.dropFirst().dropLast()
+            return directoryCandidates.contains { segment in
+                !containsGlobMetaCharacters(segment) && dirSegments.contains(segment)
+            }
+        }
+
+        let sharedCount = min(patternSegments.count, dirSegments.count)
+        for index in 0..<sharedCount {
+            let patternSegment = patternSegments[index]
+            if patternSegment == "**" {
+                return true
+            }
+            if containsGlobMetaCharacters(patternSegment) {
+                return index > 0
+            }
+            if patternSegment != dirSegments[index] {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+private nonisolated func containsGlobMetaCharacters(_ segment: Substring) -> Bool {
+    segment.contains("*") || segment.contains("?") || segment.contains("[")
+}
+
+nonisolated func collectWorktreeIncludeCandidatePathspecs(
+    ignoredEntries: [String],
+    patterns: [String]
+) -> [String] {
+    var pathspecs: [String] = []
+    for entry in ignoredEntries {
+        if entry.hasSuffix("/") {
+            let directory = String(entry.dropLast())
+            if isSafeWorktreeIncludeRelativePath(directory),
+               shouldExpandIgnoredDirectory(directory, for: patterns) {
+                pathspecs.append(":(literal)\(directory)")
+            }
+        } else if isSafeWorktreeIncludeRelativePath(entry) {
+            pathspecs.append(":(literal)\(entry)")
+        }
+    }
+    return pathspecs
+}
+
 nonisolated func isSafeWorktreeIncludeRelativePath(_ relativePath: String) -> Bool {
     guard !relativePath.isEmpty,
           !relativePath.hasPrefix("/"),
@@ -623,7 +691,16 @@ nonisolated func createGitWorktree(
     let parentDir = URL(fileURLWithPath: worktreePath).deletingLastPathComponent()
     try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
-    let addArgs = ["worktree", "add", "--no-track", "-b", branchName, worktreePath, baseRef]
+    let canonicalRepoRoot = canonicalFilePath(for: URL(fileURLWithPath: repoRoot))
+    async let includedRelativePathsTask = resolveWorktreeIncludeFiles(
+        in: repoRoot,
+        canonicalRepositoryRoot: canonicalRepoRoot
+    )
+
+    let addArgs = [
+        "-c", "checkout.workers=\(worktreeCheckoutWorkers)",
+        "worktree", "add", "--quiet", "--no-track", "-b", branchName, worktreePath, baseRef
+    ]
     let addOutput = try await runGitCommand(arguments: addArgs, workingDirectory: repoRoot)
     guard addOutput.status == 0 else {
         let baseCheckArgs = ["rev-parse", "--verify", baseRef]
@@ -645,7 +722,13 @@ nonisolated func createGitWorktree(
         )
     }
 
-    await copyWorktreeIncludedFiles(from: repoRoot, to: worktreePath)
+    let includedRelativePaths = await includedRelativePathsTask
+    copyResolvedWorktreeIncludedFiles(
+        includedRelativePaths,
+        from: repoRoot,
+        canonicalRepositoryRoot: canonicalRepoRoot,
+        to: worktreePath
+    )
 
     return GitWorktreeInfo(
         worktreePath: worktreePath,
@@ -687,47 +770,51 @@ nonisolated func resolveWorktreeIncludeFiles(
         return []
     }
 
-    let lsArgs = ["ls-files", "--others", "--ignored", "-z"] + patterns.map { "--exclude=\($0)" }
-    let lsOutput: ProcessOutput
+    let ignoredOutput: ProcessOutput
     do {
-        lsOutput = try await runGitCommand(arguments: lsArgs, workingDirectory: repositoryRoot)
-    } catch {
-        worktreeLogger.warning("Failed to evaluate .worktreeinclude patterns: \(error.localizedDescription, privacy: .public)")
-        return []
-    }
-    guard lsOutput.status == 0 else {
-        worktreeLogger.warning("git ls-files for .worktreeinclude failed (exit \(lsOutput.status)): \(lsOutput.stderr, privacy: .public)")
-        return []
-    }
-
-    let candidates = parseGitLsFilesZ(lsOutput.stdout)
-        .filter(isSafeWorktreeIncludeRelativePath)
-    guard !candidates.isEmpty else {
-        return []
-    }
-
-    let checkInput = Data((candidates.joined(separator: "\0") + "\0").utf8)
-    let checkOutput: ProcessOutput
-    do {
-        checkOutput = try await runGitCommand(
-            arguments: ["check-ignore", "--stdin", "-z"],
-            workingDirectory: repositoryRoot,
-            standardInput: checkInput
+        ignoredOutput = try await runGitCommand(
+            arguments: ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+            workingDirectory: repositoryRoot
         )
     } catch {
-        worktreeLogger.warning("Failed to run git check-ignore for .worktreeinclude: \(error.localizedDescription, privacy: .public)")
+        worktreeLogger.warning("Failed to list ignored files for .worktreeinclude: \(error.localizedDescription, privacy: .public)")
+        return []
+    }
+    guard ignoredOutput.status == 0 else {
+        worktreeLogger.warning("git ls-files --directory for .worktreeinclude failed (exit \(ignoredOutput.status)): \(ignoredOutput.stderr, privacy: .public)")
         return []
     }
 
-    if checkOutput.status == 1 {
-        return []
-    }
-    guard checkOutput.status == 0 else {
-        worktreeLogger.warning("git check-ignore for .worktreeinclude failed (exit \(checkOutput.status)): \(checkOutput.stderr, privacy: .public)")
+    let candidatePathspecs = collectWorktreeIncludeCandidatePathspecs(
+        ignoredEntries: parseGitLsFilesZ(ignoredOutput.stdout),
+        patterns: patterns
+    )
+    guard !candidatePathspecs.isEmpty else {
         return []
     }
 
-    return parseGitLsFilesZ(checkOutput.stdout)
+    let excludeArgs = ["ls-files", "--others", "--ignored", "-z"] + patterns.map { "--exclude=\($0)" } + ["--"]
+    var matchedPaths: [String] = []
+    for startIndex in stride(from: 0, to: candidatePathspecs.count, by: worktreeIncludePathspecChunkSize) {
+        let endIndex = min(startIndex + worktreeIncludePathspecChunkSize, candidatePathspecs.count)
+        let lsOutput: ProcessOutput
+        do {
+            lsOutput = try await runGitCommand(
+                arguments: excludeArgs + candidatePathspecs[startIndex..<endIndex],
+                workingDirectory: repositoryRoot
+            )
+        } catch {
+            worktreeLogger.warning("Failed to evaluate .worktreeinclude patterns: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
+        guard lsOutput.status == 0 else {
+            worktreeLogger.warning("git ls-files for .worktreeinclude failed (exit \(lsOutput.status)): \(lsOutput.stderr, privacy: .public)")
+            return []
+        }
+        matchedPaths.append(contentsOf: parseGitLsFilesZ(lsOutput.stdout).filter(isSafeWorktreeIncludeRelativePath))
+    }
+
+    return matchedPaths
 }
 
 /// 副作用: `.worktreeinclude` に一致する ignored ファイルを安全に新規 worktree へコピーする。
@@ -738,10 +825,25 @@ nonisolated func copyWorktreeIncludedFiles(from repositoryRoot: String, to workt
         in: repositoryRoot,
         canonicalRepositoryRoot: canonicalRepoRoot
     )
+    copyResolvedWorktreeIncludedFiles(
+        relativePaths,
+        from: repositoryRoot,
+        canonicalRepositoryRoot: canonicalRepoRoot,
+        to: worktreePath
+    )
+}
+
+private nonisolated func copyResolvedWorktreeIncludedFiles(
+    _ relativePaths: [String],
+    from repositoryRoot: String,
+    canonicalRepositoryRoot: String,
+    to worktreePath: String
+) {
     guard !relativePaths.isEmpty else {
         return
     }
 
+    let repoURL = URL(fileURLWithPath: repositoryRoot)
     let fileManager = FileManager.default
     let worktreeURL = URL(fileURLWithPath: worktreePath)
     let canonicalWorktreeRoot = canonicalFilePath(for: worktreeURL)
@@ -754,7 +856,7 @@ nonisolated func copyWorktreeIncludedFiles(from repositoryRoot: String, to workt
             continue
         }
 
-        guard isPathWithinDirectory(canonicalFilePath(for: sourceURL), directory: canonicalRepoRoot) else {
+        guard isPathWithinDirectory(canonicalFilePath(for: sourceURL), directory: canonicalRepositoryRoot) else {
             worktreeLogger.warning("Skipping .worktreeinclude entry resolving outside repository: \(relativePath, privacy: .public)")
             continue
         }
