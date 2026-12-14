@@ -226,6 +226,103 @@ struct ToolCallTimelineTests {
         #expect(queue.inFlight == nil)
     }
 
+    @Test func thoughtTranslationQueuePrioritizesNewAndPromotesExistingPendingRequests() {
+        let english = Locale.Language(identifier: "en-US")
+        let japanese = Locale.Language(identifier: "ja-JP")
+
+        let bg1 = ThoughtTranslationRequest(text: "Background 1", source: english, target: japanese, strategy: .highFidelity)
+        let bg2 = ThoughtTranslationRequest(text: "Background 2", source: english, target: japanese, strategy: .highFidelity)
+        let bg3 = ThoughtTranslationRequest(text: "Background 3", source: english, target: japanese, strategy: .highFidelity)
+        let fg = ThoughtTranslationRequest(text: "Foreground", source: english, target: japanese, strategy: .highFidelity)
+
+        var queue = ThoughtTranslationQueue()
+        _ = queue.enqueue(bg1)
+        _ = queue.enqueue(bg2)
+        _ = queue.enqueue(bg3)
+
+        // 実行中（inFlight）を 1 件取り出したあと、優先リクエストは先頭へ差し込まれる
+        #expect(queue.takeNext(for: bg1.sessionKey) == bg1)
+        #expect(queue.enqueue(fg, prioritize: true) == nil)
+        // 既に待機中のリクエストを優先指定すると先頭へ繰り上がる
+        #expect(queue.enqueue(bg3, prioritize: true) == nil)
+        // 実行中リクエストへの優先指定は無視される
+        #expect(queue.enqueue(bg1, prioritize: true) == nil)
+
+        #expect(queue.takeNext(for: bg1.sessionKey) == bg3)
+        #expect(queue.takeNext(for: bg1.sessionKey) == fg)
+        #expect(queue.takeNext(for: bg1.sessionKey) == bg2)
+        #expect(queue.takeNext(for: bg1.sessionKey) == nil)
+    }
+
+    @Test func thoughtTranslationQueueContainsOrPromoteChecksInFlightAndPromotesPending() {
+        let english = Locale.Language(identifier: "en-US")
+        let japanese = Locale.Language(identifier: "ja-JP")
+
+        let r1 = ThoughtTranslationRequest(text: "One", source: english, target: japanese, strategy: .highFidelity)
+        let r2 = ThoughtTranslationRequest(text: "Two", source: english, target: japanese, strategy: .highFidelity)
+        let r3 = ThoughtTranslationRequest(text: "Three", source: english, target: japanese, strategy: .highFidelity)
+
+        var queue = ThoughtTranslationQueue()
+        _ = queue.enqueue(r1)
+        _ = queue.enqueue(r2)
+        _ = queue.enqueue(r3)
+        _ = queue.takeNext(for: r1.sessionKey)
+
+        // 実行中（inFlight）は検出される
+        let foundInFlight = queue.containsOrPromote(text: "One", strategy: .highFidelity, target: japanese, prioritize: true)
+        #expect(foundInFlight)
+        // 別方式・未登録は false
+        let foundDifferentStrategy = queue.containsOrPromote(text: "Two", strategy: .lowLatency, target: japanese, prioritize: true)
+        let foundMissing = queue.containsOrPromote(text: "Missing", strategy: .highFidelity, target: japanese, prioritize: true)
+        #expect(!foundDifferentStrategy)
+        #expect(!foundMissing)
+        // 待機中の r3 を prioritize: true で照会すると先頭へ繰り上がる
+        let promotedPending = queue.containsOrPromote(text: "Three", strategy: .highFidelity, target: japanese, prioritize: true)
+        #expect(promotedPending)
+        #expect(queue.takeNext(for: r1.sessionKey) == r3)
+        #expect(queue.takeNext(for: r1.sessionKey) == r2)
+    }
+
+    @Test func liveThoughtPretranslationTargetsFiltersReplaysAndPrioritizesActiveSession() {
+        let now = Date()
+        let batch: [ACPEventEnvelope] = [
+            // session/load リプレイ（receivedAt == nil）は除外
+            ACPEventEnvelope(sequence: 1, event: .sessionUpdate(sessionId: "s-active", update: .agentThoughtChunk("Replayed thought"), receivedAt: nil)),
+            // 未ロードセッションは除外
+            ACPEventEnvelope(sequence: 2, event: .sessionUpdate(sessionId: "s-unloaded", update: .agentThoughtChunk("Unloaded thought"), receivedAt: now)),
+            // 空チャンク・思考以外は除外
+            ACPEventEnvelope(sequence: 3, event: .sessionUpdate(sessionId: "s-active", update: .agentThoughtChunk(""), receivedAt: now)),
+            ACPEventEnvelope(sequence: 4, event: .sessionUpdate(sessionId: "s-active", update: .agentMessageChunk("Normal message"), receivedAt: now)),
+            // 非アクティブセッションのライブ思考は prioritize: false
+            ACPEventEnvelope(sequence: 5, event: .sessionUpdate(sessionId: "s-bg", update: .agentThoughtChunk("Background thought"), receivedAt: now)),
+            // アクティブセッションのライブ思考は prioritize: true
+            ACPEventEnvelope(sequence: 6, event: .sessionUpdate(sessionId: "s-active", update: .agentThoughtChunk("Active thought"), receivedAt: now)),
+            // 同一テキストがアクティブでも届いたら重複を増やさず prioritize: true に昇格
+            ACPEventEnvelope(sequence: 7, event: .sessionUpdate(sessionId: "s-active", update: .agentThoughtChunk("Background thought"), receivedAt: now)),
+        ]
+
+        let targets = liveThoughtPretranslationTargets(
+            from: batch,
+            loadedSessionIds: ["s-active", "s-bg"],
+            activeSessionId: "s-active"
+        )
+        #expect(targets == [
+            ThoughtPretranslationTarget(text: "Background thought", prioritize: true),
+            ThoughtPretranslationTarget(text: "Active thought", prioritize: true),
+        ])
+
+        let bgOnly = liveThoughtPretranslationTargets(
+            from: [
+                ACPEventEnvelope(sequence: 8, event: .sessionUpdate(sessionId: "s-bg", update: .agentThoughtChunk("Only background"), receivedAt: now))
+            ],
+            loadedSessionIds: ["s-active", "s-bg"],
+            activeSessionId: "s-active"
+        )
+        #expect(bgOnly == [
+            ThoughtPretranslationTarget(text: "Only background", prioritize: false),
+        ])
+    }
+
     @Test @MainActor func thoughtTranslationCoordinatorDefersUntilAttachedAndSkipsCached() {
         let cache = ThoughtTranslationCache()
         let coordinator = ThoughtTranslationCoordinator(cache: cache)
