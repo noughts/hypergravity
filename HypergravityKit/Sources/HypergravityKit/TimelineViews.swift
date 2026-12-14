@@ -1096,16 +1096,34 @@ private struct ThoughtBlockView: View {
     }
 }
 
+struct LiveDurationTimelineSchedule: TimelineSchedule {
+    let startDate: Date
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> UnfoldFirstSequence<Date> {
+        let origin = self.startDate
+        let lowFrequency = mode == .lowFrequency
+        return sequence(first: startDate) { current in
+            nextLiveDurationTickDate(after: current, startDate: origin, lowFrequency: lowFrequency)
+        }
+    }
+}
+
 struct LiveDurationText: View {
     let startDate: Date
 
     var body: some View {
-        TimelineView(.periodic(from: startDate, by: 0.1)) { context in
-            Text(formatToolCallDuration(context.date.timeIntervalSince(startDate)))
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .fixedSize()
-        }
+        Text("00m 00s")
+            .font(.callout.monospacedDigit())
+            .hidden()
+            .accessibilityHidden(true)
+            .overlay(alignment: .leading) {
+                TimelineView(LiveDurationTimelineSchedule(startDate: startDate)) { context in
+                    Text(formatLiveDuration(context.date.timeIntervalSince(startDate)))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
+                }
+            }
     }
 }
 

@@ -425,8 +425,9 @@ struct SidebarView: View {
                     .controlSize(.mini)
                     .help("Running")
             case .checksInProgress:
-                ProgressView()
-                    .controlSize(.mini)
+                Image(systemName: "circle.dotted")
+                    .font(.body)
+                    .foregroundStyle(.orange)
                     .help("Checks in progress")
             case .waitingForBackgroundTasks:
                 Image(systemName: "clock")

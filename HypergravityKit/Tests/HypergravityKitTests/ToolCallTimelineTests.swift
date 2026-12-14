@@ -816,6 +816,48 @@ struct ToolCallTimelineTests {
         #expect(formatToolCallDuration(3725.0) == "1h 2m")
     }
 
+    @Test func formatLiveDurationUsesTenthsUnderTenSecondsAndWholeSecondsAfter() {
+        #expect(formatLiveDuration(-1.0) == "0.0s")
+        #expect(formatLiveDuration(0.05) == "0.1s")
+        #expect(formatLiveDuration(9.94) == "9.9s")
+        #expect(formatLiveDuration(9.96) == "10s")
+        #expect(formatLiveDuration(10.0) == "10s")
+        #expect(formatLiveDuration(12.4) == "12s")
+        #expect(formatLiveDuration(59.4) == "59s")
+        #expect(formatLiveDuration(60.0) == "1m")
+        #expect(formatLiveDuration(85.2) == "1m 25s")
+        #expect(formatLiveDuration(3725.0) == "1h 2m")
+    }
+
+    @Test func nextLiveDurationTickDateSwitchesFromTenthsToWholeSecondsAtTenSeconds() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let t0 = nextLiveDurationTickDate(after: start.addingTimeInterval(-0.5), startDate: start)
+        #expect(abs(t0.timeIntervalSince(start)) < 1e-6)
+
+        let t1 = nextLiveDurationTickDate(after: start, startDate: start)
+        #expect(abs(t1.timeIntervalSince(start) - 0.1) < 1e-6)
+
+        let t2 = nextLiveDurationTickDate(after: start.addingTimeInterval(9.85), startDate: start)
+        #expect(abs(t2.timeIntervalSince(start) - 9.9) < 1e-6)
+
+        let t3 = nextLiveDurationTickDate(after: start.addingTimeInterval(9.9), startDate: start)
+        #expect(abs(t3.timeIntervalSince(start) - 10.0) < 1e-6)
+
+        let t4 = nextLiveDurationTickDate(after: start.addingTimeInterval(10.0), startDate: start)
+        #expect(abs(t4.timeIntervalSince(start) - 11.0) < 1e-6)
+
+        let t5 = nextLiveDurationTickDate(after: start.addingTimeInterval(10.4), startDate: start)
+        #expect(abs(t5.timeIntervalSince(start) - 11.0) < 1e-6)
+
+        let lowFreq = nextLiveDurationTickDate(
+            after: start.addingTimeInterval(0.2),
+            startDate: start,
+            lowFrequency: true
+        )
+        #expect(abs(lowFreq.timeIntervalSince(start) - 1.0) < 1e-6)
+    }
+
     @Test func toolCallGroupStartDateReturnsEarliestStartedAt() {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         let finished = ToolCallState(
