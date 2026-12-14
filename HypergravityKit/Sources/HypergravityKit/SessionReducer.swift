@@ -837,14 +837,12 @@ nonisolated func filterSlashCommands(
         return []
     }
     if query.isEmpty {
-        return Array(commands.prefix(8))
+        return commands
     }
     let lowered = query.lowercased()
-    return Array(
-        commands
-            .filter { $0.name.lowercased().contains(lowered) || $0.description.lowercased().contains(lowered) }
-            .prefix(8)
-    )
+    return commands.filter {
+        $0.name.lowercased().contains(lowered) || $0.description.lowercased().contains(lowered)
+    }
 }
 
 nonisolated func usageFraction(_ usage: ACPUsage) -> Double {

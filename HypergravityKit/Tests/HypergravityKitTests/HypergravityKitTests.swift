@@ -249,6 +249,15 @@ struct HypergravityKitTests {
         #expect(filterSlashCommands(commands, for: "/plan do something").isEmpty)
     }
 
+    @Test func filterSlashCommandsReturnsAllMatchingCommands() {
+        let commands = (1...12).map { index in
+            ACPSlashCommand(name: "cmd-\(index)", description: "Command \(index)")
+        }
+
+        #expect(filterSlashCommands(commands, for: "/").count == 12)
+        #expect(filterSlashCommands(commands, for: "/cmd-").count == 12)
+    }
+
     @Test func applyConfigOverridesReplacesOnlyMatchingOption() {
         let options = [
             ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "m1", options: []),
