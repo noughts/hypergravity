@@ -129,6 +129,70 @@ struct ReplySuggestionTests {
         #expect(normalizedReplySuggestion(String(repeating: "a", count: 121)) == nil)
     }
 
+    @Test
+    func rejectsAgentPerspectiveQuestionsButAllowsUserRequests() {
+        // AI 視点の提案・確認疑問文は拒否
+        #expect(isAgentPerspectiveQuestion("Ready for Review へ切り替えますか？"))
+        #expect(isAgentPerspectiveQuestion("テストを実行しますか?"))
+        #expect(isAgentPerspectiveQuestion("リファクタリングしましょうか？"))
+        #expect(isAgentPerspectiveQuestion("このまま進めてよろしいですか？"))
+        #expect(isAgentPerspectiveQuestion("どちらにしますでしょうか？"))
+        #expect(isAgentPerspectiveQuestion("Should I switch it to Ready for Review?"))
+        #expect(isAgentPerspectiveQuestion("Would you like me to run the tests?"))
+        #expect(isAgentPerspectiveQuestion("Do you want me to commit the changes?"))
+
+        // ユーザーから AI への依頼・承諾は許容
+        #expect(!isAgentPerspectiveQuestion("はい、Ready for Review へ切り替えてください。"))
+        #expect(!isAgentPerspectiveQuestion("エラーを修正してもらえますか？"))
+        #expect(!isAgentPerspectiveQuestion("テストを実行していただけますか？"))
+        #expect(!isAgentPerspectiveQuestion("このビルドエラーは修正できますか？"))
+        #expect(!isAgentPerspectiveQuestion("Could you fix the build error?"))
+        #expect(!isAgentPerspectiveQuestion("Can you commit the changes?"))
+
+        // validatedReplySuggestion でも同様にフィルタされる
+        let genericSource = ReplySuggestionSource(
+            messageId: "a0",
+            agentMessage: "テストを追加しました。",
+            previousUserMessage: nil
+        )
+        #expect(validatedReplySuggestion("Ready for Review へ切り替えますか？", for: genericSource) == nil)
+        #expect(validatedReplySuggestion("Would you like me to run the tests?", for: genericSource) == nil)
+        #expect(validatedReplySuggestion("エラーを修正してもらえますか？", for: genericSource) == "エラーを修正してもらえますか？")
+    }
+
+    @Test
+    func rejectsEchoesOfAgentOrPreviousUserMessages() {
+        let draftPRSource = ReplySuggestionSource(
+            messageId: "a1",
+            agentMessage: """
+            PR #6282 の `Arnica Pipelineless Code Risks` チェックがパスしました。
+
+            現在は Draft PR の状態です。CI の `test` チェックと Copilot レビューを進める準備ができていれば、Ready for Review へ切り替えますか？
+            """,
+            previousUserMessage: "PR #6282 updated:\n- CI passed (1 check)"
+        )
+        #expect(validatedReplySuggestion("Ready for Review へ切り替えますか？", for: draftPRSource) == nil)
+        #expect(validatedReplySuggestion("はい、Ready for Review へ切り替えてください。", for: draftPRSource) == "はい、Ready for Review へ切り替えてください。")
+
+        let factualSource = ReplySuggestionSource(
+            messageId: "a2",
+            agentMessage: "はい、まだ有効です。`config.ts` で有効化されており、ログイン時に実行されます。",
+            previousUserMessage: "この機能ってまだ有効だっけ？"
+        )
+        #expect(validatedReplySuggestion("有効です。", for: factualSource) == nil)
+        #expect(validatedReplySuggestion("はい、まだ有効です。", for: factualSource) == nil)
+        #expect(validatedReplySuggestion("この機能ってまだ有効だっけ？", for: factualSource) == nil)
+
+        // 選択肢の短い単語は AI メッセージに含まれていても句点・疑問符がなければ許容
+        let choiceSource = ReplySuggestionSource(
+            messageId: "a3",
+            agentMessage: "案1（UserDefaults）と案2（JSON）があります。どちらにしますか？",
+            previousUserMessage: "保存方法はどうする？"
+        )
+        #expect(validatedReplySuggestion("UserDefaults", for: choiceSource) == "UserDefaults")
+        #expect(validatedReplySuggestion("案1のUserDefaultsで進めてください。", for: choiceSource) == "案1のUserDefaultsで進めてください。")
+    }
+
     @MainActor
     @Test
     func cachesBothSuggestionsAndNilResultsAndEvictsOldest() {
