@@ -923,6 +923,81 @@ struct GitHubPullRequestTests {
             PullRequestReviewSummary(id: "PRR_dismissed", state: .dismissed, authorLogin: "bob")
         ])
     }
+
+    private func makeTestPullRequest(
+        status: PullRequestStatus,
+        checks: PullRequestChecksSummary?
+    ) -> GitHubPullRequest {
+        GitHubPullRequest(
+            number: 100,
+            title: "Test PR",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/100")!,
+            status: status,
+            headRefName: "feat/test",
+            checks: checks
+        )
+    }
+
+    @Test func pullRequestHasPendingChecksOnlyWhenOpenAndPending() {
+        let pendingChecks = PullRequestChecksSummary(passed: 3, failed: 0, pending: 1, skipped: 0)
+        let passedChecks = PullRequestChecksSummary(passed: 4, failed: 0, pending: 0, skipped: 0)
+
+        #expect(makeTestPullRequest(status: .open, checks: pendingChecks).hasPendingChecks)
+        #expect(makeTestPullRequest(status: .draft, checks: pendingChecks).hasPendingChecks)
+        #expect(makeTestPullRequest(status: .inMergeQueue(position: 1), checks: pendingChecks).hasPendingChecks)
+        #expect(!makeTestPullRequest(status: .open, checks: passedChecks).hasPendingChecks)
+        #expect(!makeTestPullRequest(status: .open, checks: nil).hasPendingChecks)
+        #expect(!makeTestPullRequest(status: .merged, checks: pendingChecks).hasPendingChecks)
+        #expect(!makeTestPullRequest(status: .closed, checks: pendingChecks).hasPendingChecks)
+    }
+
+    @Test func sidebarSessionIndicatorReflectsPullRequestChecksAndPriority() {
+        let pendingChecks = PullRequestChecksSummary(passed: 34, failed: 0, pending: 2, skipped: 0)
+        let passedChecks = PullRequestChecksSummary(passed: 36, failed: 0, pending: 0, skipped: 0)
+        let pendingPR = makeTestPullRequest(status: .open, checks: pendingChecks)
+        let passedPR = makeTestPullRequest(status: .open, checks: passedChecks)
+        let mergedWithPendingPR = makeTestPullRequest(status: .merged, checks: pendingChecks)
+
+        #expect(sidebarSessionIndicator(loadedState: nil, pullRequest: pendingPR) == .checksInProgress)
+        #expect(sidebarSessionIndicator(loadedState: nil, pullRequest: passedPR) == nil)
+        #expect(sidebarSessionIndicator(loadedState: nil, pullRequest: mergedWithPendingPR) == nil)
+
+        let idleSession = SessionState(sessionId: "s-1", cwd: "/tmp/repo")
+        #expect(sidebarSessionIndicator(loadedState: idleSession, pullRequest: pendingPR) == .checksInProgress)
+
+        let waitingSession = SessionState(
+            sessionId: "s-1",
+            cwd: "/tmp/repo",
+            isRunning: true,
+            isWaitingForBackgroundTasks: true
+        )
+        #expect(sidebarSessionIndicator(loadedState: waitingSession, pullRequest: pendingPR) == .checksInProgress)
+        #expect(sidebarSessionIndicator(loadedState: waitingSession, pullRequest: passedPR) == .waitingForBackgroundTasks)
+
+        let runningSession = SessionState(sessionId: "s-1", cwd: "/tmp/repo", isRunning: true)
+        #expect(sidebarSessionIndicator(loadedState: runningSession, pullRequest: pendingPR) == .running)
+
+        let permission = ACPPermissionRequest(
+            requestID: .int(1),
+            sessionId: "s-1",
+            toolCallId: "t-1",
+            toolName: "run_command",
+            title: "ls",
+            argsText: "ls",
+            options: []
+        )
+        let permissionSession = appendPermissionRequest(permission, to: runningSession)
+        #expect(sidebarSessionIndicator(loadedState: permissionSession, pullRequest: pendingPR) == .permissionRequired)
+
+        let elicitation = ACPElicitationRequest(
+            requestID: .int(2),
+            sessionId: "s-1",
+            message: "Proceed?",
+            fields: []
+        )
+        let elicitationSession = appendElicitationRequest(elicitation, to: runningSession)
+        #expect(sidebarSessionIndicator(loadedState: elicitationSession, pullRequest: pendingPR) == .inputRequired)
+    }
 }
 
 private extension PullRequestFetchResult {

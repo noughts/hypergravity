@@ -6,6 +6,38 @@ nonisolated enum SidebarSelection: Hashable, Sendable {
     case session(String)
 }
 
+nonisolated enum SidebarSessionIndicator: Equatable, Sendable {
+    case permissionRequired
+    case inputRequired
+    case running
+    case checksInProgress
+    case waitingForBackgroundTasks
+}
+
+nonisolated func sidebarSessionIndicator(
+    loadedState: SessionState?,
+    pullRequest: GitHubPullRequest?
+) -> SidebarSessionIndicator? {
+    if let loadedState {
+        if !loadedState.pendingPermissions.isEmpty {
+            return .permissionRequired
+        }
+        if !loadedState.pendingElicitations.isEmpty {
+            return .inputRequired
+        }
+        if loadedState.isActivelyRunning {
+            return .running
+        }
+    }
+    if pullRequest?.hasPendingChecks == true {
+        return .checksInProgress
+    }
+    if loadedState?.isWaitingForBackgroundTasks == true {
+        return .waitingForBackgroundTasks
+    }
+    return nil
+}
+
 struct SidebarView: View {
     @Bindable var store: HypergravityStore
     @Binding var selectedUtilityPage: SidebarUtilityPage?
@@ -377,27 +409,32 @@ struct SidebarView: View {
                 }
             }
             Spacer(minLength: 4)
-            if let loadedState {
-                if !loadedState.pendingPermissions.isEmpty {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.body)
-                        .foregroundStyle(.orange)
-                        .help("Permission required")
-                } else if !loadedState.pendingElicitations.isEmpty {
-                    Image(systemName: "questionmark.bubble.fill")
-                        .font(.body)
-                        .foregroundStyle(.blue)
-                        .help("Input required")
-                } else if loadedState.isActivelyRunning {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .help("Running")
-                } else if loadedState.isWaitingForBackgroundTasks {
-                    Image(systemName: "clock")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .help("Waiting for background tasks…")
-                }
+            switch sidebarSessionIndicator(loadedState: loadedState, pullRequest: pullRequest) {
+            case .permissionRequired:
+                Image(systemName: "hand.raised.fill")
+                    .font(.body)
+                    .foregroundStyle(.orange)
+                    .help("Permission required")
+            case .inputRequired:
+                Image(systemName: "questionmark.bubble.fill")
+                    .font(.body)
+                    .foregroundStyle(.blue)
+                    .help("Input required")
+            case .running:
+                ProgressView()
+                    .controlSize(.mini)
+                    .help("Running")
+            case .checksInProgress:
+                ProgressView()
+                    .controlSize(.mini)
+                    .help("Checks in progress")
+            case .waitingForBackgroundTasks:
+                Image(systemName: "clock")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .help("Waiting for background tasks…")
+            case nil:
+                EmptyView()
             }
         }
         .padding(.leading, 12)
