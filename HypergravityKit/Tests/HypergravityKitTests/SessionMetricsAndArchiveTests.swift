@@ -216,6 +216,36 @@ struct SessionMetricsAndArchiveTests {
                 activeSessionTitle: "Active Session"
             ) == String(localized: "Plugins")
         )
+        #expect(
+            windowNavigationTitle(
+                selectedUtilityPage: nil,
+                isConnected: true,
+                activeSessionTitle: "Active Session",
+                hasMultipleSessionsSelected: true
+            ) == String(localized: "Multiple Sessions Selected")
+        )
+        #expect(
+            windowNavigationTitle(
+                selectedUtilityPage: .mcpServers,
+                isConnected: true,
+                activeSessionTitle: "Active Session",
+                hasMultipleSessionsSelected: true
+            ) == String(localized: "Multiple Sessions Selected")
+        )
+    }
+
+    @Test func multiSelectedSessionCountCountsOnlyExistingSessionsWhenMultipleSelected() {
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp", title: "One", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp", title: "Two", updatedAt: nil)
+        let s3 = ACPSessionSummary(sessionId: "s3", cwd: "/tmp", title: "Three", updatedAt: nil)
+        let sessions = [s1, s2, s3]
+
+        #expect(multiSelectedSessionCount(in: [], sessions: sessions) == nil)
+        #expect(multiSelectedSessionCount(in: [.session("s1")], sessions: sessions) == nil)
+        #expect(multiSelectedSessionCount(in: [.session("s1"), .session("s2")], sessions: sessions) == 2)
+        #expect(multiSelectedSessionCount(in: [.session("s1"), .session("s2"), .session("s3")], sessions: sessions) == 3)
+        #expect(multiSelectedSessionCount(in: [.utility(.mcpServers), .session("s1")], sessions: sessions) == nil)
+        #expect(multiSelectedSessionCount(in: [.session("s1"), .session("missing")], sessions: sessions) == nil)
     }
 
     @Test func partitionSessionsByArchiveSplitsPreservingOrder() {

@@ -144,6 +144,23 @@
         }
       }
     },
+    "%lld sessions selected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld sessions selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のセッションを選択中"
+          }
+        }
+      }
+    },
     "%lld skipped" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3366,6 +3383,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最小サイズ"
+          }
+        }
+      }
+    },
+    "Multiple Sessions Selected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multiple Sessions Selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数のセッションを選択中"
           }
         }
       }

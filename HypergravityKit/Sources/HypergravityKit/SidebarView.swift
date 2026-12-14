@@ -1,18 +1,17 @@
 import AppKit
 import SwiftUI
 
-struct SidebarView: View {
-    nonisolated private enum SidebarSelection: Hashable {
-        case utility(SidebarUtilityPage)
-        case session(String)
-    }
+nonisolated enum SidebarSelection: Hashable, Sendable {
+    case utility(SidebarUtilityPage)
+    case session(String)
+}
 
+struct SidebarView: View {
     @Bindable var store: HypergravityStore
     @Binding var selectedUtilityPage: SidebarUtilityPage?
+    @Binding var multiSelection: Set<SidebarSelection>
     @Binding var isComposerFocused: Bool
 
-    /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は selectedUtilityPage と store の activeSession から導出する
-    @State private var multiSelection: Set<SidebarSelection> = []
     @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
     @State private var isArchivedExpanded = false
     @State private var collapsedProjectGroupIds: Set<String> = []
@@ -116,6 +115,7 @@ struct SidebarView: View {
             return
         }
         selectedUtilityPage = nil
+        multiSelection = []
         if store.activeSessionId != target.sessionId {
             Task { await store.selectSession(target) }
         }

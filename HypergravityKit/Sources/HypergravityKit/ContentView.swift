@@ -17,9 +17,19 @@ struct ContentView: View {
     @Bindable var store: HypergravityStore
     @State private var isComposerFocused = false
     @State private var selectedUtilityPage: SidebarUtilityPage?
+    /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は selectedUtilityPage と store の activeSession から導出する
+    @State private var multiSelection: Set<SidebarSelection>
     @State private var prRefreshTrigger = 0
     @State private var inspectorTab: SessionInspectorTab = .info
     @State private var terminalManager = SessionTerminalManager()
+
+    init(
+        store: HypergravityStore,
+        initialMultiSelection: Set<SidebarSelection> = []
+    ) {
+        self.store = store
+        self._multiSelection = State(initialValue: initialMultiSelection)
+    }
 
     private var shouldPollPullRequests: Bool {
         let env = ProcessInfo.processInfo.environment
@@ -44,27 +54,19 @@ struct ContentView: View {
         return "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")|\(completedToolCallCount)"
     }
 
-    private var canShowSessionRail: Bool {
-        store.activeSession != nil && selectedUtilityPage == nil
+    private var selectedSessionCount: Int? {
+        guard multiSelection.count > 1 else { return nil }
+        return multiSelectedSessionCount(in: multiSelection, sessions: store.sessions)
     }
 
-    private var isShowingSessionRail: Bool {
-        canShowSessionRail && store.showSessionRail
+    private func canShowSessionRail(hasMultipleSessionsSelected: Bool) -> Bool {
+        store.activeSession != nil && selectedUtilityPage == nil && !hasMultipleSessionsSelected
     }
 
-    private var sessionRailPresented: Binding<Bool> {
-        Binding(
-            get: { isShowingSessionRail },
-            set: { newValue in
-                if canShowSessionRail {
-                    store.showSessionRail = newValue
-                }
-            }
-        )
-    }
-
-    private var activeSessionSummary: ACPSessionSummary? {
-        guard selectedUtilityPage == nil, let session = store.activeSession else { return nil }
+    private func activeSessionSummary(hasMultipleSessionsSelected: Bool) -> ACPSessionSummary? {
+        guard selectedUtilityPage == nil, !hasMultipleSessionsSelected, let session = store.activeSession else {
+            return nil
+        }
         return store.sessions.first { $0.sessionId == session.sessionId }
             ?? ACPSessionSummary(
                 sessionId: session.sessionId,
@@ -74,50 +76,63 @@ struct ContentView: View {
             )
     }
 
-    private var isActiveSessionArchived: Bool {
-        guard let sessionId = activeSessionSummary?.sessionId else { return false }
-        return store.archivedSessionIds.contains(sessionId)
-    }
-
-    private var windowTitle: String {
-        windowNavigationTitle(
-            selectedUtilityPage: selectedUtilityPage,
-            isConnected: store.isConnected,
-            activeSessionTitle: store.activeSession?.title
-        )
+    private func isSessionArchived(_ summary: ACPSessionSummary) -> Bool {
+        store.archivedSessionIds.contains(summary.sessionId)
     }
 
     var body: some View {
+        let multiSelectedCount = selectedSessionCount
+        let hasMultipleSessionsSelected = multiSelectedCount != nil
+        let canShowRail = canShowSessionRail(hasMultipleSessionsSelected: hasMultipleSessionsSelected)
+        let isShowingRail = canShowRail && store.showSessionRail
+        let railPresented = Binding(
+            get: { isShowingRail },
+            set: { newValue in
+                if canShowRail {
+                    store.showSessionRail = newValue
+                }
+            }
+        )
+        let activeSummary = activeSessionSummary(hasMultipleSessionsSelected: hasMultipleSessionsSelected)
+        let title = windowNavigationTitle(
+            selectedUtilityPage: selectedUtilityPage,
+            isConnected: store.isConnected,
+            activeSessionTitle: store.activeSession?.title,
+            hasMultipleSessionsSelected: hasMultipleSessionsSelected
+        )
+
         NavigationSplitView {
             SidebarView(
                 store: store,
                 selectedUtilityPage: $selectedUtilityPage,
+                multiSelection: $multiSelection,
                 isComposerFocused: $isComposerFocused
             )
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
-            detail
+            detail(multiSelectedCount: multiSelectedCount)
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle(windowTitle)
+                .navigationTitle(title)
                 .toolbar {
-                    if let summary = activeSessionSummary {
+                    if let summary = activeSummary {
+                        let isArchived = isSessionArchived(summary)
                         ToolbarItem(placement: .primaryAction) {
                             Button {
-                                if isActiveSessionArchived {
+                                if isArchived {
                                     store.unarchiveSession(summary)
                                 } else {
                                     Task { await store.archiveSession(summary) }
                                 }
                             } label: {
-                                Image(systemName: isActiveSessionArchived ? "tray.and.arrow.up" : "archivebox")
+                                Image(systemName: isArchived ? "tray.and.arrow.up" : "archivebox")
                             }
-                            .help(isActiveSessionArchived ? LocalizedStringKey("Unarchive Conversation") : LocalizedStringKey("Archive Conversation"))
-                            .accessibilityLabel(isActiveSessionArchived ? Text("Unarchive Conversation") : Text("Archive Conversation"))
+                            .help(isArchived ? LocalizedStringKey("Unarchive Conversation") : LocalizedStringKey("Archive Conversation"))
+                            .accessibilityLabel(isArchived ? Text("Unarchive Conversation") : Text("Archive Conversation"))
                         }
                     }
                 }
         }
-        .inspector(isPresented: sessionRailPresented) {
+        .inspector(isPresented: railPresented) {
             Group {
                 if let session = store.activeSession {
                     VStack(spacing: 0) {
@@ -178,11 +193,11 @@ struct ContentView: View {
                     }
                     .help(store.showSessionRail ? LocalizedStringKey("Hide Session Rail") : LocalizedStringKey("Show Session Rail"))
                     .accessibilityLabel(store.showSessionRail ? Text("Hide Session Rail") : Text("Show Session Rail"))
-                    .disabled(!canShowSessionRail)
+                    .disabled(!canShowRail)
                 }
             }
         }
-        .transaction(value: isShowingSessionRail) { transaction in
+        .transaction(value: isShowingRail) { transaction in
             transaction.animation = nil
             transaction.disablesAnimations = true
         }
@@ -234,9 +249,11 @@ struct ContentView: View {
 
     // MARK: - Detail
 
-    private var detail: some View {
+    private func detail(multiSelectedCount: Int?) -> some View {
         VStack(spacing: 0) {
-            if let selectedUtilityPage {
+            if let multiSelectedCount {
+                multipleSessionsSelectedView(count: multiSelectedCount)
+            } else if let selectedUtilityPage {
                 switch selectedUtilityPage {
                 case .mcpServers:
                     MCPServersView()
@@ -308,6 +325,15 @@ struct ContentView: View {
         }
     }
 
+    private func multipleSessionsSelectedView(count: Int) -> some View {
+        ContentUnavailableView {
+            Label("Multiple Sessions Selected", systemImage: "rectangle.stack")
+        } description: {
+            Text("\(count) sessions selected")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private func connectionErrorView(message: String) -> some View {
         ContentUnavailableView {
             Label("Antigravity CLI Connection Failed", systemImage: "terminal")
@@ -323,12 +349,26 @@ struct ContentView: View {
     }
 }
 
+/// 複数選択に含まれる既存セッションが 2 件以上のとき、その件数を返す。
+nonisolated func multiSelectedSessionCount(
+    in selection: Set<SidebarSelection>,
+    sessions: [ACPSessionSummary]
+) -> Int? {
+    guard selection.count > 1 else { return nil }
+    let count = sessions.count { selection.contains(.session($0.sessionId)) }
+    return count > 1 ? count : nil
+}
+
 /// ウィンドウのタイトルバーに表示するタイトルを決定する。
 nonisolated func windowNavigationTitle(
     selectedUtilityPage: SidebarUtilityPage?,
     isConnected: Bool,
-    activeSessionTitle: String?
+    activeSessionTitle: String?,
+    hasMultipleSessionsSelected: Bool = false
 ) -> String {
+    if hasMultipleSessionsSelected {
+        return String(localized: "Multiple Sessions Selected")
+    }
     switch selectedUtilityPage {
     case .mcpServers:
         return String(localized: "MCP Servers")
@@ -506,5 +546,32 @@ private func makePreviewStore(
 
     ContentView(store: store)
         .frame(width: 1200, height: 740)
+}
+
+#Preview("Multiple Sessions Selected") {
+    let now = ISO8601DateFormatter().string(from: Date())
+    let cwd = "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f"
+    let store = makePreviewStore(
+        session: SessionState(
+            sessionId: "s-1",
+            cwd: cwd,
+            title: "Casual Informal Greeting",
+            updatedAt: now
+        )
+    )
+    store.sessions.append(
+        ACPSessionSummary(
+            sessionId: "s-2",
+            cwd: cwd,
+            title: "Apple Intelligence の Private Cloud利用",
+            updatedAt: now
+        )
+    )
+
+    return ContentView(
+        store: store,
+        initialMultiSelection: [.session("s-1"), .session("s-2")]
+    )
+    .frame(width: 1200, height: 740)
 }
 #endif
