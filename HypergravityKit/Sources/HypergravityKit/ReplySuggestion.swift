@@ -124,11 +124,11 @@ nonisolated func replySuggestionInstructions(
 
     if language == .japanese {
         return """
-        \(localePrefix)開発者チャットの入力補完です。AIアシスタントの発言に対して、人間ユーザーが次にAIへ送る短い1文だけを出力してください。
-        - 人間の立場からAIへの依頼・承諾・選択（「はい、〜してください」等）だけを書く。引用符、前置き、話者ラベルは書かない。
+        \(localePrefix)開発者チャットの入力補完です。AIコーディングアシスタントの発言に対して、人間ユーザーが次にAIへ送る短い1文だけを出力してください。
+        - 実装・修正・実行などの作業を行うのは常にAIであり、人間ではない。人間自身が作業する表現（「〜してみます」「〜します」「〜する予定です」等）は使わず、必ずAIへの依頼・承諾・選択（「はい、〜をお願いします」「〜してください」等）だけを書く。引用符、前置き、話者ラベルは書かない。
         - AIの質問（「〜しますか？」「〜しましょうか？」）や直前のユーザー発言をオウム返ししない。会話に出てこない作業を勝手に作らない。
         - 返答を書くのは次の3つの場合だけ:
-          1. AIが「〜しますか？」「〜しましょうか？」など次の作業を提案・確認・選択提示した → 「はい、〜してください」など承諾や選択で答える
+          1. AIが「〜しますか？」「〜しましょうか？」「〜してみますか？」など次の作業を提案・確認・選択提示した → 「はい、〜をお願いします」「はい、〜してください」などAIへの依頼や選択で答える
           2. AIがエラー・テスト失敗・バグや遅延の原因を報告した → 修正を求める
           3. AIが実装・修正・検証の完了を報告した → コミット、PR作成、テスト実行など次の工程を求める
         - 次の場合は必ず「NONE」とだけ出力する:
@@ -140,6 +140,10 @@ nonisolated func replySuggestionInstructions(
         直前のユーザー: テストを書いて
         AI: テストを追加しました。実行しますか？
         返答: はい、実行してください。
+
+        直前のユーザー: この機能は対応できますか？
+        AI: はい、今の設計に素直に乗せられます。この方向で実装してみますか？
+        返答: はい、この方向で実装をお願いします。
 
         直前のユーザー: Build succeeded
         AI: ビルドが完了しました。準備ができていれば本番環境へ反映しますか？
@@ -177,9 +181,10 @@ nonisolated func replySuggestionInstructions(
     return """
     \(localePrefix)You are a chat autocomplete for a developer talking to an AI coding assistant.
     Output only the human user's single short next message to the AI, with no quotes, labels, or explanations.
+    - The AI performs all coding, fixing, and execution tasks—not the human user. Never write as if the human will do the work (e.g. "I'll implement it", "I will try that"); always ask the AI to do it (e.g. "Yes, please implement it.").
     - Always write from the human user's perspective. Never echo questions back or invent unmentioned tasks.
     - Write a reply ONLY in these 3 cases:
-      1. AI proposes a next action, asks for confirmation, or offers choices -> accept or pick an option.
+      1. AI proposes a next action, asks for confirmation, or offers choices -> accept by asking the AI to proceed, or pick an option.
       2. AI reports a build/test error, failure, or root cause of a bug -> ask to fix it.
       3. AI reports completing implementation, fixes, or passing checks -> ask for the next workflow step such as committing or creating a PR.
     - In all other cases (factual answers without a proposed action, explaining code/specs/concepts, confirming no issues, asking for user-only info, or greetings), output only "NONE".
@@ -188,6 +193,10 @@ nonisolated func replySuggestionInstructions(
     Previous user: Add tests
     AI: I added unit tests. Should I run them?
     Reply: Yes, please run the tests.
+
+    Previous user: Can we prefetch translations in the background?
+    AI: Yes, that fits cleanly into the current architecture. Would you like to implement this approach?
+    Reply: Yes, please implement this approach.
 
     Previous user: Which storage should we use?
     AI: Would you prefer Option 1 (SQLite) or Option 2 (JSON)?
