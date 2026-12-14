@@ -64,6 +64,10 @@ private struct UserMessageBubble: View {
     let images: [ACPImageContent]
     let timestamp: Date?
 
+    @State private var previewURL: URL?
+    @State private var previewURLs: [URL] = []
+    @State private var previewTask: Task<Void, Never>?
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             Spacer(minLength: 60)
@@ -73,16 +77,24 @@ private struct UserMessageBubble: View {
                     HStack(spacing: 8) {
                         ForEach(images) { image in
                             if let nsImage = NSImage(data: image.data) {
-                                Image(nsImage: nsImage)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(maxWidth: 220, maxHeight: 160)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                                    )
-                                    .help(image.filename ?? String(localized: "Image"))
+                                let label = image.filename ?? String(localized: "Image")
+                                Button {
+                                    openQuickLook(for: image)
+                                } label: {
+                                    Image(nsImage: nsImage)
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fit)
+                                        .frame(maxWidth: 220, maxHeight: 160)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .pointerStyle(.link)
+                                .accessibilityLabel(label)
+                                .help(label)
                             }
                         }
                     }
@@ -101,6 +113,34 @@ private struct UserMessageBubble: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
             )
+        }
+        .quickLookPreview($previewURL, in: previewURLs)
+        .onDisappear {
+            previewTask?.cancel()
+            previewTask = nil
+        }
+    }
+
+    private func openQuickLook(for selectedImage: ACPImageContent) {
+        previewTask?.cancel()
+        let currentImages = images
+        let selectedId = selectedImage.id
+        previewTask = Task {
+            let resolved = await Task.detached(priority: .userInitiated) {
+                var urls: [URL] = []
+                var selectedURL: URL?
+                for image in currentImages {
+                    guard let url = quickLookPreviewURL(for: image) else { continue }
+                    urls.append(url)
+                    if image.id == selectedId {
+                        selectedURL = url
+                    }
+                }
+                return (urls, selectedURL)
+            }.value
+            guard !Task.isCancelled, let selectedURL = resolved.1 else { return }
+            previewURLs = resolved.0
+            previewURL = selectedURL
         }
     }
 }
@@ -1609,7 +1649,7 @@ struct ToolCallThumbnailView: View {
 }
 
 /// 副作用: 指定した URL が読み取り可能なローカルファイルかどうかを確認する。
-private nonisolated func isReadableLocalFile(_ url: URL) -> Bool {
+nonisolated func isReadableLocalFile(_ url: URL) -> Bool {
     guard url.isFileURL else { return false }
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
@@ -3320,7 +3360,7 @@ private nonisolated func conversationSessionId(for url: URL) -> String? {
     return trimmed.isEmpty ? nil : trimmed
 }
 
-private nonisolated func normalizedLocalFileURL(for url: URL) -> URL? {
+nonisolated func normalizedLocalFileURL(for url: URL) -> URL? {
     guard url.isFileURL else { return nil }
     let path = url.path(percentEncoded: false)
     guard !path.isEmpty else { return nil }
