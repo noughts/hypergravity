@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuickLookUI
 import Testing
 @testable import HypergravityKit
 
@@ -577,5 +578,22 @@ struct MarkdownTests {
         #expect(!containsInlineCode(inlineMarkdown("裸のURL: https://example.com/path")))
         #expect(containsInlineCode(inlineMarkdown("コマンド `swift test` を実行")))
         #expect(containsInlineCode(inlineMarkdown("`code`")))
+    }
+
+    @MainActor
+    @Test func customTextViewsDoNotHijackQuickLookPreviewPanel() {
+        let panel = QLPreviewPanel.shared()
+        let inlineCodeTextView = InlineCodeNSTextView()
+        let composerTextView = ComposerNSTextView()
+
+        // 複数のファイルリンクを含んでいても、SwiftUI の .quickLookPreview パネルを
+        // NSTextView 自身の Responder Chain 実装で乗っ取らないこと
+        let attr = NSMutableAttributedString()
+        attr.append(NSAttributedString(string: "a.png\n", attributes: [.link: URL(filePath: "/tmp/a.png")]))
+        attr.append(NSAttributedString(string: "HomeView.swift\n", attributes: [.link: URL(filePath: "/tmp/HomeView.swift")]))
+        inlineCodeTextView.textStorage?.setAttributedString(attr)
+
+        #expect(inlineCodeTextView.acceptsPreviewPanelControl(panel) == false)
+        #expect(composerTextView.acceptsPreviewPanelControl(panel) == false)
     }
 }

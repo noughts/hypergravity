@@ -221,4 +221,49 @@ struct SessionCostTests {
 
         #expect(aggregateSessionCost(sessionId: emptyID, brainDirectoryURL: tempRoot) == nil)
     }
+
+    @Test func aggregateSessionCostIfChangedSkipsWhenStampUnchangedAndReloadsOnChange() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-cost-stamp-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let sessionID = "stamp-session"
+        let transcriptURL = agyTranscriptFileURL(sessionId: sessionID, brainDirectoryURL: tempRoot)
+        try FileManager.default.createDirectory(at: transcriptURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let line1 = #"{"step_index":0,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-medium","input_tokens":100000,"cache_read_tokens":0,"output_tokens":10000,"created_at":"2026-12-10T00:00:00Z"}"#
+        try line1.write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let fallback = utcDate(year: 2026, month: 12, day: 10)
+        let first = aggregateSessionCostIfChanged(
+            sessionId: sessionID,
+            previousStamp: nil,
+            brainDirectoryURL: tempRoot,
+            fallbackDate: fallback
+        )
+        #expect(first?.summary != nil)
+
+        let unchanged = aggregateSessionCostIfChanged(
+            sessionId: sessionID,
+            previousStamp: first?.stamp,
+            brainDirectoryURL: tempRoot,
+            fallbackDate: fallback
+        )
+        #expect(unchanged == nil)
+
+        let line2 = line1 + "\n" + #"{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-medium","input_tokens":100000,"cache_read_tokens":0,"output_tokens":10000,"created_at":"2026-12-10T00:01:00Z"}"#
+        try line2.write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let updated = aggregateSessionCostIfChanged(
+            sessionId: sessionID,
+            previousStamp: first?.stamp,
+            brainDirectoryURL: tempRoot,
+            fallbackDate: fallback
+        )
+        #expect(updated?.summary != nil)
+        if let firstCost = first?.summary?.totalCostUSD, let updatedCost = updated?.summary?.totalCostUSD {
+            #expect(updatedCost > firstCost)
+        }
+    }
 }

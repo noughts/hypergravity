@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuickLookUI
 import SwiftTerm
 import SwiftUI
 import UniformTypeIdentifiers
@@ -32,6 +33,8 @@ struct ComposerAreaView: View {
     @State private var isLoadingWorkspaceFiles = false
     @State private var selectedMentionIndex = 0
     @State private var dismissedMentionStartOffset: Int?
+    @State private var selectedSlashCommandIndex = 0
+    @State private var isSlashCommandPickerDismissed = false
 
     private var canSend: Bool {
         canSendPrompt(
@@ -92,15 +95,23 @@ struct ComposerAreaView: View {
         isFocused = true
     }
 
+    private func selectSlashCommand(_ command: ACPSlashCommand) {
+        store.applySlashCommand(command)
+        composerSelection = TextSelection(insertionPoint: store.composerText.endIndex)
+        selectedSlashCommandIndex = 0
+        isSlashCommandPickerDismissed = false
+        isFocused = true
+    }
+
     var body: some View {
-        let filteredCommands = store.filteredSlashCommands
+        let activeSlashCommands = isSlashCommandPickerDismissed ? [] : store.filteredSlashCommands
+        let clampedSlashCommandIndex = clampedPickerIndex(selectedSlashCommandIndex, count: activeSlashCommands.count)
+        let shouldShowSlashCommandPicker = !activeSlashCommands.isEmpty
         let activeMention = currentActiveMention
         let mentionStartOffset = mentionStartOffset(for: activeMention)
         let isMentionActive = activeMention != nil && !isMentionDismissed(activeMention)
         let activeCandidates = isMentionActive ? mentionCandidates : []
-        let clampedMentionIndex = activeCandidates.isEmpty
-            ? 0
-            : min(max(selectedMentionIndex, 0), activeCandidates.count - 1)
+        let clampedMentionIndex = clampedPickerIndex(selectedMentionIndex, count: activeCandidates.count)
         let shouldShowFileMentionPicker = isMentionActive && (!activeCandidates.isEmpty || isLoadingWorkspaceFiles)
         let mentionLoadTrigger = isMentionActive ? workspacePath : ""
         let mentionSearchTrigger = MentionSearchTrigger(
@@ -140,35 +151,6 @@ struct ComposerAreaView: View {
                     onSteer: { store.steerQueuedPrompt(id: $0) },
                     onRemove: { store.removeQueuedPrompt(id: $0) }
                 )
-            }
-
-            if !filteredCommands.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(filteredCommands) { cmd in
-                            Button {
-                                store.applySlashCommand(cmd)
-                                composerSelection = TextSelection(insertionPoint: store.composerText.endIndex)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("/\(cmd.name)")
-                                        .font(.body.monospaced().weight(.semibold))
-                                    if !cmd.description.isEmpty {
-                                        Text(cmd.description)
-                                            .font(.callout)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .frame(maxWidth: 220, alignment: .leading)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
             }
 
             GlassEffectContainer(spacing: 10) {
@@ -239,6 +221,8 @@ struct ComposerAreaView: View {
                                 onSubmit: {
                                     if shouldShowFileMentionPicker, !activeCandidates.isEmpty {
                                         selectFileMention(activeCandidates[clampedMentionIndex])
+                                    } else if shouldShowSlashCommandPicker {
+                                        selectSlashCommand(activeSlashCommands[clampedSlashCommandIndex])
                                     } else if canSend {
                                         store.sendCurrentPrompt()
                                     } else if isRunning, !queuedPrompts.isEmpty {
@@ -331,6 +315,15 @@ struct ComposerAreaView: View {
                             )
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.bottom, 8)
+                        } else if shouldShowSlashCommandPicker {
+                            SlashCommandPickerView(
+                                commands: activeSlashCommands,
+                                selectedIndex: clampedSlashCommandIndex,
+                                onSelect: { selectSlashCommand($0) },
+                                onHover: { selectedSlashCommandIndex = $0 }
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 8)
                         }
                     }
             }
@@ -341,6 +334,12 @@ struct ComposerAreaView: View {
         .onChange(of: store.composerText) { _, newText in
             if newText.isEmpty {
                 composerSelection = nil
+            }
+            if selectedSlashCommandIndex != 0 {
+                selectedSlashCommandIndex = 0
+            }
+            if !newText.hasPrefix("/"), isSlashCommandPickerDismissed {
+                isSlashCommandPickerDismissed = false
             }
         }
         .onChange(of: activeMention?.query) { _, _ in
@@ -428,27 +427,8 @@ struct ComposerAreaView: View {
             charactersIgnoringModifiers: event.charactersIgnoringModifiers,
             modifierFlags: event.modifierFlags
         ),
-           let mention = currentActiveMention,
-           !isMentionDismissed(mention) {
-            let clampedIndex = mentionCandidates.isEmpty
-                ? nil
-                : min(max(selectedMentionIndex, 0), mentionCandidates.count - 1)
-            switch (action, clampedIndex) {
-            case (.dismiss, _) where !mentionCandidates.isEmpty || isLoadingWorkspaceFiles:
-                dismissedMentionStartOffset = mentionStartOffset(for: mention)
-                return true
-            case (.moveDown, let index?):
-                selectedMentionIndex = (index + 1) % mentionCandidates.count
-                return true
-            case (.moveUp, let index?):
-                selectedMentionIndex = (index - 1 + mentionCandidates.count) % mentionCandidates.count
-                return true
-            case (.confirm, let index?):
-                selectFileMention(mentionCandidates[index])
-                return true
-            default:
-                break
-            }
+           handlePickerKeyAction(action) {
+            return true
         }
 
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
@@ -468,6 +448,43 @@ struct ComposerAreaView: View {
         }
 
         return false
+    }
+
+    private func handlePickerKeyAction(_ action: FileMentionPickerKeyAction) -> Bool {
+        if let mention = currentActiveMention, !isMentionDismissed(mention) {
+            if action == .dismiss {
+                guard !mentionCandidates.isEmpty || isLoadingWorkspaceFiles else { return false }
+                dismissedMentionStartOffset = mentionStartOffset(for: mention)
+                return true
+            }
+            guard !mentionCandidates.isEmpty else { return false }
+            switch action {
+            case .moveDown:
+                selectedMentionIndex = steppedPickerIndex(selectedMentionIndex, delta: 1, count: mentionCandidates.count)
+            case .moveUp:
+                selectedMentionIndex = steppedPickerIndex(selectedMentionIndex, delta: -1, count: mentionCandidates.count)
+            case .confirm:
+                selectFileMention(mentionCandidates[clampedPickerIndex(selectedMentionIndex, count: mentionCandidates.count)])
+            case .dismiss:
+                break
+            }
+            return true
+        }
+
+        guard !isSlashCommandPickerDismissed else { return false }
+        let commands = store.filteredSlashCommands
+        guard !commands.isEmpty else { return false }
+        switch action {
+        case .dismiss:
+            isSlashCommandPickerDismissed = true
+        case .moveDown:
+            selectedSlashCommandIndex = steppedPickerIndex(selectedSlashCommandIndex, delta: 1, count: commands.count)
+        case .moveUp:
+            selectedSlashCommandIndex = steppedPickerIndex(selectedSlashCommandIndex, delta: -1, count: commands.count)
+        case .confirm:
+            selectSlashCommand(commands[clampedPickerIndex(selectedSlashCommandIndex, count: commands.count)])
+        }
+        return true
     }
 
     private func handleEscapeCancelKeyDown(_ event: NSEvent) -> Bool {
@@ -605,7 +622,7 @@ nonisolated func composerNSRange(from selection: TextSelection?, in text: String
 /// SwiftUI の `TextField(axis: .vertical)` は内部で TextKit 2 を使うため、macOS 26 で複数行になると
 /// 各行を均等幅に縮めて右側に不自然な余白を作る。TextKit 1 の `NSTextView` を使うことで、
 /// 単語境界と禁則処理を守りつつ右端まで自然に埋めて折り返す。
-private struct ComposerTextView: NSViewRepresentable {
+struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var selection: TextSelection?
     @Binding var isFocused: Bool
@@ -673,7 +690,6 @@ private struct ComposerTextView: NSViewRepresentable {
         textView.onWindowChange = { [weak coordinator = context.coordinator] window in
             coordinator?.parent.onWindowChange(window)
         }
-        textView.string = text
 
         let scrollView = ComposerScrollView()
         scrollView.documentView = textView
@@ -877,12 +893,18 @@ private final class ComposerScrollView: NSScrollView {
     }
 }
 
-private final class ComposerNSTextView: NSTextView {
+final class ComposerNSTextView: NSTextView {
     var onFocusChange: (() -> Void)?
     var onCommandReturn: ((NSEvent) -> Bool)?
     var canPasteImages: (() -> Bool)?
     var onPasteImages: (() -> Bool)?
     var onWindowChange: ((NSWindow?) -> Void)?
+
+    /// 入力欄にフォーカスがある状態でツールコールサムネイル等の Quick Look を開いた際に、
+    /// `NSTextView` の既定実装が `QLPreviewPanel` のデータソースを乗っ取るのを防ぐ。
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        false
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

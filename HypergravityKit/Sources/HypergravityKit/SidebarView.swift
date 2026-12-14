@@ -1,18 +1,49 @@
 import AppKit
 import SwiftUI
 
-struct SidebarView: View {
-    nonisolated private enum SidebarSelection: Hashable {
-        case utility(SidebarUtilityPage)
-        case session(String)
-    }
+nonisolated enum SidebarSelection: Hashable, Sendable {
+    case utility(SidebarUtilityPage)
+    case session(String)
+}
 
+nonisolated enum SidebarSessionIndicator: Equatable, Sendable {
+    case permissionRequired
+    case inputRequired
+    case running
+    case checksInProgress
+    case waitingForBackgroundTasks
+}
+
+nonisolated func sidebarSessionIndicator(
+    loadedState: SessionState?,
+    pullRequest: GitHubPullRequest?
+) -> SidebarSessionIndicator? {
+    if let loadedState {
+        if !loadedState.pendingPermissions.isEmpty {
+            return .permissionRequired
+        }
+        if !loadedState.pendingElicitations.isEmpty {
+            return .inputRequired
+        }
+        if loadedState.isActivelyRunning {
+            return .running
+        }
+    }
+    if pullRequest?.hasPendingChecks == true {
+        return .checksInProgress
+    }
+    if loadedState?.isWaitingForBackgroundTasks == true {
+        return .waitingForBackgroundTasks
+    }
+    return nil
+}
+
+struct SidebarView: View {
     @Bindable var store: HypergravityStore
     @Binding var selectedUtilityPage: SidebarUtilityPage?
+    @Binding var multiSelection: Set<SidebarSelection>
     @Binding var isComposerFocused: Bool
 
-    /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は selectedUtilityPage と store の activeSession から導出する
-    @State private var multiSelection: Set<SidebarSelection> = []
     @State private var sessionsPendingDeletion: [ACPSessionSummary]?
     @State private var isArchivedExpanded = false
     @State private var collapsedProjectGroupIds: Set<String> = []
@@ -116,6 +147,7 @@ struct SidebarView: View {
             return
         }
         selectedUtilityPage = nil
+        multiSelection = []
         if store.activeSessionId != target.sessionId {
             Task { await store.selectSession(target) }
         }
@@ -375,27 +407,33 @@ struct SidebarView: View {
                 }
             }
             Spacer(minLength: 4)
-            if let loadedState {
-                if !loadedState.pendingPermissions.isEmpty {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.body)
-                        .foregroundStyle(.orange)
-                        .help("Permission required")
-                } else if !loadedState.pendingElicitations.isEmpty {
-                    Image(systemName: "questionmark.bubble.fill")
-                        .font(.body)
-                        .foregroundStyle(.blue)
-                        .help("Input required")
-                } else if loadedState.isActivelyRunning {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .help("Running")
-                } else if loadedState.isWaitingForBackgroundTasks {
-                    Image(systemName: "clock")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .help("Waiting for background tasks…")
-                }
+            switch sidebarSessionIndicator(loadedState: loadedState, pullRequest: pullRequest) {
+            case .permissionRequired:
+                Image(systemName: "hand.raised.fill")
+                    .font(.body)
+                    .foregroundStyle(.orange)
+                    .help("Permission required")
+            case .inputRequired:
+                Image(systemName: "questionmark.bubble.fill")
+                    .font(.body)
+                    .foregroundStyle(.blue)
+                    .help("Input required")
+            case .running:
+                ProgressView()
+                    .controlSize(.mini)
+                    .help("Running")
+            case .checksInProgress:
+                Image(systemName: "circle.dotted")
+                    .font(.body)
+                    .foregroundStyle(.orange)
+                    .help("Checks in progress")
+            case .waitingForBackgroundTasks:
+                Image(systemName: "clock")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .help("Waiting for background tasks…")
+            case nil:
+                EmptyView()
             }
         }
         .padding(.leading, 12)

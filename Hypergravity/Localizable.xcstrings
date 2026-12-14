@@ -144,6 +144,23 @@
         }
       }
     },
+    "%lld sessions selected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld sessions selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のセッションを選択中"
+          }
+        }
+      }
+    },
     "%lld skipped" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -876,6 +893,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "チェック"
+          }
+        }
+      }
+    },
+    "Checks in progress" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks in progress"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェック中"
           }
         }
       }
@@ -3370,6 +3404,23 @@
         }
       }
     },
+    "Multiple Sessions Selected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multiple Sessions Selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数のセッションを選択中"
+          }
+        }
+      }
+    },
     "New Conversation" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5736,24 +5787,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ツール呼び出し"
-          }
-        }
-      }
-    },
-    "Translate" : {
-      "comment" : "Button that downloads translation languages if needed and translates the thinking text",
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Translate"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "翻訳"
           }
         }
       }

@@ -22,7 +22,9 @@ struct SessionRailView: View {
     @State private var isCommandsExpanded = false
     @State private var fetchedChanges: (identity: String, summary: SessionChangesSummary)?
     @State private var fetchedCost: (sessionId: String, summary: SessionCostSummary)?
+    @State private var lastCostStamp: (sessionId: String, stamp: SessionCostPollStamp)?
     @State private var fetchedContextBreakdown: (sessionId: String, breakdown: SessionContextBreakdown)?
+    @State private var lastContextBreakdownStamp: (sessionId: String, stamp: SessionContextBreakdownPollStamp)?
     @State private var fetchedDuration: (sessionId: String, summary: SessionDurationSummary)?
     @State private var fetchedBackgroundTasks: (sessionId: String, tasks: [BackgroundTaskInfo])?
     @State private var changesRefreshTrigger = 0
@@ -100,11 +102,11 @@ struct SessionRailView: View {
     }
 
     private var costTaskID: String {
-        "\(session.sessionId)|\(session.isRunning)|\(appActivationTrigger)"
+        "\(session.sessionId)|\(session.isRunning)|\(session.isActivelyRunning)|\(appActivationTrigger)"
     }
 
     private var contextBreakdownTaskID: String {
-        "\(session.sessionId)|\(session.isRunning)|\(session.usage?.used ?? -1)|\(session.usage?.size ?? -1)|\(appActivationTrigger)"
+        "\(session.sessionId)|\(session.isRunning)|\(session.isActivelyRunning)|\(session.usage?.used ?? -1)|\(session.usage?.size ?? -1)|\(appActivationTrigger)"
     }
 
     private var durationTaskID: String {
@@ -211,50 +213,73 @@ struct SessionRailView: View {
             guard previewCost == nil else { return }
             let sessionId = session.sessionId
             let isRunning = session.isRunning
+            let pollIntervalMs = session.isActivelyRunning ? 1500 : 5000
+            var lastStamp = lastCostStamp?.sessionId == sessionId ? lastCostStamp?.stamp : nil
             while !Task.isCancelled {
+                let currentStamp = lastStamp
                 let worker = Task.detached(priority: .utility) {
-                    aggregateSessionCost(sessionId: sessionId)
+                    aggregateSessionCostIfChanged(
+                        sessionId: sessionId,
+                        previousStamp: currentStamp
+                    )
                 }
-                let fetched = await withTaskCancellationHandler {
+                let updated = await withTaskCancellationHandler {
                     await worker.value
                 } onCancel: {
                     worker.cancel()
                 }
                 guard !Task.isCancelled else { return }
-                if let fetched {
-                    fetchedCost = (sessionId: sessionId, summary: fetched)
-                } else if fetchedCost?.sessionId != sessionId {
-                    fetchedCost = nil
+                if let updated {
+                    lastStamp = updated.stamp
+                    lastCostStamp = (sessionId: sessionId, stamp: updated.stamp)
+                    if let fetched = updated.summary {
+                        if fetchedCost?.sessionId != sessionId || fetchedCost?.summary != fetched {
+                            fetchedCost = (sessionId: sessionId, summary: fetched)
+                        }
+                    } else if fetchedCost?.sessionId != sessionId {
+                        fetchedCost = nil
+                    }
                 }
                 guard isRunning else { return }
-                try? await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleep(for: .milliseconds(pollIntervalMs))
             }
         }
         .task(id: contextBreakdownTaskID) {
             guard previewContextBreakdown == nil else { return }
             let sessionId = session.sessionId
             let isRunning = session.isRunning
+            let pollIntervalMs = session.isActivelyRunning ? 1500 : 5000
             let reportedUsage = session.usage
+            var lastStamp = lastContextBreakdownStamp?.sessionId == sessionId ? lastContextBreakdownStamp?.stamp : nil
             while !Task.isCancelled {
+                let currentStamp = lastStamp
                 let worker = Task.detached(priority: .utility) {
-                    loadSessionContextBreakdown(
+                    loadSessionContextBreakdownIfChanged(
                         sessionId: sessionId,
-                        reportedUsage: reportedUsage
+                        reportedUsage: reportedUsage,
+                        previousStamp: currentStamp
                     )
                 }
-                let fetched = await withTaskCancellationHandler {
+                let updated = await withTaskCancellationHandler {
                     await worker.value
                 } onCancel: {
                     worker.cancel()
                 }
                 guard !Task.isCancelled else { return }
-                if let fetched {
-                    fetchedContextBreakdown = (sessionId: sessionId, breakdown: fetched)
-                } else if fetchedContextBreakdown?.sessionId != sessionId {
-                    fetchedContextBreakdown = nil
+                if let updated {
+                    lastStamp = updated.stamp
+                    lastContextBreakdownStamp = (sessionId: sessionId, stamp: updated.stamp)
+                    if let fetched = updated.breakdown {
+                        if fetchedContextBreakdown?.sessionId != sessionId
+                            || fetchedContextBreakdown?.breakdown != fetched {
+                            fetchedContextBreakdown = (sessionId: sessionId, breakdown: fetched)
+                        }
+                    } else if fetchedContextBreakdown?.sessionId != sessionId {
+                        fetchedContextBreakdown = nil
+                    }
                 }
                 guard isRunning else { return }
-                try? await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleep(for: .milliseconds(pollIntervalMs))
             }
         }
         .task(id: durationTaskID) {
@@ -436,10 +461,12 @@ struct SessionRailView: View {
                         Text("Updated")
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
-                        Text(date, format: .relative(presentation: .named))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .help(date.formatted(date: .abbreviated, time: .shortened))
+                        TimelineView(.periodic(from: date, by: 60)) { _ in
+                            Text(date.formatted(.relative(presentation: .named).locale(locale)))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .help(date.formatted(date: .abbreviated, time: .shortened))
                     }
                 }
 
@@ -700,9 +727,9 @@ private struct PullRequestChecksView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 if checks.isPending {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 14, height: 14)
+                    Image(systemName: "circle.dotted")
+                        .font(.body)
+                        .foregroundStyle(.orange)
                 } else if checks.failed > 0 {
                     Image(systemName: "xmark.circle.fill")
                         .font(.body)
@@ -768,7 +795,6 @@ private struct PullRequestChecksProgressBar: View {
                     }
                 }
                 .clipShape(Capsule())
-                .animation(.easeInOut(duration: 0.25), value: checks)
             }
         }
         .frame(height: 6)

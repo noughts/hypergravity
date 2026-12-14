@@ -113,19 +113,59 @@ struct ToolCallTimelineTests {
         #expect(skipped == ["Store.swift"])
     }
 
-    @Test func translatedThoughtReplacesTranslatedLinesAndKeepsLineBreaks() {
-        let text = "**Planning**\n\nReading files"
-        let translated = translatedThought(text, translations: ["**Planning**": inlineMarkdown("**計画中**")])
-        #expect(String(translated.characters) == "計画中\n\nReading files")
-        #expect(translated.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
-        #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
+    @Test func translatedThoughtPartsReplacesTranslatedLinesAndDropsTrailingBlankLines() {
+        let text = "Planning\n\nReading files\n\n  \n"
+        let translated = translatedThoughtParts(text, translations: ["Reading files": AttributedString("ファイルを読む")])
+        #expect(translated.title == nil)
+        #expect(translated.body.map { String($0.characters) } == "Planning\n\nファイルを読む")
+
+        let original = translatedThoughtParts(text, translations: [:])
+        #expect(original.title == nil)
+        #expect(original.body.map { String($0.characters) } == "Planning\n\nReading files")
     }
 
-    @Test func translatedThoughtDropsTrailingBlankLines() {
-        let text = "Planning\n\nReading files\n\n  \n"
-        #expect(String(translatedThought(text, translations: ["Reading files": AttributedString("ファイルを読む")]).characters) == "Planning\n\nファイルを読む")
-        #expect(String(translatedThought(text, translations: [:]).characters) == "Planning\n\nReading files")
-        #expect(String(translatedThought("\n \n", translations: [:]).characters) == "")
+    @Test func translatedThoughtPartsSplitsHeadingAndBodyWithTranslations() {
+        let text = "**Checking `foo.swift`**\n\nReading files\n\nSecond paragraph"
+        let translations: [String: AttributedString] = [
+            "**Checking `foo.swift`**": inlineMarkdown("**`foo.swift` を確認中**"),
+            "Reading files": AttributedString("ファイルを読む"),
+        ]
+
+        let translated = translatedThoughtParts(text, translations: translations)
+        #expect(translated.title.map { String($0.characters) } == "foo.swift を確認中")
+        #expect(translated.body.map { String($0.characters) } == "ファイルを読む\n\nSecond paragraph")
+        // ヘッダー側で一律のウェイトを当てるため strong emphasis は外し、code は維持する
+        let titleRuns = translated.title.map { Array($0.runs) } ?? []
+        #expect(titleRuns.allSatisfy { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) != true })
+        #expect(titleRuns.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+
+        let original = translatedThoughtParts(text, translations: [:])
+        #expect(original.title.map { String($0.characters) } == "Checking foo.swift")
+        #expect(original.body.map { String($0.characters) } == "Reading files\n\nSecond paragraph")
+        let originalTitleRuns = original.title.map { Array($0.runs) } ?? []
+        #expect(originalTitleRuns.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+    }
+
+    @Test func translatedThoughtPartsHandlesEdgeCases() {
+        // タイトルのみ
+        let titleOnly = translatedThoughtParts("\n**Planning**\n  \n", translations: [:])
+        #expect(titleOnly.title.map { String($0.characters) } == "Planning")
+        #expect(titleOnly.body == nil)
+
+        // 見出しなし
+        let bodyOnly = translatedThoughtParts("Just checking files.", translations: [:])
+        #expect(bodyOnly.title == nil)
+        #expect(bodyOnly.body.map { String($0.characters) } == "Just checking files.")
+
+        // 途中に ** がある行は見出しにしない
+        let multipleBold = translatedThoughtParts("**A** and **B**\n\nNext line", translations: [:])
+        #expect(multipleBold.title == nil)
+        #expect(multipleBold.body.map { String($0.characters) } == "A and B\n\nNext line")
+
+        // 空白のみ
+        let empty = translatedThoughtParts(" \n \n ", translations: [:])
+        #expect(empty.title == nil)
+        #expect(empty.body == nil)
     }
 
     @Test func normalizingTranslatedInlineCodeStripsCodeIntentFromSurroundingSpaces() {
@@ -135,7 +175,7 @@ struct ToolCallTimelineTests {
         translated.append(codeRun)
         translated.append(AttributedString("モディファイア"))
 
-        let normalized = translatedThought("raw", translations: ["raw": translated])
+        let normalized = translatedThoughtParts("raw", translations: ["raw": translated]).body ?? AttributedString()
         #expect(String(normalized.characters) == "ネイティブ  .alignmentGuide モディファイア")
 
         let codeTexts = normalized.runs
@@ -366,7 +406,7 @@ struct ToolCallTimelineTests {
         nonisolated(unsafe) var didInvalidateEntryA = false
         withObservationTracking {
             _ = entryA.hasTranslations
-            _ = entryA.renderedText(showsOriginal: false)
+            _ = entryA.renderedThought(showsOriginal: false)
         } onChange: {
             didInvalidateEntryA = true
         }
@@ -379,8 +419,8 @@ struct ToolCallTimelineTests {
         cache.store(["Hello **world**": AttributedString("こんにちは世界")], for: "Hello **world**", strategy: .highFidelity, target: japanese)
         #expect(didInvalidateEntryA)
         #expect(entryA.hasTranslations)
-        #expect(String(entryA.renderedText(showsOriginal: false).characters) == "こんにちは世界")
-        #expect(String(entryA.renderedText(showsOriginal: true).characters) == "Hello world")
+        #expect(entryA.renderedThought(showsOriginal: false).body.map { String($0.characters) } == "こんにちは世界")
+        #expect(entryA.renderedThought(showsOriginal: true).body.map { String($0.characters) } == "Hello world")
     }
 
     @Test func nextTranslationConfigurationInvalidatesMatchingKeyAndResetsOnChange() {
@@ -814,6 +854,48 @@ struct ToolCallTimelineTests {
         #expect(formatToolCallDuration(85.2) == "1m 25s")
         #expect(formatToolCallDuration(3600.0) == "1h")
         #expect(formatToolCallDuration(3725.0) == "1h 2m")
+    }
+
+    @Test func formatLiveDurationUsesTenthsUnderTenSecondsAndWholeSecondsAfter() {
+        #expect(formatLiveDuration(-1.0) == "0.0s")
+        #expect(formatLiveDuration(0.05) == "0.1s")
+        #expect(formatLiveDuration(9.94) == "9.9s")
+        #expect(formatLiveDuration(9.96) == "10s")
+        #expect(formatLiveDuration(10.0) == "10s")
+        #expect(formatLiveDuration(12.4) == "12s")
+        #expect(formatLiveDuration(59.4) == "59s")
+        #expect(formatLiveDuration(60.0) == "1m")
+        #expect(formatLiveDuration(85.2) == "1m 25s")
+        #expect(formatLiveDuration(3725.0) == "1h 2m")
+    }
+
+    @Test func nextLiveDurationTickDateSwitchesFromTenthsToWholeSecondsAtTenSeconds() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let t0 = nextLiveDurationTickDate(after: start.addingTimeInterval(-0.5), startDate: start)
+        #expect(abs(t0.timeIntervalSince(start)) < 1e-6)
+
+        let t1 = nextLiveDurationTickDate(after: start, startDate: start)
+        #expect(abs(t1.timeIntervalSince(start) - 0.1) < 1e-6)
+
+        let t2 = nextLiveDurationTickDate(after: start.addingTimeInterval(9.85), startDate: start)
+        #expect(abs(t2.timeIntervalSince(start) - 9.9) < 1e-6)
+
+        let t3 = nextLiveDurationTickDate(after: start.addingTimeInterval(9.9), startDate: start)
+        #expect(abs(t3.timeIntervalSince(start) - 10.0) < 1e-6)
+
+        let t4 = nextLiveDurationTickDate(after: start.addingTimeInterval(10.0), startDate: start)
+        #expect(abs(t4.timeIntervalSince(start) - 11.0) < 1e-6)
+
+        let t5 = nextLiveDurationTickDate(after: start.addingTimeInterval(10.4), startDate: start)
+        #expect(abs(t5.timeIntervalSince(start) - 11.0) < 1e-6)
+
+        let lowFreq = nextLiveDurationTickDate(
+            after: start.addingTimeInterval(0.2),
+            startDate: start,
+            lowFrequency: true
+        )
+        #expect(abs(lowFreq.timeIntervalSince(start) - 1.0) < 1e-6)
     }
 
     @Test func toolCallGroupStartDateReturnsEarliestStartedAt() {

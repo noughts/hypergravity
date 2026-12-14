@@ -390,23 +390,51 @@ nonisolated func agyTranscriptFileURL(
         .appendingPathComponent("transcript.jsonl", isDirectory: false)
 }
 
-/// 親セッションとその配下の全サブエージェント（再帰的）の `transcript.jsonl` を読み取り、
-/// セッション全体の累積コストを集計する。親の transcript が存在しない場合は `nil` を返す。
-nonisolated func aggregateSessionCost(
+nonisolated struct SessionCostFileStamp: Equatable, Sendable {
+    let path: String
+    let modificationDate: Date?
+    let fileSize: Int64?
+}
+
+nonisolated struct SessionCostPollStamp: Equatable, Sendable {
+    let files: [SessionCostFileStamp]
+}
+
+private nonisolated func sessionCostFileStamp(atPath path: String) -> SessionCostFileStamp {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+    return SessionCostFileStamp(
+        path: path,
+        modificationDate: attributes?[.modificationDate] as? Date,
+        fileSize: (attributes?[.size] as? NSNumber)?.int64Value
+    )
+}
+
+/// セッションおよびサブエージェントの `transcript.jsonl` 更新スタンプを確認し、変化があれば再集計して返す（副作用: ファイル I/O）。
+/// 変化がない場合は `nil`（更新不要）を返す。
+nonisolated func aggregateSessionCostIfChanged(
     sessionId: String,
+    previousStamp: SessionCostPollStamp?,
     brainDirectoryURL: URL = defaultAgyBrainDirectoryURL(),
     fallbackDate: Date = Date()
-) -> SessionCostSummary? {
+) -> (summary: SessionCostSummary?, stamp: SessionCostPollStamp)? {
     let trimmedId = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedId.isEmpty else { return nil }
+
+    if let previousStamp,
+       !previousStamp.files.isEmpty,
+       previousStamp.files.allSatisfy({ sessionCostFileStamp(atPath: $0.path) == $0 }) {
+        return nil
+    }
 
     let rootURL = agyTranscriptFileURL(
         sessionId: trimmedId,
         brainDirectoryURL: brainDirectoryURL
     ).standardizedFileURL
 
+    var stamps: [SessionCostFileStamp] = [sessionCostFileStamp(atPath: rootURL.path)]
+
     guard let rootText = try? String(contentsOf: rootURL, encoding: .utf8) else {
-        return nil
+        return (summary: nil, stamp: SessionCostPollStamp(files: stamps))
     }
 
     let rootContribution = parseTranscriptCostContribution(
@@ -431,6 +459,8 @@ nonisolated func aggregateSessionCost(
         let childURL = queue[queueIndex]
         queueIndex += 1
 
+        stamps.append(sessionCostFileStamp(atPath: childURL.path))
+
         guard let childText = try? String(contentsOf: childURL, encoding: .utf8) else {
             continue
         }
@@ -453,14 +483,31 @@ nonisolated func aggregateSessionCost(
         }
     }
 
+    let stamp = SessionCostPollStamp(files: stamps)
     guard totalStepCount > 0 else {
-        return nil
+        return (summary: nil, stamp: stamp)
     }
 
-    return SessionCostSummary(
+    let summary = SessionCostSummary(
         mainCostUSD: rootContribution.costUSD,
         subagentsCostUSD: subagentsCostUSD,
         subagentCount: subagentCount,
         hasUnpricedModels: hasUnpricedModels
     )
+    return (summary: summary, stamp: stamp)
+}
+
+/// 親セッションとその配下の全サブエージェント（再帰的）の `transcript.jsonl` を読み取り、
+/// セッション全体の累積コストを集計する。親の transcript が存在しない場合は `nil` を返す。
+nonisolated func aggregateSessionCost(
+    sessionId: String,
+    brainDirectoryURL: URL = defaultAgyBrainDirectoryURL(),
+    fallbackDate: Date = Date()
+) -> SessionCostSummary? {
+    aggregateSessionCostIfChanged(
+        sessionId: sessionId,
+        previousStamp: nil,
+        brainDirectoryURL: brainDirectoryURL,
+        fallbackDate: fallbackDate
+    )?.summary
 }

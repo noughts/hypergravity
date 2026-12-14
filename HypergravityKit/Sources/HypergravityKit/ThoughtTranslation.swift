@@ -63,13 +63,49 @@ nonisolated func translationSource(_ line: String) -> AttributedString {
     return source
 }
 
-/// 翻訳済みの行を訳文に差し替えた表示用テキスト。未翻訳の行は原文のまま。
-/// 思考が改行で終わってもブロックの下に余白が出ないよう、末尾の空白だけの行は除く。
-nonisolated func translatedThought(_ text: String, translations: [String: AttributedString]) -> AttributedString {
-    var lines = text.components(separatedBy: "\n")
-    while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
-        lines.removeLast()
+/// 表示用にヘッダー見出しと本文へ分離した思考ブロック。
+nonisolated struct RenderedThought: Equatable, Sendable {
+    let title: AttributedString?
+    let body: AttributedString?
+}
+
+/// 思考テキストの先頭行が 1 行の `**見出し**` であればヘッダー用のタイトルと本文に分離し、
+/// 翻訳済みの行を訳文に差し替える。末尾の空白のみの行は除く。
+nonisolated func translatedThoughtParts(
+    _ text: String,
+    translations: [String: AttributedString]
+) -> RenderedThought {
+    let isBlank: (String) -> Bool = { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+    let trimmedLines = text.components(separatedBy: "\n")
+        .drop(while: isBlank)
+        .reversed()
+        .drop(while: isBlank)
+        .reversed()
+    guard let firstLine = trimmedLines.first else {
+        return RenderedThought(title: nil, body: nil)
     }
+
+    if let headingInner = extractThinkingHeading(firstLine) {
+        let rawTitle = translations[firstLine].map(normalizingTranslatedInlineCode)
+            ?? inlineMarkdown(headingInner)
+        let title = strippingStrongEmphasis(rawTitle)
+        let bodyLines = trimmedLines.dropFirst().drop(while: isBlank)
+        let body = bodyLines.isEmpty
+            ? nil
+            : joinedTranslatedThoughtLines(bodyLines, translations: translations)
+        return RenderedThought(title: title, body: body)
+    }
+
+    return RenderedThought(
+        title: nil,
+        body: joinedTranslatedThoughtLines(trimmedLines, translations: translations)
+    )
+}
+
+private nonisolated func joinedTranslatedThoughtLines(
+    _ lines: some Collection<String>,
+    translations: [String: AttributedString]
+) -> AttributedString {
     var result = AttributedString()
     for (index, line) in lines.enumerated() {
         if index > 0 { result.append(AttributedString("\n")) }
@@ -78,6 +114,33 @@ nonisolated func translatedThought(_ text: String, translations: [String: Attrib
         } else {
             result.append(inlineMarkdown(line))
         }
+    }
+    return result
+}
+
+/// 行全体が単一の `**見出し**` であれば内側の文字列を返す。`**A** and **B**` のように途中に `**` を含む文は除外する。
+nonisolated func extractThinkingHeading(_ line: String) -> String? {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    guard trimmed.hasPrefix("**"),
+          trimmed.hasSuffix("**"),
+          trimmed.count > 4 else {
+        return nil
+    }
+    let inner = String(trimmed.dropFirst(2).dropLast(2))
+    guard !inner.contains("**") else { return nil }
+    let trimmedInner = inner.trimmingCharacters(in: .whitespaces)
+    return trimmedInner.isEmpty ? nil : trimmedInner
+}
+
+/// ヘッダー側で一律のウェイトを当てるため、タイトル文字列の `.stronglyEmphasized` 属性のみを外す（`.code` 等は維持）。
+private nonisolated func strippingStrongEmphasis(_ attributed: AttributedString) -> AttributedString {
+    var result = attributed
+    for run in attributed.runs {
+        guard var intent = run.inlinePresentationIntent, intent.contains(.stronglyEmphasized) else {
+            continue
+        }
+        intent.remove(.stronglyEmphasized)
+        result[run.range].inlinePresentationIntent = intent.isEmpty ? nil : intent
     }
     return result
 }
@@ -134,8 +197,8 @@ final class ThoughtTranslationCache {
     final class Entry {
         private(set) var translations: [String: AttributedString] = [:]
         @ObservationIgnored private let text: String
-        @ObservationIgnored private var cachedOriginal: AttributedString?
-        @ObservationIgnored private var cachedTranslated: AttributedString?
+        @ObservationIgnored private var cachedOriginal: RenderedThought?
+        @ObservationIgnored private var cachedTranslated: RenderedThought?
 
         init(text: String) {
             self.text = text
@@ -145,19 +208,19 @@ final class ThoughtTranslationCache {
             !translations.isEmpty
         }
 
-        func renderedText(showsOriginal: Bool) -> AttributedString {
+        func renderedThought(showsOriginal: Bool) -> RenderedThought {
             if showsOriginal || translations.isEmpty {
                 if let cachedOriginal {
                     return cachedOriginal
                 }
-                let built = translatedThought(text, translations: [:])
+                let built = translatedThoughtParts(text, translations: [:])
                 cachedOriginal = built
                 return built
             }
             if let cachedTranslated {
                 return cachedTranslated
             }
-            let built = translatedThought(text, translations: translations)
+            let built = translatedThoughtParts(text, translations: translations)
             cachedTranslated = built
             return built
         }
@@ -254,40 +317,25 @@ nonisolated func nextTranslationConfiguration(
     )
 }
 
-/// 思考ブロックの翻訳可否とリクエストの解決結果。
-nonisolated enum ThoughtTranslationAvailability: Equatable, Sendable {
-    case notNeeded
-    case ready(ThoughtTranslationRequest)
-    case downloadRequired(ThoughtTranslationRequest)
-}
-
-/// 思考ブロックの言語判定と言語データの利用可否を調べる（副作用: 言語データの状態取得）。
-nonisolated func resolveThoughtTranslationAvailability(
+/// 思考ブロックの言語判定を行い、言語データがインストール済みなら翻訳リクエストを返す（副作用: 言語データの状態取得）。
+nonisolated func resolveInstalledThoughtTranslationRequest(
     for text: String,
     strategy: ThoughtTranslationStrategy,
     target: Locale.Language = systemLanguage()
-) async -> ThoughtTranslationAvailability {
+) async -> ThoughtTranslationRequest? {
     let source = await Task.detached(priority: .utility) {
         thoughtSourceLanguage(text, differentFrom: target)
     }.value
-    guard !Task.isCancelled, let source else { return .notNeeded }
-    let request = ThoughtTranslationRequest(
+    guard !Task.isCancelled, let source else { return nil }
+    let status = await LanguageAvailability(preferredStrategy: strategy.sessionStrategy)
+        .status(from: source, to: target)
+    guard !Task.isCancelled, status == .installed else { return nil }
+    return ThoughtTranslationRequest(
         text: text,
         source: source,
         target: target,
         strategy: strategy
     )
-    let status = await LanguageAvailability(preferredStrategy: strategy.sessionStrategy)
-        .status(from: source, to: target)
-    guard !Task.isCancelled else { return .notNeeded }
-    switch status {
-    case .installed:
-        return .ready(request)
-    case .supported:
-        return .downloadRequired(request)
-    default:
-        return .notNeeded
-    }
 }
 
 /// ライブ受信したイベントバッチから、先読み翻訳の対象となる思考テキストを抽出する。
@@ -422,7 +470,7 @@ final class ThoughtTranslationCoordinator {
     let cache: ThoughtTranslationCache
     private(set) var configuration: TranslationSession.Configuration?
 
-    private struct AvailabilityKey: Hashable {
+    private struct PrefetchKey: Hashable {
         let text: String
         let strategy: ThoughtTranslationStrategy
         let targetLanguage: String
@@ -431,7 +479,7 @@ final class ThoughtTranslationCoordinator {
     @ObservationIgnored private var queue = ThoughtTranslationQueue()
     @ObservationIgnored private var isAttached = false
     @ObservationIgnored private var lastConfiguration: TranslationSession.Configuration?
-    @ObservationIgnored private var inFlightAvailabilityTasks: [AvailabilityKey: Task<ThoughtTranslationAvailability, Never>] = [:]
+    @ObservationIgnored private var inFlightPrefetches: [PrefetchKey: Bool] = [:]
 
     init(cache: ThoughtTranslationCache = .shared) {
         self.cache = cache
@@ -459,35 +507,7 @@ final class ThoughtTranslationCoordinator {
         }
     }
 
-    /// 思考ブロックの翻訳準備を行い、言語データが利用可能ならキューへ積む。
-    /// ダウンロードが必要なときだけリクエストを返す（副作用: 言語データの状態取得）。
-    func prepareTranslation(
-        for text: String,
-        strategy: ThoughtTranslationStrategy,
-        target: Locale.Language = systemLanguage(),
-        prioritize: Bool = true
-    ) async -> ThoughtTranslationRequest? {
-        guard !text.isEmpty,
-              cache.translations(for: text, strategy: strategy, target: target) == nil else {
-            return nil
-        }
-        if queue.containsOrPromote(text: text, strategy: strategy, target: target, prioritize: prioritize) {
-            return nil
-        }
-        let availability = await sharedAvailability(for: text, strategy: strategy, target: target)
-        guard !Task.isCancelled else { return nil }
-        switch availability {
-        case .ready(let request):
-            enqueue(request, prioritize: prioritize)
-            return nil
-        case .downloadRequired(let request):
-            return request
-        case .notNeeded:
-            return nil
-        }
-    }
-
-    /// 言語データがインストール済みのときだけ、表示を待たずに思考ブロックを翻訳キューへ積む（副作用: 言語データの状態取得と非同期タスク起動）。
+    /// 言語データがインストール済みのときだけ、思考ブロックを翻訳キューへ積む（副作用: 言語データの状態取得と非同期タスク起動）。
     func prefetchIfInstalled(
         text: String,
         strategy: ThoughtTranslationStrategy,
@@ -501,30 +521,25 @@ final class ThoughtTranslationCoordinator {
         if queue.containsOrPromote(text: text, strategy: strategy, target: target, prioritize: prioritize) {
             return
         }
+        let key = PrefetchKey(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)
+        if let existingPrioritize = inFlightPrefetches[key] {
+            if prioritize && !existingPrioritize {
+                inFlightPrefetches[key] = true
+            }
+            return
+        }
+        inFlightPrefetches[key] = prioritize
         Task { [weak self] in
+            let request = await resolveInstalledThoughtTranslationRequest(
+                for: text,
+                strategy: strategy,
+                target: target
+            )
             guard let self else { return }
-            let availability = await self.sharedAvailability(for: text, strategy: strategy, target: target)
-            guard case .ready(let request) = availability else { return }
-            self.enqueue(request, prioritize: prioritize)
+            let resolvedPrioritize = self.inFlightPrefetches.removeValue(forKey: key) ?? prioritize
+            guard let request else { return }
+            self.enqueue(request, prioritize: resolvedPrioritize)
         }
-    }
-
-    private func sharedAvailability(
-        for text: String,
-        strategy: ThoughtTranslationStrategy,
-        target: Locale.Language
-    ) async -> ThoughtTranslationAvailability {
-        let key = AvailabilityKey(text: text, strategy: strategy, targetLanguage: target.minimalIdentifier)
-        if let existing = inFlightAvailabilityTasks[key] {
-            return await existing.value
-        }
-        let task = Task {
-            await resolveThoughtTranslationAvailability(for: text, strategy: strategy, target: target)
-        }
-        inFlightAvailabilityTasks[key] = task
-        let result = await task.value
-        inFlightAvailabilityTasks.removeValue(forKey: key)
-        return result
     }
 
     /// 上位ビューの `.translationTask` から呼ばれ、同じ言語ペアの思考ブロックを順に翻訳する（副作用: 翻訳の実行）。
@@ -596,5 +611,5 @@ struct ThoughtTranslationHostView: View {
 }
 
 extension EnvironmentValues {
-    @Entry var thoughtTranslationCoordinator: ThoughtTranslationCoordinator?
+    @Entry var thoughtTranslationCache: ThoughtTranslationCache?
 }

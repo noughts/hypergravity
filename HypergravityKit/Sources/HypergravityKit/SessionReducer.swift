@@ -837,14 +837,12 @@ nonisolated func filterSlashCommands(
         return []
     }
     if query.isEmpty {
-        return Array(commands.prefix(8))
+        return commands
     }
     let lowered = query.lowercased()
-    return Array(
-        commands
-            .filter { $0.name.lowercased().contains(lowered) || $0.description.lowercased().contains(lowered) }
-            .prefix(8)
-    )
+    return commands.filter {
+        $0.name.lowercased().contains(lowered) || $0.description.lowercased().contains(lowered)
+    }
 }
 
 nonisolated func usageFraction(_ usage: ACPUsage) -> Double {
@@ -1643,13 +1641,16 @@ nonisolated func thinkingStartedAt(for session: SessionState) -> Date? {
     }
 }
 
-nonisolated func formatToolCallDuration(_ seconds: TimeInterval) -> String {
+private nonisolated func formatDuration(_ seconds: TimeInterval, tenthsCutoffTenths: Int) -> String {
     let clamped = max(0, seconds)
     let roundedTenths = Int((clamped * 10).rounded())
-    if roundedTenths < 600 {
+    if roundedTenths < tenthsCutoffTenths {
         return "\(roundedTenths / 10).\(roundedTenths % 10)s"
     }
     let totalSeconds = Int(clamped.rounded())
+    if totalSeconds < 60 {
+        return "\(totalSeconds)s"
+    }
     if totalSeconds < 3600 {
         let minutes = totalSeconds / 60
         let remainingSeconds = totalSeconds % 60
@@ -1658,6 +1659,36 @@ nonisolated func formatToolCallDuration(_ seconds: TimeInterval) -> String {
     let hours = totalSeconds / 3600
     let remainingMinutes = (totalSeconds % 3600) / 60
     return remainingMinutes == 0 ? "\(hours)h" : "\(hours)h \(remainingMinutes)m"
+}
+
+nonisolated func formatToolCallDuration(_ seconds: TimeInterval) -> String {
+    formatDuration(seconds, tenthsCutoffTenths: 600)
+}
+
+/// 実行中の経過時間表示用フォーマット。10 秒未満は 0.1 秒単位、10 秒以降は 1 秒単位で表現する。
+nonisolated func formatLiveDuration(_ seconds: TimeInterval) -> String {
+    formatDuration(seconds, tenthsCutoffTenths: 100)
+}
+
+/// 実行中の経過時間表示の次回更新時刻を返す。10 秒未満は 0.1 秒間隔、10 秒以降（または低頻度モード）は 1 秒間隔。
+nonisolated func nextLiveDurationTickDate(
+    after date: Date,
+    startDate: Date,
+    lowFrequency: Bool = false
+) -> Date {
+    let elapsed = date.timeIntervalSince(startDate)
+    if elapsed < 0 {
+        return startDate
+    }
+    if !lowFrequency && elapsed < 10.0 {
+        let nextTenth = Int(floor(elapsed * 10.0 + 1e-6)) + 1
+        if nextTenth >= 100 {
+            return startDate.addingTimeInterval(10.0)
+        }
+        return startDate.addingTimeInterval(Double(nextTenth) / 10.0)
+    }
+    let nextSecond = floor(elapsed + 1e-6) + 1.0
+    return startDate.addingTimeInterval(nextSecond)
 }
 
 private nonisolated func localized(_ resource: LocalizedStringResource, locale: Locale) -> String {

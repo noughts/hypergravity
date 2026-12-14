@@ -3,8 +3,8 @@ import CoreText
 import ImageIO
 import os
 import QuickLook
+import QuickLookUI
 import SwiftUI
-import Translation
 
 struct TimelineItemView: View {
     let item: TimelineItem
@@ -63,6 +63,10 @@ private struct UserMessageBubble: View {
     let images: [ACPImageContent]
     let timestamp: Date?
 
+    @State private var previewURL: URL?
+    @State private var previewURLs: [URL] = []
+    @State private var previewTask: Task<Void, Never>?
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             Spacer(minLength: 60)
@@ -72,16 +76,24 @@ private struct UserMessageBubble: View {
                     HStack(spacing: 8) {
                         ForEach(images) { image in
                             if let nsImage = NSImage(data: image.data) {
-                                Image(nsImage: nsImage)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(maxWidth: 220, maxHeight: 160)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                                    )
-                                    .help(image.filename ?? String(localized: "Image"))
+                                let label = image.filename ?? String(localized: "Image")
+                                Button {
+                                    openQuickLook(for: image)
+                                } label: {
+                                    Image(nsImage: nsImage)
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fit)
+                                        .frame(maxWidth: 220, maxHeight: 160)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .pointerStyle(.link)
+                                .accessibilityLabel(label)
+                                .help(label)
                             }
                         }
                     }
@@ -100,6 +112,34 @@ private struct UserMessageBubble: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
             )
+        }
+        .quickLookPreview($previewURL, in: previewURLs)
+        .onDisappear {
+            previewTask?.cancel()
+            previewTask = nil
+        }
+    }
+
+    private func openQuickLook(for selectedImage: ACPImageContent) {
+        previewTask?.cancel()
+        let currentImages = images
+        let selectedId = selectedImage.id
+        previewTask = Task {
+            let resolved = await Task.detached(priority: .userInitiated) {
+                var urls: [URL] = []
+                var selectedURL: URL?
+                for image in currentImages {
+                    guard let url = quickLookPreviewURL(for: image) else { continue }
+                    urls.append(url)
+                    if image.id == selectedId {
+                        selectedURL = url
+                    }
+                }
+                return (urls, selectedURL)
+            }.value
+            guard !Task.isCancelled, let selectedURL = resolved.1 else { return }
+            previewURLs = resolved.0
+            previewURL = selectedURL
         }
     }
 }
@@ -786,7 +826,13 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
     }
 }
 
-private final class InlineCodeNSTextView: NSTextView {
+final class InlineCodeNSTextView: NSTextView {
+    /// SwiftUI の `.quickLookPreview` が表示する `QLPreviewPanel` を `NSTextView` 自身の
+    /// Responder Chain 実装（本文中の全リンクを順不同で列挙する既定挙動）に乗っ取られないようにする。
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        false
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         if let textContainer,
@@ -1031,71 +1077,67 @@ private struct ThoughtBlockView: View {
     let text: String
     let timestamp: Date?
     let strategy: ThoughtTranslationStrategy
-    @Environment(\.thoughtTranslationCoordinator) private var translationCoordinator
+    @Environment(\.thoughtTranslationCache) private var translationCache
     @State private var showsOriginal = false
-    /// 言語データが未ダウンロードのとき、ボタンで始める翻訳リクエスト。
-    @State private var pendingRequest: ThoughtTranslationRequest?
 
     private var cacheEntry: ThoughtTranslationCache.Entry? {
-        translationCoordinator?.cache.entry(for: text, strategy: strategy, target: systemLanguage())
+        translationCache?.entry(for: text, strategy: strategy, target: systemLanguage())
     }
 
     var body: some View {
         let entry = cacheEntry
         let hasTranslation = entry?.hasTranslations ?? false
-        let renderedText = entry?.renderedText(showsOriginal: showsOriginal)
-            ?? translatedThought(text, translations: [:])
+        let rendered = entry?.renderedThought(showsOriginal: showsOriginal)
+            ?? translatedThoughtParts(text, translations: [:])
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Label("Thinking", systemImage: "brain")
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                translationControl(hasTranslation: hasTranslation)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let title = rendered.title {
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Thinking")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if hasTranslation {
+                    Button(showsOriginal ? "Show Translation" : "Show Original") {
+                        showsOriginal.toggle()
+                    }
+                    .buttonStyle(.link)
+                    .font(.subheadline)
+                    .fixedSize()
+                }
                 TimelineTimestampText(timestamp: timestamp)
             }
 
-            InlineMarkdownText(
-                renderedText,
-                lineSpacing: 3,
-                foregroundColor: .secondary
-            )
+            if let body = rendered.body {
+                InlineMarkdownText(
+                    body,
+                    lineSpacing: 3,
+                    foregroundColor: .secondary
+                )
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        // 設定で翻訳方式が変わったら、まだ訳していないブロックの準備をやり直す。
-        .task(id: [text, strategy.rawValue]) { await prepareTranslation() }
     }
+}
 
-    @ViewBuilder
-    private func translationControl(hasTranslation: Bool) -> some View {
-        if hasTranslation {
-            Button(showsOriginal ? "Show Translation" : "Show Original", systemImage: "translate") {
-                showsOriginal.toggle()
-            }
-            .buttonStyle(.link)
-            .font(.subheadline)
-        } else if let pendingRequest {
-            // 言語データのダウンロード確認は Translation が出す。断られた後に押せば再び確認する。
-            Button("Translate", systemImage: "translate") {
-                translationCoordinator?.enqueue(pendingRequest, prioritize: true)
-            }
-            .buttonStyle(.link)
-            .font(.subheadline)
+struct LiveDurationTimelineSchedule: TimelineSchedule {
+    let startDate: Date
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> UnfoldFirstSequence<Date> {
+        let origin = self.startDate
+        let lowFrequency = mode == .lowFrequency
+        return sequence(first: startDate) { current in
+            nextLiveDurationTickDate(after: current, startDate: origin, lowFrequency: lowFrequency)
         }
-    }
-
-    /// システム言語でない Thinking の翻訳を準備する。言語データがあればすぐ訳し、なければボタンを出す（副作用: 言語データの状態取得）。
-    private func prepareTranslation() async {
-        pendingRequest = nil
-        guard cacheEntry?.hasTranslations != true, let translationCoordinator else { return }
-        pendingRequest = await translationCoordinator.prepareTranslation(
-            for: text,
-            strategy: strategy,
-            prioritize: true
-        )
     }
 }
 
@@ -1103,12 +1145,18 @@ struct LiveDurationText: View {
     let startDate: Date
 
     var body: some View {
-        TimelineView(.periodic(from: startDate, by: 0.1)) { context in
-            Text(formatToolCallDuration(context.date.timeIntervalSince(startDate)))
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .fixedSize()
-        }
+        Text("00m 00s")
+            .font(.callout.monospacedDigit())
+            .hidden()
+            .accessibilityHidden(true)
+            .overlay(alignment: .leading) {
+                TimelineView(LiveDurationTimelineSchedule(startDate: startDate)) { context in
+                    Text(formatLiveDuration(context.date.timeIntervalSince(startDate)))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
+                }
+            }
     }
 }
 
@@ -1652,7 +1700,7 @@ struct ToolCallThumbnailView: View {
 }
 
 /// 副作用: 指定した URL が読み取り可能なローカルファイルかどうかを確認する。
-private nonisolated func isReadableLocalFile(_ url: URL) -> Bool {
+nonisolated func isReadableLocalFile(_ url: URL) -> Bool {
     guard url.isFileURL else { return false }
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
@@ -3363,7 +3411,7 @@ private nonisolated func conversationSessionId(for url: URL) -> String? {
     return trimmed.isEmpty ? nil : trimmed
 }
 
-private nonisolated func normalizedLocalFileURL(for url: URL) -> URL? {
+nonisolated func normalizedLocalFileURL(for url: URL) -> URL? {
     guard url.isFileURL else { return nil }
     let path = url.path(percentEncoded: false)
     guard !path.isEmpty else { return nil }
@@ -3602,30 +3650,74 @@ private struct ToolCallImageThumbnailsPreview: View {
 }
 
 #Preview("Thought Block Translated") {
-    let sourceText = """
-    **Verifying conditions in actionLogSpec.test.ts**
+    let thought1 = """
+    **Integrating feedback and constraints**
+
+    I'm integrating very valuable user feedback to synchronize sheet detents directly with the push animation. After carefully reviewing their exact requirements for the `SpotDetail` view, I'm adjusting the layout logic to achieve the seamless, simultaneous transition they envision.
+    """
+    let thought2 = """
+    **Isolating core architectural differences**
+
+    I'm now building on this breakthrough to compare the working `SpotDetail` to `AreaDetail` transition against our broken flow. By analyzing implementation details, detent changes, and push mechanics side by side, I'll pinpoint the exact structural delta causing the animation glitch.
+    """
+    let thought3 = """
+    **Verifying conditions in `actionLogSpec.test.ts`**
 
     I confirmed that `status: Outdated`, `ios_since: 2.0.0`, and `ios_until: 2.3.0` satisfy all conditions in `actionLogSpec.test.ts`.
     """
+    let thoughtTitleOnly = """
+    **Checking git status**
+    """
+    let thoughtBodyOnly = """
+    Looking through the existing timeline views to see how headers and timestamps are aligned across cards.
+    """
+    let thoughtLongTitle = """
+    **Synchronizing sheet detent transitions with navigation push animations across `SpotDetail` and `AreaDetail` views**
+
+    Checking how the presentation controller coordinates layout updates during interactive transitions.
+    """
+
     let cache = ThoughtTranslationCache()
+    let target = systemLanguage()
     cache.store(
         [
-            "**Verifying conditions in actionLogSpec.test.ts**": inlineMarkdown("**actionLogSpec.test.ts の条件を検証しています**"),
-            "I confirmed that `status: Outdated`, `ios_since: 2.0.0`, and `ios_until: 2.3.0` satisfy all conditions in `actionLogSpec.test.ts`.": inlineMarkdown("私は、`status: Outdated`、`ios_since: 2.0.0`、`ios_until: 2.3.0` が `actionLogSpec.test.ts` のすべての条件を満たしていることを確認しました。"),
+            "**Integrating feedback and constraints**": inlineMarkdown("**フィードバックと制約を統合する**"),
+            "I'm integrating very valuable user feedback to synchronize sheet detents directly with the push animation. After carefully reviewing their exact requirements for the `SpotDetail` view, I'm adjusting the layout logic to achieve the seamless, simultaneous transition they envision.": inlineMarkdown("シートのデテントをプッシュアニメーションと直接同期させるという、非常に貴重なユーザーフィードバックを統合しています。`SpotDetail` ビューに対する正確な要件を綿密に検討した結果、現在、想定されたシームレスで同時の遷移を実現するためにレイアウトロジックを調整しています。"),
         ],
-        for: sourceText,
+        for: thought1,
         strategy: .highFidelity,
-        target: systemLanguage()
+        target: target
     )
-    return ThoughtBlockView(
-        text: sourceText,
-        timestamp: Date(),
-        strategy: .highFidelity
+    cache.store(
+        [
+            "**Isolating core architectural differences**": inlineMarkdown("**コアアーキテクチャの違いの分離**"),
+            "I'm now building on this breakthrough to compare the working `SpotDetail` to `AreaDetail` transition against our broken flow. By analyzing implementation details, detent changes, and push mechanics side by side, I'll pinpoint the exact structural delta causing the animation glitch.": inlineMarkdown("この画期的な成果を活かし、作業中の `SpotDetail` から `AreaDetail` への移行を、途切れたフローと比較しています。実装の詳細、デテントの変更、プッシュメカニクスを並べて解析することにより、アニメーションの不具合を引き起こす正確な構造的デルタを特定します。"),
+        ],
+        for: thought2,
+        strategy: .highFidelity,
+        target: target
     )
-    .environment(\.thoughtTranslationCoordinator, ThoughtTranslationCoordinator(cache: cache))
+    cache.store(
+        [
+            "**Verifying conditions in `actionLogSpec.test.ts`**": inlineMarkdown("**`actionLogSpec.test.ts` の条件を検証しています**"),
+            "I confirmed that `status: Outdated`, `ios_since: 2.0.0`, and `ios_until: 2.3.0` satisfy all conditions in `actionLogSpec.test.ts`.": inlineMarkdown("`status: Outdated`、`ios_since: 2.0.0`、`ios_until: 2.3.0` が `actionLogSpec.test.ts` のすべての条件を満たしていることを確認しました。"),
+        ],
+        for: thought3,
+        strategy: .highFidelity,
+        target: target
+    )
+
+    return VStack(alignment: .leading, spacing: 12) {
+        ThoughtBlockView(text: thought1, timestamp: Date(), strategy: .highFidelity)
+        ThoughtBlockView(text: thought2, timestamp: Date(), strategy: .highFidelity)
+        ThoughtBlockView(text: thought3, timestamp: Date(), strategy: .highFidelity)
+        ThoughtBlockView(text: thoughtTitleOnly, timestamp: Date(), strategy: .highFidelity)
+        ThoughtBlockView(text: thoughtBodyOnly, timestamp: Date(), strategy: .highFidelity)
+        ThoughtBlockView(text: thoughtLongTitle, timestamp: Date(), strategy: .highFidelity)
+    }
+    .environment(\.thoughtTranslationCache, cache)
     .padding(20)
-    .frame(width: 680)
-    .preferredColorScheme(.dark)
+    .frame(width: 720)
 }
 
 #Preview("Elicitation - Multiple Questions") {
