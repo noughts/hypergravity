@@ -16,6 +16,7 @@ struct SessionRailView: View {
     var previewBackgroundTasks: [BackgroundTaskInfo]? = nil
     let onSelectConfigOption: (String, String) -> Void
 
+    @Environment(\.appearsActive) private var appearsActive
     @Environment(\.locale) private var locale
     @State private var copiedSessionId = false
     @State private var isCommandsExpanded = false
@@ -195,7 +196,8 @@ struct SessionRailView: View {
             .font(.title3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onChange(of: appearsActive) { _, isActive in
+            guard isActive else { return }
             appActivationTrigger += 1
         }
         .task(id: changesTaskID) {

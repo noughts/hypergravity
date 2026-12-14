@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import SwiftUI
 
@@ -14,6 +13,7 @@ struct ContentView: View {
         case terminal
     }
 
+    @Environment(\.appearsActive) private var appearsActive
     @Bindable var store: HypergravityStore
     @State private var isComposerFocused = false
     @State private var selectedUtilityPage: SidebarUtilityPage?
@@ -210,8 +210,8 @@ struct ContentView: View {
             }
             await store.refreshPullRequest(forCwd: session.cwd, fallbackBranch: session.gitBranch)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard shouldPollPullRequests else { return }
+        .onChange(of: appearsActive) { _, isActive in
+            guard isActive, shouldPollPullRequests else { return }
             prRefreshTrigger += 1
             Task { await store.refreshQuotaUsage() }
         }

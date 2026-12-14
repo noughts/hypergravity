@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MCPServersView: View {
     private let configURL: URL
+    @Environment(\.appearsActive) private var appearsActive
     /// 読み込み前は nil。グローバル設定のセクションが先頭、続いてプラグインのセクションが並ぶ
     @State private var sections: [MCPConfigSection]?
     @State private var pluginsErrorMessage: String?
@@ -33,7 +34,8 @@ struct MCPServersView: View {
             }
         }
         .task(id: reloadToken) { await reload() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onChange(of: appearsActive) { _, isActive in
+            guard isActive else { return }
             reloadToken += 1
         }
     }

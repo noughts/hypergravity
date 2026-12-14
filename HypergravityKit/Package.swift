@@ -16,7 +16,7 @@ let commonSwiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "HypergravityKit",
-    platforms: [.macOS("26.7")],
+    platforms: [.macOS("27.0")],
     products: [
         .library(name: "HypergravityKit", targets: ["HypergravityKit"]),
     ],

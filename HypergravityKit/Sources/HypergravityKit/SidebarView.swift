@@ -13,7 +13,7 @@ struct SidebarView: View {
 
     /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は selectedUtilityPage と store の activeSession から導出する
     @State private var multiSelection: Set<SidebarSelection> = []
-    @State private var sessionsPendingDeletion: [ACPSessionSummary] = []
+    @State private var sessionsPendingDeletion: [ACPSessionSummary]?
     @State private var isArchivedExpanded = false
     @State private var collapsedProjectGroupIds: Set<String> = []
 
@@ -271,17 +271,15 @@ struct SidebarView: View {
                     }
                 }
                 .onDeleteCommand {
-                    sessionsPendingDeletion = sessions(in: sidebarSelection.wrappedValue)
+                    let targets = sessions(in: sidebarSelection.wrappedValue)
+                    guard !targets.isEmpty else { return }
+                    sessionsPendingDeletion = targets
                 }
                 .confirmationDialog(
-                    sessionsPendingDeletion.count == 1
+                    (sessionsPendingDeletion?.count ?? 0) == 1
                         ? Text("Delete this conversation?")
-                        : Text("Delete \(sessionsPendingDeletion.count) conversations?"),
-                    isPresented: Binding(
-                        get: { !sessionsPendingDeletion.isEmpty },
-                        set: { if !$0 { sessionsPendingDeletion = [] } }
-                    ),
-                    presenting: sessionsPendingDeletion
+                        : Text("Delete \(sessionsPendingDeletion?.count ?? 0) conversations?"),
+                    item: $sessionsPendingDeletion
                 ) { targets in
                     Button("Delete", role: .destructive) {
                         deleteSessions(targets)
