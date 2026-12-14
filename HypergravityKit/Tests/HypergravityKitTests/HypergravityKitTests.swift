@@ -490,6 +490,70 @@ struct HypergravityKitTests {
         #expect(normalizeImagePayload(Data(), contentType: .png) == nil)
     }
 
+    @Test func quickLookPreviewFileAndDirectoryNamesSanitizeAndAddExtension() {
+        let withExt = ACPImageContent(id: "img-1", data: Data([1]), mimeType: "image/png", filename: "shot.png")
+        #expect(quickLookPreviewFileName(for: withExt) == "shot.png")
+        #expect(quickLookPreviewDirectoryName(for: withExt) == "img-1")
+
+        let withoutExt = ACPImageContent(id: "a/b:c", data: Data([1]), mimeType: "image/jpeg", filename: "nested/dir/photo")
+        #expect(quickLookPreviewFileName(for: withoutExt) == "photo.jpeg")
+        #expect(quickLookPreviewDirectoryName(for: withoutExt) == "a_b_c")
+
+        let unnamed = ACPImageContent(id: "///", data: Data([1]), mimeType: "image/png", filename: "..")
+        #expect(quickLookPreviewFileName(for: unnamed) == "image.png")
+        #expect(quickLookPreviewDirectoryName(for: unnamed) == "image")
+    }
+
+    @Test func quickLookPreviewURLPrefersReadableLocalFileAndWritesInlineFallback() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-ql-image-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        // 1. 読み取り可能なローカルファイル URI があればそのまま返す
+        let originalFile = tempRoot.appending(path: "my screenshot.png")
+        let originalBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x01])
+        try originalBytes.write(to: originalFile)
+
+        let fileBacked = ACPImageContent(
+            id: "file-1",
+            data: originalBytes,
+            mimeType: "image/png",
+            uri: originalFile.absoluteString,
+            filename: "my screenshot.png"
+        )
+        let resolvedOriginal = quickLookPreviewURL(for: fileBacked, temporaryDirectory: tempRoot)
+        #expect(resolvedOriginal == URL(filePath: originalFile.path(percentEncoded: false)))
+
+        // 2. インライン画像や削除済み URI は一時ファイルへ書き出し、同名でも ID ごとに衝突しない
+        let missingFile = tempRoot.appending(path: "deleted.png")
+        let inlineA = ACPImageContent(
+            id: "inline-a",
+            data: Data([1, 2, 3]),
+            mimeType: "image/png",
+            uri: missingFile.absoluteString,
+            filename: "Pasted Image.png"
+        )
+        let inlineB = ACPImageContent(
+            id: "inline-b",
+            data: Data([4, 5, 6, 7]),
+            mimeType: "image/png",
+            filename: "Pasted Image.png"
+        )
+
+        let urlA = try #require(quickLookPreviewURL(for: inlineA, temporaryDirectory: tempRoot))
+        let urlB = try #require(quickLookPreviewURL(for: inlineB, temporaryDirectory: tempRoot))
+        #expect(urlA != urlB)
+        #expect(urlA.lastPathComponent == "Pasted Image.png")
+        #expect(urlB.lastPathComponent == "Pasted Image.png")
+        #expect(try Data(contentsOf: urlA) == Data([1, 2, 3]))
+        #expect(try Data(contentsOf: urlB) == Data([4, 5, 6, 7]))
+
+        // 3. データが空で元ファイルもない場合は nil
+        let empty = ACPImageContent(id: "empty", data: Data(), mimeType: "image/png")
+        #expect(quickLookPreviewURL(for: empty, temporaryDirectory: tempRoot) == nil)
+    }
+
     @Test func canSendPromptAllowsImageOnlyWhenReady() {
         let image = ACPImageContent(data: Data([1, 2, 3]), mimeType: "image/png")
         #expect(canSendPrompt(isReady: false, text: "hi", images: []) == false)

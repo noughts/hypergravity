@@ -58,6 +58,71 @@ private nonisolated func convertImageDataToPNG(_ data: Data) -> Data? {
     return nil
 }
 
+// MARK: - Quick Look Preview Resolution
+
+nonisolated func quickLookPreviewFileName(for image: ACPImageContent) -> String {
+    let rawName = image.filename?
+        .split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        .last
+        .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    if let rawName, !rawName.isEmpty, rawName != ".", rawName != ".." {
+        if !URL(filePath: rawName).pathExtension.isEmpty {
+            return rawName
+        }
+        let ext = UTType(mimeType: image.mimeType)?.preferredFilenameExtension ?? "png"
+        return "\(rawName).\(ext)"
+    }
+    let ext = UTType(mimeType: image.mimeType)?.preferredFilenameExtension ?? "png"
+    return "image.\(ext)"
+}
+
+nonisolated func quickLookPreviewDirectoryName(for image: ACPImageContent) -> String {
+    let sanitized = String(image.id.map { character in
+        character.isASCII && (character.isLetter || character.isNumber || character == "-" || character == "_")
+            ? character
+            : "_"
+    })
+    let trimmed = sanitized.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+    return trimmed.isEmpty ? "image" : sanitized
+}
+
+/// 副作用: 画像を Quick Look で開くためのローカルファイル URL を解決する。
+/// 読み取り可能な元ファイルが存在すればそれを返し、インライン画像の場合は一時ディレクトリへ書き出す。
+nonisolated func quickLookPreviewURL(
+    for image: ACPImageContent,
+    temporaryDirectory: URL = FileManager.default.temporaryDirectory
+) -> URL? {
+    if let uri = image.uri,
+       let url = URL(string: uri),
+       let fileURL = normalizedLocalFileURL(for: url),
+       isReadableLocalFile(fileURL) {
+        return fileURL
+    }
+
+    guard !image.data.isEmpty else { return nil }
+
+    let directory = temporaryDirectory
+        .appending(path: "HypergravityQuickLook", directoryHint: .isDirectory)
+        .appending(path: quickLookPreviewDirectoryName(for: image), directoryHint: .isDirectory)
+    let fileURL = directory.appending(path: quickLookPreviewFileName(for: image))
+
+    if let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+       values.isRegularFile == true,
+       values.fileSize == image.data.count,
+       FileManager.default.isReadableFile(atPath: fileURL.path) {
+        return fileURL
+    }
+
+    do {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try image.data.write(to: fileURL, options: .atomic)
+        return fileURL
+    } catch {
+        return nil
+    }
+}
+
 // MARK: - I/O Boundaries (File, Pasteboard, Drag & Drop)
 
 nonisolated func loadImageAttachment(fromFileURL url: URL) -> ACPImageContent? {
