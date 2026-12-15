@@ -2499,6 +2499,40 @@
         }
       }
     },
+    "Fetch Remote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetch Remote"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートをフェッチ"
+          }
+        }
+      }
+    },
+    "Fetch the latest state from the remote before creating the worktree" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetch the latest state from the remote before creating the worktree"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークツリーの作成前にリモートから最新の状態を取得"
+          }
+        }
+      }
+    },
     "Fetched %lld sources" : {
       "extractionState" : "stale",
       "localizations" : {

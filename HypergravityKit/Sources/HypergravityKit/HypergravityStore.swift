@@ -182,6 +182,19 @@ final class HypergravityStore {
             prefetchSelectedWorktreeRemote()
         }
     }
+    private var worktreeFetchRemoteByDirectory: [String: Bool]
+    var fetchRemoteForWorktree: Bool {
+        get {
+            worktreeFetchRemoteByDirectory[normalizeWorkspacePath(selectedWorkspacePath)] ?? true
+        }
+        set {
+            let key = normalizeWorkspacePath(selectedWorkspacePath)
+            guard (worktreeFetchRemoteByDirectory[key] ?? true) != newValue else { return }
+            worktreeFetchRemoteByDirectory[key] = newValue
+            userDefaults.set(worktreeFetchRemoteByDirectory, forKey: Self.worktreeFetchRemoteByDirectoryKey)
+            prefetchSelectedWorktreeRemote()
+        }
+    }
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var quotaUsage: QuotaUsage?
     var composerDrafts: [ComposerDraftKey: ComposerDraft] = [:]
@@ -311,6 +324,7 @@ final class HypergravityStore {
             userDefaults.stringArray(forKey: "Hypergravity.favoriteWorkspaces") ?? []
         )
         self.useWorktreeForNewSession = userDefaults.bool(forKey: "Hypergravity.useWorktreeForNewSession")
+        self.worktreeFetchRemoteByDirectory = (userDefaults.dictionary(forKey: Self.worktreeFetchRemoteByDirectoryKey) as? [String: Bool]) ?? [:]
         self.showThoughts = (userDefaults.object(forKey: "Hypergravity.showThoughts") as? Bool) ?? true
         self.showFileDiffs = (userDefaults.object(forKey: "Hypergravity.showFileDiffs") as? Bool) ?? true
         if let savedShowSessionRail = userDefaults.object(forKey: "Hypergravity.showSessionRail") as? Bool {
@@ -696,6 +710,7 @@ final class HypergravityStore {
         if didChangeWorkspace {
             selectedWorkspaceGitSnapshot = nil
             selectedWorktreeBaseRef = nil
+            remotePrefetchTask?.cancel()
         }
         if persist, didChangeWorkspace || userDefaults.string(forKey: "Hypergravity.selectedWorkspacePath") != normalized {
             userDefaults.set(normalized, forKey: "Hypergravity.selectedWorkspacePath")
@@ -721,6 +736,7 @@ final class HypergravityStore {
         let initialDesiredConfigOptions = draftConfigOptions
         let pendingOverridesSnapshot = pendingConfigOverrides
         let selectedWorktreeBaseRefSnapshot = selectedWorktreeBaseRef
+        let fetchRemoteForWorktreeSnapshot = fetchRemoteForWorktree
         transientErrorMessage = nil
         isCreatingSession = true
         defer { isCreatingSession = false }
@@ -750,6 +766,7 @@ final class HypergravityStore {
                 let worktree = try await createGitWorktree(
                     for: baseCwd,
                     baseRef: effectiveBaseRef,
+                    fetchRemote: fetchRemoteForWorktreeSnapshot,
                     inspection: baseInspection,
                     remotePrefetcher: remotePrefetcher
                 )
@@ -1601,6 +1618,7 @@ final class HypergravityStore {
     }
 
     private static let worktreeBaseBranchByProjectKey = "Hypergravity.worktreeBaseBranchByProject"
+    private static let worktreeFetchRemoteByDirectoryKey = "Hypergravity.worktreeFetchRemoteByDirectory"
 
     private func savedWorktreeBaseRef(for repositoryRoot: String) -> String? {
         let map = userDefaults.dictionary(forKey: Self.worktreeBaseBranchByProjectKey) as? [String: String]
@@ -1804,14 +1822,16 @@ final class HypergravityStore {
     }
 
     private func prefetchSelectedWorktreeRemote() {
+        remotePrefetchTask?.cancel()
+        remotePrefetchTask = nil
         guard useWorktreeForNewSession,
+              fetchRemoteForWorktree,
               let repoRoot = selectedWorkspaceGitInfo.canonicalRepositoryRoot,
               let baseRef = selectedWorktreeBaseRef ?? selectedWorkspaceBranches.defaultBranch?.refName,
               let remoteName = remoteNameForRef(baseRef) else {
             return
         }
         let targetPath = selectedWorkspacePath
-        remotePrefetchTask?.cancel()
         remotePrefetchTask = Task { [weak self] in
             guard let self else { return }
             let didFetch = await self.remotePrefetcher.prefetch(

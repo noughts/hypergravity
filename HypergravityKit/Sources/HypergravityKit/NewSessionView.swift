@@ -53,6 +53,7 @@ struct NewSessionView: View {
                         useWorktree: $store.useWorktreeForNewSession,
                         canCreateWorktree: store.canCreateWorktreeForSelectedWorkspace,
                         selectedWorktreeBaseRef: $store.selectedWorktreeBaseRef,
+                        fetchRemoteForWorktree: $store.fetchRemoteForWorktree,
                         worktreeBaseBranches: store.selectedWorkspaceBranches,
                         configOptions: visibleConfigOptions(
                             store.draftConfigOptions,
@@ -204,6 +205,7 @@ private struct NewSessionOptionsCard: View {
     @Binding var useWorktree: Bool
     let canCreateWorktree: Bool
     @Binding var selectedWorktreeBaseRef: String?
+    @Binding var fetchRemoteForWorktree: Bool
     let worktreeBaseBranches: GitWorktreeBaseBranches
     let configOptions: [ACPConfigOption]
     let onSelectConfigOption: (String, String) -> Void
@@ -234,6 +236,21 @@ private struct NewSessionOptionsCard: View {
                     selectedBaseRef: $selectedWorktreeBaseRef,
                     branches: worktreeBaseBranches
                 )
+
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.clockwise")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, alignment: .center)
+                    Text("Fetch Remote")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Toggle("Fetch Remote", isOn: $fetchRemoteForWorktree)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .help(LocalizedStringKey("Fetch the latest state from the remote before creating the worktree"))
             }
 
             ForEach(configOptions) { option in
@@ -339,6 +356,7 @@ private struct WorktreeBaseBranchRow: View {
     @Previewable @State var useWorktree = true
     @Previewable @State var selectedBaseRef: String? = nil
     @Previewable @State var selectedLongBaseRef: String? = "refs/remotes/origin/feat/worktree-base-branch-selector"
+    @Previewable @State var fetchRemote = true
 
     let branches = GitWorktreeBaseBranches(
         defaultBranch: GitBranchOption(refName: "refs/remotes/origin/main", displayName: "origin/main", kind: .remote),
@@ -375,6 +393,7 @@ private struct WorktreeBaseBranchRow: View {
             useWorktree: $useWorktree,
             canCreateWorktree: true,
             selectedWorktreeBaseRef: $selectedBaseRef,
+            fetchRemoteForWorktree: $fetchRemote,
             worktreeBaseBranches: branches,
             configOptions: configOptions
         ) { _, _ in }
@@ -384,6 +403,7 @@ private struct WorktreeBaseBranchRow: View {
             useWorktree: .constant(true),
             canCreateWorktree: true,
             selectedWorktreeBaseRef: $selectedLongBaseRef,
+            fetchRemoteForWorktree: .constant(false),
             worktreeBaseBranches: branches,
             configOptions: configOptions
         ) { _, _ in }

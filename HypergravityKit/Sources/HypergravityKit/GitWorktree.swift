@@ -647,6 +647,7 @@ nonisolated func listGitWorktreeBaseBranches(in repositoryRoot: String) async ->
 nonisolated func createGitWorktree(
     for workspacePath: String,
     baseRef explicitBaseRef: String? = nil,
+    fetchRemote: Bool = true,
     baseDirectory: String = defaultWorktreesBaseDirectory(),
     inspection: GitWorkspaceInspection? = nil,
     remotePrefetcher: GitRemotePrefetcher? = nil
@@ -672,7 +673,7 @@ nonisolated func createGitWorktree(
         baseRef = await listGitWorktreeBaseBranches(in: repoRoot).defaultBranch?.refName ?? "HEAD"
     }
 
-    if let remoteName = remoteNameForRef(baseRef) {
+    if fetchRemote, let remoteName = remoteNameForRef(baseRef) {
         if let remotePrefetcher {
             try await remotePrefetcher.fetchIfStale(repositoryRoot: repoRoot, remoteName: remoteName)
         } else {
