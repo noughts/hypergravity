@@ -1671,7 +1671,7 @@ private struct FileDiffLineRow: View {
     }
 }
 
-private struct DiffCountsLabel: View {
+struct DiffCountsLabel: View {
     let added: Int
     let removed: Int
     let showZero: Bool
@@ -1721,7 +1721,7 @@ nonisolated func displayFileLabel(
     return file.fileName
 }
 
-private func copyToPasteboard(_ text: String) {
+func copyToPasteboard(_ text: String) {
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
     pasteboard.setString(text, forType: .string)

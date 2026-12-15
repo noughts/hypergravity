@@ -245,7 +245,7 @@ nonisolated struct ACPPromptResponse: Equatable, Sendable {
     }
 }
 
-nonisolated struct ACPFileDiff: Equatable, Sendable, Codable {
+nonisolated struct ACPFileDiff: Equatable, Hashable, Sendable, Codable {
     let path: String
     let oldText: String?
     let newText: String
@@ -841,6 +841,16 @@ private nonisolated func extractToolOutput(from obj: [String: JSONValue]) -> Str
         }
     }
     if let rawOutput = obj["rawOutput"] {
+        switch rawOutput {
+        case .null:
+            return nil
+        case .object(let dict) where dict.isEmpty:
+            return nil
+        case .array(let array) where array.isEmpty:
+            return nil
+        default:
+            break
+        }
         if let outputStr = rawOutput.objectValue?["output"]?.stringValue, !outputStr.isEmpty {
             return outputStr
         }
