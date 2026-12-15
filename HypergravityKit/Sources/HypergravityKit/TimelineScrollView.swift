@@ -253,7 +253,6 @@ struct TimelineScrollView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 10)
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .onScrollPhaseChange { oldPhase, newPhase, context in
                 let wasUserScrolling = oldPhase == .interacting || oldPhase == .decelerating
                 let isUserScrolling = newPhase == .interacting || newPhase == .decelerating
@@ -273,8 +272,19 @@ struct TimelineScrollView: View {
                     updateScrollState(tracker.state.jumpingToBottom())
                 }
             }
-            .task(id: session.timeline.last) {
-                guard let newLast = session.timeline.last else { return }
+            .task {
+                // LazyVStack + .defaultScrollAnchor(.bottom) は高さのばらつきが大きいセッションで
+                // 初期オフセットが全要素の下の空白領域に外れて末尾要素が生成されない不具合があるため、
+                // 初期レイアウト後に ScrollViewReader で明示的に最下部へ移動する。
+                await Task.yield()
+                guard !Task.isCancelled,
+                      tracker.state.isPinnedToBottom,
+                      !tracker.isUserScrolling,
+                      !session.timeline.isEmpty else { return }
+                proxy.scrollTo("bottom-anchor", anchor: .bottom)
+            }
+            .onChange(of: session.timeline.last) { _, newLast in
+                guard let newLast else { return }
                 let isUserMessage: Bool
                 if case .userMessage = newLast {
                     isUserMessage = true
