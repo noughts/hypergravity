@@ -6,6 +6,7 @@ struct PullRequestAutoFixTests {
     private func makePR(
         number: Int = 6201,
         status: PullRequestStatus = .draft,
+        mergeableState: PullRequestMergeableState = .unknown,
         headRefOid: String? = "sha-1",
         checks: PullRequestChecksSummary? = nil,
         reviews: [PullRequestReviewSummary] = [],
@@ -17,6 +18,7 @@ struct PullRequestAutoFixTests {
             title: "Test PR #\(number)",
             url: URL(string: "https://github.com/smartnews/wanderland/pull/\(number)")!,
             status: status,
+            mergeableState: mergeableState,
             headRefName: "feat/test",
             headRefOid: headRefOid,
             checks: checks,
@@ -389,12 +391,122 @@ struct PullRequestAutoFixTests {
         #expect(resolution.baselineUpdatesByURL[runningCleanPR.url] == nil)
     }
 
+    @Test func triggersOnMergeConflictDeduplicatesAcrossUnknownAndRetriggersAfterResolutionOrNewCommit() throws {
+        // 初回でもコンフリクトは通知する
+        let conflictingPR = makePR(status: .open, mergeableState: .conflicting, headRefOid: "sha-1")
+        let first = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: conflictingPR,
+                record: PullRequestAutoFixRecord()
+            )
+        )
+        #expect(first.hasMergeConflict)
+
+        // 同じ headRefOid でコンフリクト継続中は二重発火しない
+        let recorded = recordingPullRequestAutoFix(PullRequestAutoFixRecord(), trigger: first)
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: conflictingPR,
+                record: recorded
+            ) == nil
+        )
+
+        // 一時的に UNKNOWN になってから同じ headRefOid で CONFLICTING に戻っても二重発火しない
+        let unknownPR = makePR(status: .open, mergeableState: .unknown, headRefOid: "sha-1")
+        let afterUnknown = recordingPullRequestBaseline(recorded, pullRequest: unknownPR)
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: conflictingPR,
+                record: afterUnknown
+            ) == nil
+        )
+
+        // 新しいコミットが push されてまだコンフリクトしている場合は再発火する
+        let nextCommitConflictingPR = makePR(status: .open, mergeableState: .conflicting, headRefOid: "sha-2")
+        let second = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: nextCommitConflictingPR,
+                record: afterUnknown
+            )
+        )
+        #expect(second.hasMergeConflict)
+
+        // 一度 MERGEABLE に解消された後、同じ headRefOid のまま再度コンフリクトしたら再発火する
+        let recordedSecond = recordingPullRequestAutoFix(afterUnknown, trigger: second)
+        let mergeablePR = makePR(status: .open, mergeableState: .mergeable, headRefOid: "sha-2")
+        let afterMergeable = recordingPullRequestBaseline(recordedSecond, pullRequest: mergeablePR)
+        let reconflicted = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: nextCommitConflictingPR,
+                record: afterMergeable
+            )
+        )
+        #expect(reconflicted.hasMergeConflict)
+
+        // headRefOid が nil でも初回発火・二重抑止・MERGEABLE 後の再発火が機能する
+        let noOidConflictingPR = makePR(status: .open, mergeableState: .conflicting, headRefOid: nil)
+        let noOidFirst = try #require(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: noOidConflictingPR,
+                record: PullRequestAutoFixRecord()
+            )
+        )
+        #expect(noOidFirst.hasMergeConflict)
+        let noOidRecorded = recordingPullRequestAutoFix(PullRequestAutoFixRecord(), trigger: noOidFirst)
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: noOidConflictingPR,
+                record: noOidRecorded
+            ) == nil
+        )
+        let noOidMergeable = recordingPullRequestBaseline(
+            noOidRecorded,
+            pullRequest: makePR(status: .open, mergeableState: .mergeable, headRefOid: nil)
+        )
+        #expect(
+            evaluatePullRequestAutoFix(
+                sessionId: "s1",
+                cwd: "/repo/a",
+                pullRequest: noOidConflictingPR,
+                record: noOidMergeable
+            )?.hasMergeConflict == true
+        )
+
+        // merged / closed の PR は通知しない
+        for terminalStatus in [PullRequestStatus.merged, .closed] {
+            let terminalPR = makePR(status: terminalStatus, mergeableState: .conflicting, headRefOid: "sha-3")
+            #expect(
+                evaluatePullRequestAutoFix(
+                    sessionId: "s1",
+                    cwd: "/repo/a",
+                    pullRequest: terminalPR,
+                    record: PullRequestAutoFixRecord()
+                ) == nil
+            )
+        }
+    }
+
     @Test func buildsConcisePromptWithAllDetectedEvents() {
         let trigger = PullRequestAutoFixTrigger(
             sessionId: "s1",
             cwd: "/repo/a",
             pullRequest: makePR(number: 6201),
             statusChange: PullRequestStatusChange(from: .draft, to: .open),
+            hasMergeConflict: true,
             ciEvent: .passed(total: 35),
             newReviews: [
                 PullRequestReviewSummary(id: "PRR_1", state: .approved, authorLogin: "alice"),
@@ -408,6 +520,7 @@ struct PullRequestAutoFixTests {
         let expected = """
         PR #6201 (https://github.com/smartnews/wanderland/pull/6201) updated:
         - Status changed: draft -> open
+        - Merge conflicts detected
         - Review from @alice: APPROVED
         - Review from @copilot-pull-request-reviewer: COMMENTED
         - CI passed (35 checks)

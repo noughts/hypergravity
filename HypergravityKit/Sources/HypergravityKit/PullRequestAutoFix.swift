@@ -14,6 +14,7 @@ nonisolated struct PullRequestAutoFixRecord: Equatable, Sendable {
     var lastStatus: PullRequestStatus?
     var handledCIHeadOid: String?
     var handledCIFailed: Bool?
+    var handledMergeConflictKey: String?
     var handledReviewStatesById: [String: PullRequestReviewState] = [:]
     var handledReviewCommentIds: Set<String> = []
     var handledIssueCommentIds: Set<String> = []
@@ -26,6 +27,7 @@ nonisolated struct PullRequestAutoFixTrigger: Equatable, Sendable {
     let cwd: String
     let pullRequest: GitHubPullRequest
     let statusChange: PullRequestStatusChange?
+    let hasMergeConflict: Bool
     let ciEvent: PullRequestCIEvent?
     let newReviews: [PullRequestReviewSummary]
     let newReviewCommentIds: [String]
@@ -36,6 +38,7 @@ nonisolated struct PullRequestAutoFixTrigger: Equatable, Sendable {
         cwd: String,
         pullRequest: GitHubPullRequest,
         statusChange: PullRequestStatusChange? = nil,
+        hasMergeConflict: Bool = false,
         ciEvent: PullRequestCIEvent? = nil,
         newReviews: [PullRequestReviewSummary] = [],
         newReviewCommentIds: [String] = [],
@@ -45,6 +48,7 @@ nonisolated struct PullRequestAutoFixTrigger: Equatable, Sendable {
         self.cwd = cwd
         self.pullRequest = pullRequest
         self.statusChange = statusChange
+        self.hasMergeConflict = hasMergeConflict
         self.ciEvent = ciEvent
         self.newReviews = newReviews
         self.newReviewCommentIds = newReviewCommentIds
@@ -100,6 +104,16 @@ private nonisolated func evaluateCIEvent(
     return record.hasBaseline ? .passed(total: checks.total) : nil
 }
 
+private nonisolated func evaluateMergeConflict(
+    for pullRequest: GitHubPullRequest,
+    record: PullRequestAutoFixRecord
+) -> Bool {
+    guard pullRequest.hasMergeConflict else {
+        return false
+    }
+    return record.handledMergeConflictKey != (pullRequest.headRefOid ?? "")
+}
+
 /// 1 つのセッションに紐づく PR 状態と既読ベースラインから、エージェントへ通知すべき PR イベントを判定する。
 nonisolated func evaluatePullRequestAutoFix(
     sessionId: String,
@@ -125,6 +139,7 @@ nonisolated func evaluatePullRequestAutoFix(
         )
     }
 
+    let hasMergeConflict = evaluateMergeConflict(for: pullRequest, record: record)
     let ciEvent = evaluateCIEvent(for: pullRequest, record: record)
 
     let newReviews: [PullRequestReviewSummary]
@@ -144,6 +159,7 @@ nonisolated func evaluatePullRequestAutoFix(
     }
 
     guard statusChange != nil
+        || hasMergeConflict
         || ciEvent != nil
         || !newReviews.isEmpty
         || !newReviewCommentIds.isEmpty
@@ -156,6 +172,7 @@ nonisolated func evaluatePullRequestAutoFix(
         cwd: cwd,
         pullRequest: pullRequest,
         statusChange: statusChange,
+        hasMergeConflict: hasMergeConflict,
         ciEvent: ciEvent,
         newReviews: newReviews,
         newReviewCommentIds: newReviewCommentIds,
@@ -176,6 +193,10 @@ nonisolated func recordingPullRequestBaseline(
         next.handledCIFailed = checks.failed > 0
     }
 
+    if pullRequest.mergeableState == .mergeable {
+        next.handledMergeConflictKey = nil
+    }
+
     for review in pullRequest.reviews {
         next.handledReviewStatesById[review.id] = review.state
     }
@@ -189,6 +210,9 @@ nonisolated func recordingPullRequestAutoFix(
     trigger: PullRequestAutoFixTrigger
 ) -> PullRequestAutoFixRecord {
     var next = recordingPullRequestBaseline(record, pullRequest: trigger.pullRequest)
+    if trigger.hasMergeConflict {
+        next.handledMergeConflictKey = trigger.pullRequest.headRefOid ?? ""
+    }
     next.handledReviewCommentIds.formUnion(trigger.newReviewCommentIds)
     next.handledIssueCommentIds.formUnion(trigger.newIssueCommentIds)
     return next
@@ -290,6 +314,9 @@ nonisolated func buildPullRequestAutoFixPrompt(for trigger: PullRequestAutoFixTr
     var events: [String] = []
     if let statusChange = trigger.statusChange {
         events.append("- Status changed: \(pullRequestPromptStatusLabel(statusChange.from)) -> \(pullRequestPromptStatusLabel(statusChange.to))")
+    }
+    if trigger.hasMergeConflict {
+        events.append("- Merge conflicts detected")
     }
     for review in trigger.newReviews {
         events.append("- Review from @\(review.authorLogin): \(review.state.rawValue)")
