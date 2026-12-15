@@ -1060,44 +1060,21 @@ struct GitWorktreeTests {
     }
 
     @Test func gitRemotePrefetcherSkipsRedundantFetchAndFallsBackOnFailure() async throws {
-        let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("hypergravity-prefetch-\(UUID().uuidString)", isDirectory: true)
-        let originBareDir = tempRoot.appendingPathComponent("origin.git", isDirectory: true)
-        let upstreamCloneDir = tempRoot.appendingPathComponent("upstream", isDirectory: true)
-        let localCloneDir = tempRoot.appendingPathComponent("local", isDirectory: true)
-        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        try runTestGit(["init", "--bare", "--initial-branch=main", originBareDir.path], in: tempRoot)
-        try runTestGit(["clone", originBareDir.path, upstreamCloneDir.path], in: tempRoot)
-        try runTestGit(["config", "user.email", "test@example.com"], in: upstreamCloneDir)
-        try runTestGit(["config", "user.name", "Test User"], in: upstreamCloneDir)
-        try Data("v1\n".utf8).write(to: upstreamCloneDir.appendingPathComponent("file.txt"))
-        try runTestGit(["add", "file.txt"], in: upstreamCloneDir)
-        try runTestGit(["commit", "-m", "v1"], in: upstreamCloneDir)
-        try runTestGit(["push", "-u", "origin", "main"], in: upstreamCloneDir)
-
-        try runTestGit(["clone", originBareDir.path, localCloneDir.path], in: tempRoot)
-
-        // Advance origin/main remotely
-        try Data("v2\n".utf8).write(to: upstreamCloneDir.appendingPathComponent("file.txt"))
-        try runTestGit(["add", "file.txt"], in: upstreamCloneDir)
-        try runTestGit(["commit", "-m", "v2"], in: upstreamCloneDir)
-        try runTestGit(["push", "origin", "main"], in: upstreamCloneDir)
+        let fixture = try makeRemoteAheadFixture(prefix: "hypergravity-prefetch")
+        defer { try? FileManager.default.removeItem(at: fixture.tempRoot) }
 
         let prefetcher = GitRemotePrefetcher()
-        let prefetched = await prefetcher.prefetch(repositoryRoot: localCloneDir.path, remoteName: "origin")
+        let prefetched = await prefetcher.prefetch(repositoryRoot: fixture.localCloneDir.path, remoteName: "origin")
         #expect(prefetched == true)
         // Fresh hit returns false without re-fetching
-        let freshHit = await prefetcher.prefetch(repositoryRoot: localCloneDir.path, remoteName: "origin")
+        let freshHit = await prefetcher.prefetch(repositoryRoot: fixture.localCloneDir.path, remoteName: "origin")
         #expect(freshHit == false)
 
         // Break origin URL after prefetch; createGitWorktree should skip redundant fetch and still use v2
-        try runTestGit(["remote", "set-url", "origin", "/nonexistent/origin.git"], in: localCloneDir)
+        try runTestGit(["remote", "set-url", "origin", "/nonexistent/origin.git"], in: fixture.localCloneDir)
         let worktree = try await createGitWorktree(
-            for: localCloneDir.path,
-            baseDirectory: worktreesBase.path,
+            for: fixture.localCloneDir.path,
+            baseDirectory: fixture.worktreesBase.path,
             remotePrefetcher: prefetcher
         )
         let content = try String(
@@ -1105,17 +1082,17 @@ struct GitWorktreeTests {
             encoding: .utf8
         )
         #expect(content == "v2\n")
-        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: worktreesBase.path)
+        await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: fixture.worktreesBase.path)
 
         // With a fresh prefetcher against broken origin, prefetch fails quietly and createGitWorktree surfaces the fetch error
         let failingPrefetcher = GitRemotePrefetcher()
-        let failedPrefetch = await failingPrefetcher.prefetch(repositoryRoot: localCloneDir.path, remoteName: "origin")
+        let failedPrefetch = await failingPrefetcher.prefetch(repositoryRoot: fixture.localCloneDir.path, remoteName: "origin")
         #expect(failedPrefetch == false)
 
         do {
             _ = try await createGitWorktree(
-                for: localCloneDir.path,
-                baseDirectory: worktreesBase.path,
+                for: fixture.localCloneDir.path,
+                baseDirectory: fixture.worktreesBase.path,
                 remotePrefetcher: failingPrefetcher
             )
             Issue.record("Expected createGitWorktree to fall back to git fetch and throw")
@@ -1126,6 +1103,109 @@ struct GitWorktreeTests {
             }
             #expect(args == ["fetch", "origin"])
         }
+    }
+
+    @Test func createGitWorktreeSkipsFetchWhenFetchRemoteIsFalse() async throws {
+        let fixture = try makeRemoteAheadFixture(prefix: "hypergravity-skip-fetch")
+        defer { try? FileManager.default.removeItem(at: fixture.tempRoot) }
+
+        func createAndReadFile(fetchRemote: Bool) async throws -> String {
+            let worktree = try await createGitWorktree(
+                for: fixture.localCloneDir.path,
+                fetchRemote: fetchRemote,
+                baseDirectory: fixture.worktreesBase.path
+            )
+            let content = try String(
+                contentsOf: URL(fileURLWithPath: worktree.worktreePath).appendingPathComponent("file.txt"),
+                encoding: .utf8
+            )
+            await removeGitWorktreeIfClean(at: worktree.worktreePath, baseDirectory: fixture.worktreesBase.path)
+            return content
+        }
+
+        // With fetchRemote == false, worktree uses local origin/main (v1) without fetching v2
+        #expect(try await createAndReadFile(fetchRemote: false) == "v1\n")
+
+        // Even with a broken origin URL, fetchRemote == false succeeds without touching remote
+        try runTestGit(["remote", "set-url", "origin", "/nonexistent/origin.git"], in: fixture.localCloneDir)
+        #expect(try await createAndReadFile(fetchRemote: false) == "v1\n")
+
+        // Restore origin URL and verify fetchRemote == true fetches v2
+        try runTestGit(["remote", "set-url", "origin", fixture.originBareDir.path], in: fixture.localCloneDir)
+        #expect(try await createAndReadFile(fetchRemote: true) == "v2\n")
+    }
+
+    @MainActor
+    @Test func storePersistsFetchRemoteForWorktreePerDirectory() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-fetch-pref-\(UUID().uuidString)", isDirectory: true)
+        let dirA = tempRoot.appendingPathComponent("repo-a", isDirectory: true)
+        let dirB = tempRoot.appendingPathComponent("repo-b", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let suiteName = "HypergravityTests.fetchRemote.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        store.selectWorkspaceDirectory(dirA.path)
+        #expect(store.fetchRemoteForWorktree == true)
+
+        store.fetchRemoteForWorktree = false
+        #expect(store.fetchRemoteForWorktree == false)
+
+        // Switch to dirB: defaults to true independently of dirA
+        store.selectWorkspaceDirectory(dirB.path)
+        #expect(store.fetchRemoteForWorktree == true)
+
+        // Switch back to dirA: restores false
+        store.selectWorkspaceDirectory(dirA.path)
+        #expect(store.fetchRemoteForWorktree == false)
+
+        // Simulate relaunch with same UserDefaults: restores per-directory settings
+        let relaunchedStore = HypergravityStore(userDefaults: defaults)
+        #expect(relaunchedStore.fetchRemoteForWorktree == false)
+        relaunchedStore.selectWorkspaceDirectory(dirB.path)
+        #expect(relaunchedStore.fetchRemoteForWorktree == true)
+
+        // Toggling back to true persists across relaunch
+        relaunchedStore.selectWorkspaceDirectory(dirA.path)
+        relaunchedStore.fetchRemoteForWorktree = true
+        let secondRelaunch = HypergravityStore(userDefaults: defaults)
+        #expect(secondRelaunch.fetchRemoteForWorktree == true)
+    }
+
+    private func makeRemoteAheadFixture(
+        prefix: String
+    ) throws -> (tempRoot: URL, originBareDir: URL, localCloneDir: URL, worktreesBase: URL) {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
+        let originBareDir = tempRoot.appendingPathComponent("origin.git", isDirectory: true)
+        let upstreamCloneDir = tempRoot.appendingPathComponent("upstream", isDirectory: true)
+        let localCloneDir = tempRoot.appendingPathComponent("local", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+
+        try runTestGit(["init", "--bare", "--initial-branch=main", originBareDir.path], in: tempRoot)
+        try runTestGit(["clone", originBareDir.path, upstreamCloneDir.path], in: tempRoot)
+        try runTestGit(["config", "user.email", "test@example.com"], in: upstreamCloneDir)
+        try runTestGit(["config", "user.name", "Test User"], in: upstreamCloneDir)
+        try writeTestFile("file.txt", content: "v1\n", in: upstreamCloneDir)
+        try runTestGit(["add", "file.txt"], in: upstreamCloneDir)
+        try runTestGit(["commit", "-m", "v1"], in: upstreamCloneDir)
+        try runTestGit(["push", "-u", "origin", "main"], in: upstreamCloneDir)
+
+        try runTestGit(["clone", originBareDir.path, localCloneDir.path], in: tempRoot)
+
+        // Advance origin/main remotely
+        try writeTestFile("file.txt", content: "v2\n", in: upstreamCloneDir)
+        try runTestGit(["add", "file.txt"], in: upstreamCloneDir)
+        try runTestGit(["commit", "-m", "v2"], in: upstreamCloneDir)
+        try runTestGit(["push", "origin", "main"], in: upstreamCloneDir)
+
+        return (tempRoot, originBareDir, localCloneDir, worktreesBase)
     }
 
     private func writeTestFile(_ relativePath: String, content: String, in dir: URL) throws {
