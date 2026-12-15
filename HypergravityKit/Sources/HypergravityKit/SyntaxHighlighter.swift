@@ -46,35 +46,8 @@ nonisolated func syntaxLanguage(forPath path: String) -> SyntaxLanguage? {
 
     if let dot = fileName.lastIndex(of: "."), dot != fileName.startIndex {
         let ext = fileName[fileName.index(after: dot)...].lowercased()
-        switch ext {
-        case "swift":
-            return .swift
-        case "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs":
-            return .typescript
-        case "py", "pyi":
-            return .python
-        case "rs":
-            return .rust
-        case "go":
-            return .go
-        case "c", "h", "cc", "cpp", "cxx", "hpp", "m", "mm", "java", "kt", "kts", "cs":
-            return .cFamily
-        case "rb":
-            return .ruby
-        case "sh", "bash", "zsh":
-            return .shell
-        case "sql":
-            return .sql
-        case "json", "jsonc", "xcstrings":
-            return .json
-        case "yml", "yaml", "toml":
-            return .yaml
-        case "html", "htm", "xml", "svg", "plist", "css", "scss":
-            return .markup
-        case "md", "markdown":
-            return .markdown
-        default:
-            break
+        if let language = syntaxLanguage(forIdentifier: ext) {
+            return language
         }
     }
 
@@ -83,6 +56,49 @@ nonisolated func syntaxLanguage(forPath path: String) -> SyntaxLanguage? {
         return .shell
     }
     return nil
+}
+
+/// Markdown コードフェンスの言語指定（info string）からシンタックスハイライト対象言語を判定する。
+nonisolated func syntaxLanguage(forCodeFence infoString: String) -> SyntaxLanguage? {
+    guard let token = infoString.split(maxSplits: 1, whereSeparator: \.isWhitespace).first?.lowercased() else {
+        return nil
+    }
+    return syntaxLanguage(forIdentifier: token)
+}
+
+private nonisolated func syntaxLanguage(forIdentifier identifier: String) -> SyntaxLanguage? {
+    switch identifier {
+    case "swift":
+        return .swift
+    case "ts", "tsx", "typescript", "mts", "cts", "js", "jsx", "javascript", "mjs", "cjs":
+        return .typescript
+    case "py", "pyi", "python", "python3":
+        return .python
+    case "rs", "rust":
+        return .rust
+    case "go", "golang":
+        return .go
+    case "c", "h", "cc", "cpp", "c++", "cxx", "hpp", "m", "mm",
+         "objc", "objective-c", "objectivec", "java", "kt", "kts", "kotlin",
+         "cs", "csharp", "c#":
+        return .cFamily
+    case "rb", "ruby":
+        return .ruby
+    case "sh", "bash", "zsh", "shell", "console", "terminal", "dockerfile", "makefile":
+        return .shell
+    case "sql", "sqlite", "postgres", "postgresql", "mysql":
+        return .sql
+    case "json", "jsonc", "json5", "xcstrings":
+        return .json
+    case "yml", "yaml", "toml":
+        return .yaml
+    case "html", "htm", "xml", "svg", "plist", "css", "scss":
+        return .markup
+    case "md", "markdown":
+        return .markdown
+    default:
+        return nil
+    }
 }
 
 /// 1 行のソースコードを UTF-8 単一パスでトークン化する純粋関数。
@@ -259,8 +275,49 @@ nonisolated func highlightCodeLine(
     guard !tokens.isEmpty else { return AttributedString(line) }
 
     var attributed = AttributedString(line)
-    let utf8View = line.utf8
-    var cursor = utf8View.startIndex
+    applySyntaxTokens(tokens, to: &attributed, in: line.utf8, lineStart: line.utf8.startIndex)
+    return attributed
+}
+
+/// 複数行のコードブロックをシンタックスハイライトした `AttributedString` を返す純粋関数。
+/// 元の文字列（空行・改行を含む）を変更せず、フォント属性も付与せず前景色のみを設定する。
+nonisolated func highlightCodeBlock(
+    _ code: String,
+    language: SyntaxLanguage?
+) -> AttributedString {
+    guard !code.isEmpty else { return AttributedString() }
+    guard let language else { return AttributedString(code) }
+
+    var attributed = AttributedString(code)
+    let utf8View = code.utf8
+    var lineStart = utf8View.startIndex
+
+    while lineStart < utf8View.endIndex {
+        let lineEnd = utf8View[lineStart...].firstIndex(of: 0x0A) ?? utf8View.endIndex
+        if lineStart < lineEnd {
+            let lineText = String(decoding: utf8View[lineStart..<lineEnd], as: UTF8.self)
+            let tokens = tokenizeCodeLine(lineText, language: language)
+            if !tokens.isEmpty {
+                applySyntaxTokens(tokens, to: &attributed, in: utf8View, lineStart: lineStart)
+            }
+        }
+        if lineEnd < utf8View.endIndex {
+            lineStart = utf8View.index(after: lineEnd)
+        } else {
+            break
+        }
+    }
+
+    return attributed
+}
+
+private nonisolated func applySyntaxTokens(
+    _ tokens: [SyntaxToken],
+    to attributed: inout AttributedString,
+    in utf8View: String.UTF8View,
+    lineStart: String.UTF8View.Index
+) {
+    var cursor = lineStart
     var cursorOffset = 0
 
     for token in tokens {
@@ -276,8 +333,6 @@ nonisolated func highlightCodeLine(
             attributed[attrStart..<attrEnd].foregroundColor = syntaxTokenColor(token.kind)
         }
     }
-
-    return attributed
 }
 
 /// トークン種別に対応するシステム適応色（Light / Dark 両対応、赤緑の Diff 背景上でも判別しやすい配色）。
@@ -304,6 +359,9 @@ private struct HighlightedLineCacheKey: Hashable {
 @MainActor
 private let highlightedLineCache = ValueCache<HighlightedLineCacheKey, AttributedString>(countLimit: 2_048)
 
+@MainActor
+private let highlightedCodeBlockCache = ValueCache<HighlightedLineCacheKey, AttributedString>(countLimit: 256)
+
 /// Diff 行描画用のキャッシュ付きシンタックスハイライト。
 @MainActor
 func cachedHighlightedCodeLine(_ line: String, language: SyntaxLanguage?) -> AttributedString {
@@ -311,6 +369,16 @@ func cachedHighlightedCodeLine(_ line: String, language: SyntaxLanguage?) -> Att
     guard let language else { return AttributedString(line) }
     return highlightedLineCache.getOrInsert(HighlightedLineCacheKey(language: language, line: line)) {
         highlightCodeLine(line, language: language)
+    }
+}
+
+/// コードブロック描画用のキャッシュ付きシンタックスハイライト。
+@MainActor
+func cachedHighlightedCodeBlock(_ code: String, language: SyntaxLanguage?) -> AttributedString {
+    guard !code.isEmpty else { return AttributedString() }
+    guard let language else { return AttributedString(code) }
+    return highlightedCodeBlockCache.getOrInsert(HighlightedLineCacheKey(language: language, line: code)) {
+        highlightCodeBlock(code, language: language)
     }
 }
 

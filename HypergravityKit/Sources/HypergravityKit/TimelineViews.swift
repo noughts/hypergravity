@@ -342,10 +342,16 @@ private struct MarkdownCodeBlockView: View {
                 .background(Color.primary.opacity(0.05))
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(.system(.title3, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(10)
+                Group {
+                    if let syntaxLanguage = syntaxLanguage(forCodeFence: language) {
+                        Text(cachedHighlightedCodeBlock(code, language: syntaxLanguage))
+                    } else {
+                        Text(code)
+                    }
+                }
+                .font(.system(.body, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(10)
             }
         }
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -4128,6 +4134,14 @@ private struct ToolCallImageThumbnailsPreview: View {
 
                 ## 背景・目的
                 現在、Hypergravity で worktree を作成すると Git 管理下のファイルのみが展開されます。
+                ```
+
+                ```swift
+                #Preview("スタンプラリー") {
+                    ZStack {
+                        SpotCheckInView(spotName: "深大寺", count: 1) // 確認用
+                    }
+                }
                 ```
 
                 ```bash
