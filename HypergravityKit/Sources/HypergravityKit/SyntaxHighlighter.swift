@@ -97,8 +97,17 @@ nonisolated func tokenizeCodeLine(
         let count = utf8.count
         guard count > 0, count <= maxLineBytes else { return [] }
 
-        guard let style = languageStyle(for: language) else {
+        switch language {
+        case .markdown:
             return tokenizeMarkdownLine(utf8)
+        case .yaml:
+            return tokenizeYamlLine(utf8)
+        default:
+            break
+        }
+
+        guard let style = languageStyle(for: language) else {
+            return []
         }
 
         var tokens: [SyntaxToken] = []
@@ -217,8 +226,6 @@ nonisolated func tokenizeCodeLine(
 
                 if isKeyword {
                     tokens.append(SyntaxToken(kind: .keyword, start: start, end: i))
-                } else if style.identKeysBeforeColon && nextByte == 0x3A {
-                    tokens.append(SyntaxToken(kind: .property, start: start, end: i))
                 } else if nextByte == 0x28 { // '('
                     tokens.append(SyntaxToken(kind: .call, start: start, end: i))
                 } else if previousNonSpaceByte == 0x2E { // '.'
@@ -321,7 +328,6 @@ private nonisolated struct LanguageStyle: Sendable {
     let hashAttribute: Bool
     let caseInsensitiveKeywords: Bool
     let stringKeysBeforeColon: Bool
-    let identKeysBeforeColon: Bool
 
     init(
         keywords: Set<String> = [],
@@ -333,8 +339,7 @@ private nonisolated struct LanguageStyle: Sendable {
         atAttribute: Bool = false,
         hashAttribute: Bool = false,
         caseInsensitiveKeywords: Bool = false,
-        stringKeysBeforeColon: Bool = false,
-        identKeysBeforeColon: Bool = false
+        stringKeysBeforeColon: Bool = false
     ) {
         self.keywords = keywords
         self.maxKeywordLength = keywords.reduce(0) { max($0, $1.utf8.count) }
@@ -347,7 +352,6 @@ private nonisolated struct LanguageStyle: Sendable {
         self.hashAttribute = hashAttribute
         self.caseInsensitiveKeywords = caseInsensitiveKeywords
         self.stringKeysBeforeColon = stringKeysBeforeColon
-        self.identKeysBeforeColon = identKeysBeforeColon
     }
 }
 
@@ -361,7 +365,6 @@ private nonisolated let rubyStyle = LanguageStyle(keywords: rubyKeywords, slashC
 private nonisolated let shellStyle = LanguageStyle(keywords: shellKeywords, slashComment: false, hashComment: true, singleQuoteString: true, backtickString: true)
 private nonisolated let sqlStyle = LanguageStyle(keywords: sqlKeywords, dashComment: true, singleQuoteString: true, backtickString: true, caseInsensitiveKeywords: true)
 private nonisolated let jsonStyle = LanguageStyle(keywords: jsonKeywords, stringKeysBeforeColon: true)
-private nonisolated let yamlStyle = LanguageStyle(keywords: yamlKeywords, slashComment: false, hashComment: true, singleQuoteString: true, identKeysBeforeColon: true)
 private nonisolated let markupStyle = LanguageStyle(singleQuoteString: true, atAttribute: true)
 
 private nonisolated func languageStyle(for language: SyntaxLanguage) -> LanguageStyle? {
@@ -376,18 +379,422 @@ private nonisolated func languageStyle(for language: SyntaxLanguage) -> Language
     case .shell: shellStyle
     case .sql: sqlStyle
     case .json: jsonStyle
-    case .yaml: yamlStyle
     case .markup: markupStyle
-    case .markdown: nil
+    case .yaml, .markdown: nil
     }
+}
+
+// MARK: - YAML / TOML Tokenizer
+
+private nonisolated func tokenizeYamlLine(_ utf8: UnsafeBufferPointer<UInt8>) -> [SyntaxToken] {
+    let count = utf8.count
+    let contentEnd = trimTrailingSpaces(utf8, start: 0, end: count)
+    var i = skipHorizontalSpaces(utf8, from: 0, end: contentEnd)
+    guard i < contentEnd else { return [] }
+
+    // YAML ドキュメント区切り: --- / ...
+    if isYamlDocumentMarker(utf8, from: i, end: contentEnd) {
+        return [SyntaxToken(kind: .comment, start: i, end: i + 3)]
+    }
+
+    // YAML リストマーカー: `- `（ネストした `- - ` も含む）
+    var consumedListMarker = false
+    while i < contentEnd, utf8[i] == 0x2D {
+        let next = i + 1
+        if next == contentEnd || isHorizontalSpace(utf8[next]) {
+            consumedListMarker = true
+            i = skipHorizontalSpaces(utf8, from: next, end: contentEnd)
+        } else {
+            break
+        }
+    }
+    guard i < contentEnd else { return [] }
+
+    let commentStart = findYamlCommentStart(utf8, from: i, end: contentEnd)
+    let codeEnd = trimTrailingSpaces(utf8, start: i, end: commentStart ?? contentEnd)
+
+    var tokens: [SyntaxToken] = []
+
+    if !consumedListMarker, i < codeEnd, utf8[i] == 0x5B, isTomlTableHeader(utf8, start: i, end: codeEnd) {
+        tokens.append(SyntaxToken(kind: .attribute, start: i, end: codeEnd))
+    } else if let match = matchYamlMappingKey(utf8, from: i, end: codeEnd) {
+        tokens.append(SyntaxToken(kind: .property, start: i, end: match.keyEnd))
+        let valueStart = skipHorizontalSpaces(utf8, from: match.valueStart, end: codeEnd)
+        if valueStart < codeEnd {
+            appendYamlValueTokens(utf8, start: valueStart, end: codeEnd, into: &tokens)
+        }
+    } else if i < codeEnd {
+        appendYamlValueTokens(utf8, start: i, end: codeEnd, into: &tokens)
+    }
+
+    if let commentStart {
+        tokens.append(SyntaxToken(kind: .comment, start: commentStart, end: count))
+    }
+
+    return tokens
+}
+
+private nonisolated func trimTrailingSpaces(_ utf8: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> Int {
+    var i = end
+    while i > start && (isHorizontalSpace(utf8[i - 1]) || utf8[i - 1] == 0x0D) {
+        i -= 1
+    }
+    return i
+}
+
+private nonisolated func isYamlDocumentMarker(_ utf8: UnsafeBufferPointer<UInt8>, from start: Int, end: Int) -> Bool {
+    guard start + 3 <= end else { return false }
+    let b = utf8[start]
+    guard (b == 0x2D || b == 0x2E), utf8[start + 1] == b, utf8[start + 2] == b else { return false }
+    return start + 3 == end || isHorizontalSpace(utf8[start + 3])
+}
+
+private nonisolated func scanYamlQuotedString(_ utf8: UnsafeBufferPointer<UInt8>, from start: Int, end: Int) -> Int {
+    let quote = utf8[start]
+    var i = start + 1
+    while i < end {
+        let b = utf8[i]
+        if quote == 0x22, b == 0x5C, i + 1 < end { // \" escape in double quotes
+            i += 2
+            continue
+        }
+        if quote == 0x27, b == 0x27, i + 1 < end, utf8[i + 1] == 0x27 { // '' escape in single quotes
+            i += 2
+            continue
+        }
+        if b == quote {
+            return i + 1
+        }
+        i += 1
+    }
+    return end
+}
+
+/// クォート外かつ行頭または空白直後に出現する `#` コメント開始位置を返す。
+private nonisolated func findYamlCommentStart(_ utf8: UnsafeBufferPointer<UInt8>, from start: Int, end: Int) -> Int? {
+    var i = start
+    while i < end {
+        let b = utf8[i]
+        if b == 0x22 || b == 0x27 {
+            let atBoundary = (i == start) || isYamlQuoteBoundary(utf8[i - 1])
+            if atBoundary {
+                i = scanYamlQuotedString(utf8, from: i, end: end)
+                continue
+            }
+        }
+        if b == 0x23, (i == start || isHorizontalSpace(utf8[i - 1])) {
+            return i
+        }
+        i += 1
+    }
+    return nil
+}
+
+private nonisolated func isYamlQuoteBoundary(_ b: UInt8) -> Bool {
+    isHorizontalSpace(b) || b == 0x3A || b == 0x3D || b == 0x2C || b == 0x5B || b == 0x7B
+}
+
+private nonisolated func isTomlTableHeader(
+    _ utf8: UnsafeBufferPointer<UInt8>,
+    start: Int,
+    end: Int
+) -> Bool {
+    guard end > start + 2, utf8[end - 1] == 0x5D else { return false }
+
+    let isArrayTable = utf8[start + 1] == 0x5B && end > start + 4 && utf8[end - 2] == 0x5D
+    let innerStart = isArrayTable ? start + 2 : start + 1
+    let innerEnd = isArrayTable ? end - 2 : end - 1
+    let trimmedStart = skipHorizontalSpaces(utf8, from: innerStart, end: innerEnd)
+    let trimmedEnd = trimTrailingSpaces(utf8, start: trimmedStart, end: innerEnd)
+    guard trimmedStart < trimmedEnd else { return false }
+
+    // YAML フロー配列（[1, 2], ["a"], [42] 等）と区別する。
+    let firstInner = utf8[trimmedStart]
+    if isDigit(firstInner) || firstInner == 0x2D || firstInner == 0x2B {
+        return false
+    }
+    if firstInner == 0x22 || firstInner == 0x27 {
+        let qEnd = scanYamlQuotedString(utf8, from: trimmedStart, end: trimmedEnd)
+        if qEnd == trimmedEnd {
+            return false
+        }
+    }
+    var k = trimmedStart
+    while k < trimmedEnd {
+        if utf8[k] == 0x2C || utf8[k] == 0x3A { // ',' or ':'
+            return false
+        }
+        k += 1
+    }
+    return true
+}
+
+private nonisolated func yamlMappingValueStart(
+    _ utf8: UnsafeBufferPointer<UInt8>,
+    after keyEnd: Int,
+    end: Int
+) -> Int? {
+    let sep = skipHorizontalSpaces(utf8, from: keyEnd, end: end)
+    guard sep < end else { return nil }
+    if utf8[sep] == 0x3A, (sep + 1 == end || isHorizontalSpace(utf8[sep + 1])) {
+        return sep + 1
+    }
+    if utf8[sep] == 0x3D {
+        return sep + 1
+    }
+    return nil
+}
+
+private nonisolated func matchYamlMappingKey(
+    _ utf8: UnsafeBufferPointer<UInt8>,
+    from start: Int,
+    end: Int
+) -> (keyEnd: Int, valueStart: Int)? {
+    guard start < end else { return nil }
+    let first = utf8[start]
+
+    // クォート付きキー: "runs-on": ... / 'on': ... / "key" = ...
+    if first == 0x22 || first == 0x27 {
+        let quoteEnd = scanYamlQuotedString(utf8, from: start, end: end)
+        guard quoteEnd > start + 1, utf8[quoteEnd - 1] == first else { return nil }
+        guard let valueStart = yamlMappingValueStart(utf8, after: quoteEnd, end: end) else { return nil }
+        return (quoteEnd, valueStart)
+    }
+
+    // フロー構文や特殊インジケータで始まる行はキーではない
+    switch first {
+    case 0x5B, 0x5D, 0x7B, 0x7D, 0x2C, 0x26, 0x2A, 0x21, 0x7C, 0x3E, 0x3F, 0x24, 0x23:
+        return nil
+    default:
+        break
+    }
+
+    var i = start
+    while i < end {
+        let b = utf8[i]
+        if (b == 0x3A || b == 0x3D), i > start,
+           let valueStart = yamlMappingValueStart(utf8, after: i, end: end)
+        {
+            return (i, valueStart)
+        }
+        if isHorizontalSpace(b) {
+            guard let valueStart = yamlMappingValueStart(utf8, after: i, end: end) else { return nil }
+            return (i, valueStart)
+        }
+        i += 1
+    }
+
+    return nil
+}
+
+private nonisolated func appendYamlValueTokens(
+    _ utf8: UnsafeBufferPointer<UInt8>,
+    start: Int,
+    end: Int,
+    into tokens: inout [SyntaxToken]
+) {
+    guard start < end else { return }
+    let first = utf8[start]
+
+    // クォートされた文字列リテラル
+    if first == 0x22 || first == 0x27 {
+        let quoteEnd = scanYamlQuotedString(utf8, from: start, end: end)
+        if quoteEnd == end {
+            tokens.append(SyntaxToken(kind: .string, start: start, end: end))
+        }
+        return
+    }
+
+    // フロー配列・フローマッピング: [...] / {...}
+    if first == 0x5B || first == 0x7B {
+        appendYamlFlowTokens(utf8, start: start, end: end, into: &tokens)
+        return
+    }
+
+    // アンカー・エイリアス: &anchor / *alias
+    if first == 0x26 || first == 0x2A {
+        var i = start + 1
+        while i < end && !isHorizontalSpace(utf8[i]) {
+            i += 1
+        }
+        if i > start + 1 {
+            tokens.append(SyntaxToken(kind: .attribute, start: start, end: i))
+            let rest = skipHorizontalSpaces(utf8, from: i, end: end)
+            if rest < end {
+                appendYamlValueTokens(utf8, start: rest, end: end, into: &tokens)
+            }
+        }
+        return
+    }
+
+    appendYamlPlainScalarToken(utf8, start: start, end: end, into: &tokens)
+}
+
+private nonisolated func appendYamlFlowTokens(
+    _ utf8: UnsafeBufferPointer<UInt8>,
+    start: Int,
+    end: Int,
+    into tokens: inout [SyntaxToken]
+) {
+    var i = start
+    while i < end {
+        let b = utf8[i]
+        if isHorizontalSpace(b) || b == 0x5B || b == 0x5D || b == 0x7B || b == 0x7D || b == 0x2C || b == 0x3A || b == 0x3D {
+            i += 1
+            continue
+        }
+
+        if b == 0x22 || b == 0x27 {
+            let tokenStart = i
+            let tokenEnd = scanYamlQuotedString(utf8, from: tokenStart, end: end)
+            let sep = skipHorizontalSpaces(utf8, from: tokenEnd, end: end)
+            let isKey = sep < end && (utf8[sep] == 0x3A || utf8[sep] == 0x3D)
+            tokens.append(SyntaxToken(kind: isKey ? .property : .string, start: tokenStart, end: tokenEnd))
+            i = tokenEnd
+            continue
+        }
+
+        let tokenStart = i
+        while i < end {
+            let c = utf8[i]
+            if c == 0x2C || c == 0x5D || c == 0x7D || c == 0x5B || c == 0x7B || c == 0x3D {
+                break
+            }
+            if c == 0x3A, (i + 1 == end || isHorizontalSpace(utf8[i + 1]) || utf8[i + 1] == 0x2C || utf8[i + 1] == 0x7D) {
+                break
+            }
+            i += 1
+        }
+        let tokenEnd = trimTrailingSpaces(utf8, start: tokenStart, end: i)
+        guard tokenStart < tokenEnd else { continue }
+
+        let sep = skipHorizontalSpaces(utf8, from: tokenEnd, end: end)
+        if sep < end, (utf8[sep] == 0x3A || utf8[sep] == 0x3D) {
+            tokens.append(SyntaxToken(kind: .property, start: tokenStart, end: tokenEnd))
+        } else {
+            appendYamlPlainScalarToken(utf8, start: tokenStart, end: tokenEnd, into: &tokens)
+        }
+    }
+}
+
+private nonisolated func appendYamlPlainScalarToken(
+    _ utf8: UnsafeBufferPointer<UInt8>,
+    start: Int,
+    end: Int,
+    into tokens: inout [SyntaxToken]
+) {
+    if isYamlKeyword(utf8, start: start, end: end) {
+        tokens.append(SyntaxToken(kind: .keyword, start: start, end: end))
+    } else if isYamlNumber(utf8, start: start, end: end) {
+        tokens.append(SyntaxToken(kind: .number, start: start, end: end))
+    }
+}
+
+private nonisolated func isYamlKeyword(_ utf8: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> Bool {
+    switch end - start {
+    case 1:
+        return utf8[start] == 0x7E // '~'
+    case 2:
+        return (utf8[start] | 0x20) == 0x6E && (utf8[start + 1] | 0x20) == 0x6F // "no"
+    case 3:
+        return (utf8[start] | 0x20) == 0x79 && (utf8[start + 1] | 0x20) == 0x65 && (utf8[start + 2] | 0x20) == 0x73 // "yes"
+    case 4:
+        let b0 = utf8[start] | 0x20
+        let b1 = utf8[start + 1] | 0x20
+        let b2 = utf8[start + 2] | 0x20
+        let b3 = utf8[start + 3] | 0x20
+        return (b0 == 0x74 && b1 == 0x72 && b2 == 0x75 && b3 == 0x65) // "true"
+            || (b0 == 0x6E && b1 == 0x75 && b2 == 0x6C && b3 == 0x6C) // "null"
+    case 5:
+        return (utf8[start] | 0x20) == 0x66
+            && (utf8[start + 1] | 0x20) == 0x61
+            && (utf8[start + 2] | 0x20) == 0x6C
+            && (utf8[start + 3] | 0x20) == 0x73
+            && (utf8[start + 4] | 0x20) == 0x65 // "false"
+    default:
+        return false
+    }
+}
+
+private nonisolated func isYamlNumber(_ utf8: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> Bool {
+    guard start < end else { return false }
+    var i = start
+    if utf8[i] == 0x2D || utf8[i] == 0x2B { // '-' or '+'
+        i += 1
+        guard i < end else { return false }
+    }
+
+    // 0x... / 0o... / 0b...
+    if utf8[i] == 0x30, i + 2 <= end {
+        let prefix = utf8[i + 1]
+        if prefix == 0x78 || prefix == 0x58 { // hex
+            return isRadixDigits(utf8, start: i + 2, end: end, predicate: isHexDigit)
+        }
+        if prefix == 0x6F || prefix == 0x4F { // octal
+            return isRadixDigits(utf8, start: i + 2, end: end, predicate: { $0 >= 0x30 && $0 <= 0x37 })
+        }
+        if prefix == 0x62 || prefix == 0x42 { // binary
+            return isRadixDigits(utf8, start: i + 2, end: end, predicate: { $0 == 0x30 || $0 == 0x31 })
+        }
+    }
+
+    var hasDigits = false
+    var hasDot = false
+    var hasExponent = false
+
+    while i < end {
+        let b = utf8[i]
+        if isDigit(b) {
+            hasDigits = true
+        } else if b == 0x5F { // '_'
+            guard hasDigits, i + 1 < end, isDigit(utf8[i + 1]) else { return false }
+        } else if b == 0x2E { // '.'
+            guard !hasDot, !hasExponent, hasDigits, i + 1 < end, isDigit(utf8[i + 1]) else {
+                return false
+            }
+            hasDot = true
+        } else if b == 0x65 || b == 0x45 { // 'e' / 'E'
+            guard hasDigits, !hasExponent else { return false }
+            hasExponent = true
+            hasDigits = false
+            if i + 1 < end, (utf8[i + 1] == 0x2B || utf8[i + 1] == 0x2D) {
+                i += 1
+            }
+        } else {
+            return false
+        }
+        i += 1
+    }
+
+    return hasDigits
+}
+
+private nonisolated func isRadixDigits(
+    _ utf8: UnsafeBufferPointer<UInt8>,
+    start: Int,
+    end: Int,
+    predicate: (UInt8) -> Bool
+) -> Bool {
+    guard start < end else { return false }
+    var hasDigit = false
+    var i = start
+    while i < end {
+        let b = utf8[i]
+        if predicate(b) {
+            hasDigit = true
+        } else if b == 0x5F {
+            guard hasDigit, i + 1 < end, predicate(utf8[i + 1]) else { return false }
+        } else {
+            return false
+        }
+        i += 1
+    }
+    return hasDigit
 }
 
 private nonisolated func tokenizeMarkdownLine(_ utf8: UnsafeBufferPointer<UInt8>) -> [SyntaxToken] {
     let count = utf8.count
-    var i = 0
-    while i < count && (utf8[i] == 0x20 || utf8[i] == 0x09) {
-        i += 1
-    }
+    var i = skipHorizontalSpaces(utf8, from: 0, end: count)
     guard i < count else { return [] }
 
     // Heading: # ...
@@ -424,8 +831,27 @@ private nonisolated func tokenizeMarkdownLine(_ utf8: UnsafeBufferPointer<UInt8>
 }
 
 @inline(__always)
+private nonisolated func isHorizontalSpace(_ b: UInt8) -> Bool {
+    b == 0x20 || b == 0x09
+}
+
+@inline(__always)
+private nonisolated func skipHorizontalSpaces(_ utf8: UnsafeBufferPointer<UInt8>, from start: Int, end: Int) -> Int {
+    var i = start
+    while i < end && isHorizontalSpace(utf8[i]) {
+        i += 1
+    }
+    return i
+}
+
+@inline(__always)
 private nonisolated func isDigit(_ b: UInt8) -> Bool {
     b >= 0x30 && b <= 0x39
+}
+
+@inline(__always)
+private nonisolated func isHexDigit(_ b: UInt8) -> Bool {
+    isDigit(b) || (b >= 0x61 && b <= 0x66) || (b >= 0x41 && b <= 0x46)
 }
 
 @inline(__always)
@@ -440,8 +866,7 @@ private nonisolated func isIdentContinue(_ b: UInt8) -> Bool {
 
 @inline(__always)
 private nonisolated func isNumberContinue(_ b: UInt8) -> Bool {
-    isDigit(b) || b == 0x2E || b == 0x5F || b == 0x78 || b == 0x58
-        || (b >= 0x61 && b <= 0x66) || (b >= 0x41 && b <= 0x46)
+    isHexDigit(b) || b == 0x2E || b == 0x5F || b == 0x78 || b == 0x58
 }
 
 @inline(__always)
@@ -454,10 +879,7 @@ private nonisolated func isUpperStartOrConstant(_ utf8: UnsafeBufferPointer<UInt
 
 @inline(__always)
 private nonisolated func nextNonSpaceByte(_ utf8: UnsafeBufferPointer<UInt8>, from index: Int) -> UInt8 {
-    var j = index
-    while j < utf8.count && (utf8[j] == 0x20 || utf8[j] == 0x09) {
-        j += 1
-    }
+    let j = skipHorizontalSpaces(utf8, from: index, end: utf8.count)
     return j < utf8.count ? utf8[j] : 0
 }
 
@@ -538,5 +960,3 @@ private nonisolated let sqlKeywords: Set<String> = [
 ]
 
 private nonisolated let jsonKeywords: Set<String> = ["true", "false", "null"]
-
-private nonisolated let yamlKeywords: Set<String> = ["true", "false", "null", "yes", "no"]
