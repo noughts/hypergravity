@@ -58,7 +58,7 @@ struct TimelineFileDiffCardView: View {
         displayRelativePath(diff.path, relativeTo: cwd ?? "")
     }
 
-    private var displayedContent: (hunks: [FileDiffHunk], hiddenLineCount: Int) {
+    private var displayedContent: (hunks: [ComputedFileDiffHunk], hiddenLineCount: Int) {
         if showAllLines {
             return (diff.hunks, 0)
         }
@@ -203,7 +203,7 @@ struct TimelineFileDiffCardView: View {
 }
 
 private struct TimelineDiffLineRow: View {
-    let line: FileDiffLine
+    let line: ComputedFileDiffLine
     let digits: Int
     let isNewFile: Bool
 

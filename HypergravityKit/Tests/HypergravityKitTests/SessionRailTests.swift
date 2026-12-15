@@ -460,6 +460,135 @@ struct SessionRailTests {
         #expect(hostingView.fittingSize.height >= 1)
     }
 
+    @Test func parseUnifiedDiffHandlesHunksAdditionsDeletionsMetadataAndTruncation() {
+        let diff = """
+        diff --git a/src/A.swift b/src/A.swift
+        index 1111111..2222222 100644
+        --- a/src/A.swift
+        +++ b/src/A.swift
+        @@ -10,3 +10,4 @@ func greet() {
+             let a = 1
+        -    let b = 2
+        +    let b = 3
+        +    let c = 4
+        \\ No newline at end of file
+        """
+
+        let parsed = parseUnifiedDiff(diff)
+        #expect(parsed == .lines([
+            FileDiffLine(id: 0, kind: .hunkHeader, oldLineNumber: nil, newLineNumber: nil, text: "@@ -10,3 +10,4 @@ func greet() {"),
+            FileDiffLine(id: 1, kind: .context, oldLineNumber: 10, newLineNumber: 10, text: "    let a = 1"),
+            FileDiffLine(id: 2, kind: .deletion, oldLineNumber: 11, newLineNumber: nil, text: "    let b = 2"),
+            FileDiffLine(id: 3, kind: .addition, oldLineNumber: nil, newLineNumber: 11, text: "    let b = 3"),
+            FileDiffLine(id: 4, kind: .addition, oldLineNumber: nil, newLineNumber: 12, text: "    let c = 4"),
+            FileDiffLine(id: 5, kind: .metadata, oldLineNumber: nil, newLineNumber: nil, text: "\\ No newline at end of file"),
+        ], isTruncated: false))
+
+        let truncated = parseUnifiedDiff(diff, maxLines: 3)
+        if case .lines(let lines, let isTruncated) = truncated {
+            #expect(lines.count == 3)
+            #expect(isTruncated == true)
+        } else {
+            Issue.record("Expected truncated lines")
+        }
+
+        let binaryDiff = """
+        diff --git a/logo.png b/logo.png
+        Binary files a/logo.png and b/logo.png differ
+        """
+        #expect(parseUnifiedDiff(binaryDiff) == .binary)
+        #expect(parseUnifiedDiff("") == .empty)
+    }
+
+    @Test func buildAddedFileDiffPreviewHandlesTextEmptyBinaryAndTruncation() {
+        #expect(buildAddedFileDiffPreview(from: Data()) == .empty)
+        #expect(buildAddedFileDiffPreview(from: Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x0A])) == .binary)
+
+        let textData = Data("first\nsecond\nthird\n".utf8)
+        #expect(buildAddedFileDiffPreview(from: textData) == .lines([
+            FileDiffLine(id: 0, kind: .addition, oldLineNumber: nil, newLineNumber: 1, text: "first"),
+            FileDiffLine(id: 1, kind: .addition, oldLineNumber: nil, newLineNumber: 2, text: "second"),
+            FileDiffLine(id: 2, kind: .addition, oldLineNumber: nil, newLineNumber: 3, text: "third"),
+        ], isTruncated: false))
+
+        let truncated = buildAddedFileDiffPreview(from: textData, maxLines: 2)
+        #expect(truncated == .lines([
+            FileDiffLine(id: 0, kind: .addition, oldLineNumber: nil, newLineNumber: 1, text: "first"),
+            FileDiffLine(id: 1, kind: .addition, oldLineNumber: nil, newLineNumber: 2, text: "second"),
+        ], isTruncated: true))
+    }
+
+    @Test func fetchGitFileDiffReadsModifiedDeletedUntrackedBinaryAndUnbornHeadFiles() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HypergravityGitFileDiffTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["init", "-q"], workingDirectory: tempDir.path)
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["config", "user.email", "test@example.com"], workingDirectory: tempDir.path)
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["config", "user.name", "Test"], workingDirectory: tempDir.path)
+
+        let trackedFile = tempDir.appendingPathComponent("Tracked.swift")
+        let deletedFile = tempDir.appendingPathComponent("ToDelete.swift")
+        try "line1\nline2\n".write(to: trackedFile, atomically: true, encoding: .utf8)
+        try "old1\n".write(to: deletedFile, atomically: true, encoding: .utf8)
+
+        // 初回コミット前（unborn HEAD）: staged ファイルの差分が取得できる
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["add", "Tracked.swift"], workingDirectory: tempDir.path)
+        let unbornChanges = await fetchGitChanges(at: tempDir.path)
+        let unbornTracked = try #require(unbornChanges.files.first(where: { $0.fileName == "Tracked.swift" }))
+        let unbornDiff = await fetchGitFileDiff(for: unbornTracked, at: tempDir.path)
+        if case .lines(let lines, _) = unbornDiff {
+            #expect(lines.contains(where: { $0.kind == .addition && $0.text == "line1" }))
+            #expect(lines.contains(where: { $0.kind == .addition && $0.text == "line2" }))
+        } else {
+            Issue.record("Expected diff lines for unborn HEAD staged file")
+        }
+
+        // コミット後
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["add", "."], workingDirectory: tempDir.path)
+        _ = try await runProcess(executablePath: "/usr/bin/git", arguments: ["commit", "-q", "-m", "initial"], workingDirectory: tempDir.path)
+
+        // 変更・削除・未追跡テキスト・未追跡バイナリを作成
+        try "line1\nline2-edited\nline3\n".write(to: trackedFile, atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(at: deletedFile)
+        let untrackedText = tempDir.appendingPathComponent("Added.swift")
+        try "hello\nworld\n".write(to: untrackedText, atomically: true, encoding: .utf8)
+        let untrackedBinary = tempDir.appendingPathComponent("image.bin")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01, 0x02]).write(to: untrackedBinary)
+
+        let summary = await fetchGitChanges(at: tempDir.path)
+        let byName = Dictionary(uniqueKeysWithValues: summary.files.map { ($0.fileName, $0) })
+
+        let trackedSummary = try #require(byName["Tracked.swift"])
+        if case .lines(let lines, _) = await fetchGitFileDiff(for: trackedSummary, at: tempDir.path) {
+            #expect(lines.contains(where: { $0.kind == .deletion && $0.text == "line2" }))
+            #expect(lines.contains(where: { $0.kind == .addition && $0.text == "line2-edited" }))
+            #expect(lines.contains(where: { $0.kind == .addition && $0.text == "line3" }))
+        } else {
+            Issue.record("Expected modified file diff lines")
+        }
+
+        let deletedSummary = try #require(byName["ToDelete.swift"])
+        if case .lines(let lines, _) = await fetchGitFileDiff(for: deletedSummary, at: tempDir.path) {
+            #expect(lines.contains(where: { $0.kind == .deletion && $0.text == "old1" }))
+        } else {
+            Issue.record("Expected deleted file diff lines")
+        }
+
+        let untrackedTextSummary = try #require(byName["Added.swift"])
+        #expect(untrackedTextSummary.isUntracked == true)
+        if case .lines(let lines, _) = await fetchGitFileDiff(for: untrackedTextSummary, at: tempDir.path) {
+            #expect(lines.map(\.text) == ["hello", "world"])
+            #expect(lines.allSatisfy { $0.kind == .addition })
+        } else {
+            Issue.record("Expected untracked text file lines")
+        }
+
+        let untrackedBinarySummary = try #require(byName["image.bin"])
+        #expect(await fetchGitFileDiff(for: untrackedBinarySummary, at: tempDir.path) == .binary)
+    }
+
     private func makeTemporaryPNG(prefix: String) throws -> URL {
         let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
         let pngData = try #require(Data(base64Encoded: pngBase64))

@@ -1521,6 +1521,22 @@ nonisolated func summarizeToolCallGroup(
     return active + inactive
 }
 
+nonisolated enum ToolCallGroupStatus: Equatable, Sendable {
+    case active
+    case failed
+    case completed
+}
+
+nonisolated func toolCallGroupStatus(_ toolCalls: [ToolCallState]) -> ToolCallGroupStatus {
+    if toolCalls.contains(where: { $0.status.isActive }) {
+        return .active
+    }
+    if toolCalls.last?.status == .failed {
+        return .failed
+    }
+    return .completed
+}
+
 nonisolated func toolCallDuration(_ toolCall: ToolCallState) -> TimeInterval? {
     guard !toolCall.status.isActive,
           let startedAt = toolCall.startedAt,

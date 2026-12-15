@@ -1,26 +1,26 @@
 import Foundation
 
-nonisolated enum FileDiffLineKind: Equatable, Hashable, Sendable {
+nonisolated enum ComputedFileDiffLineKind: Equatable, Hashable, Sendable {
     case context
     case added
     case removed
 }
 
-nonisolated struct FileDiffLine: Identifiable, Equatable, Hashable, Sendable {
+nonisolated struct ComputedFileDiffLine: Identifiable, Equatable, Hashable, Sendable {
     let id: Int
-    let kind: FileDiffLineKind
+    let kind: ComputedFileDiffLineKind
     let oldLineNumber: Int?
     let newLineNumber: Int?
     let text: String
 }
 
-nonisolated struct FileDiffHunk: Identifiable, Equatable, Hashable, Sendable {
+nonisolated struct ComputedFileDiffHunk: Identifiable, Equatable, Hashable, Sendable {
     let id: Int
     let oldStart: Int
     let oldCount: Int
     let newStart: Int
     let newCount: Int
-    let lines: [FileDiffLine]
+    let lines: [ComputedFileDiffLine]
 
     var header: String {
         "@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@"
@@ -32,7 +32,7 @@ nonisolated struct ComputedFileDiff: Identifiable, Equatable, Hashable, Sendable
     let isNewFile: Bool
     let addedCount: Int
     let removedCount: Int
-    let hunks: [FileDiffHunk]
+    let hunks: [ComputedFileDiffHunk]
 
     var id: String { path }
 
@@ -84,7 +84,7 @@ nonisolated func computeFileDiff(
             )
         }
         let lines = newLines.enumerated().map { index, text in
-            FileDiffLine(
+            ComputedFileDiffLine(
                 id: index,
                 kind: .added,
                 oldLineNumber: nil,
@@ -92,7 +92,7 @@ nonisolated func computeFileDiff(
                 text: text
             )
         }
-        let hunk = FileDiffHunk(
+        let hunk = ComputedFileDiffHunk(
             id: 0,
             oldStart: 0,
             oldCount: 0,
@@ -167,11 +167,11 @@ nonisolated func toolCallGroupDiffs(for toolCalls: [ToolCallState]) -> [ACPFileD
 
 /// 表示行数の上限に合わせて Hunk を先頭から切り出す。
 nonisolated func truncateDiffHunks(
-    _ hunks: [FileDiffHunk],
+    _ hunks: [ComputedFileDiffHunk],
     maxLines: Int
-) -> (hunks: [FileDiffHunk], hiddenLineCount: Int) {
+) -> (hunks: [ComputedFileDiffHunk], hiddenLineCount: Int) {
     var remaining = max(0, maxLines)
-    var truncated: [FileDiffHunk] = []
+    var truncated: [ComputedFileDiffHunk] = []
     var hidden = 0
 
     for hunk in hunks {
@@ -185,7 +185,7 @@ nonisolated func truncateDiffHunks(
         } else {
             let sliced = Array(hunk.lines.prefix(remaining))
             truncated.append(
-                FileDiffHunk(
+                ComputedFileDiffHunk(
                     id: hunk.id,
                     oldStart: hunk.oldStart,
                     oldCount: hunk.oldCount,
@@ -222,7 +222,7 @@ private nonisolated func buildDiffOperations(
     newLines: [String],
     contextLines: Int,
     maxMyersLineBudget: Int
-) -> (ops: [FileDiffLine], addedCount: Int, removedCount: Int) {
+) -> (ops: [ComputedFileDiffLine], addedCount: Int, removedCount: Int) {
     var prefixCount = 0
     let minCount = min(oldLines.count, newLines.count)
     while prefixCount < minCount && oldLines[prefixCount] == newLines[prefixCount] {
@@ -241,14 +241,14 @@ private nonisolated func buildDiffOperations(
 
     let emittedPrefix = min(prefixCount, contextLines)
     let emittedSuffix = min(suffixCount, contextLines)
-    var ops: [FileDiffLine] = []
+    var ops: [ComputedFileDiffLine] = []
     ops.reserveCapacity(emittedPrefix + oldMiddle.count + newMiddle.count + emittedSuffix)
     var addedCount = 0
     var removedCount = 0
 
-    func appendLine(_ kind: FileDiffLineKind, old: Int?, new: Int?, _ text: String) {
+    func appendLine(_ kind: ComputedFileDiffLineKind, old: Int?, new: Int?, _ text: String) {
         ops.append(
-            FileDiffLine(
+            ComputedFileDiffLine(
                 id: ops.count,
                 kind: kind,
                 oldLineNumber: old,
@@ -322,9 +322,9 @@ private nonisolated func buildDiffOperations(
 }
 
 private nonisolated func buildDiffHunks(
-    from ops: [FileDiffLine],
+    from ops: [ComputedFileDiffLine],
     contextLines: Int
-) -> [FileDiffHunk] {
+) -> [ComputedFileDiffHunk] {
     var ranges: [ClosedRange<Int>] = []
     for (index, op) in ops.enumerated() where op.kind != .context {
         let lower = max(0, index - contextLines)
@@ -342,7 +342,7 @@ private nonisolated func buildDiffHunks(
         let newStart = slice.first(where: { $0.newLineNumber != nil })?.newLineNumber ?? 0
         let oldCount = slice.reduce(0) { $0 + ($1.oldLineNumber != nil ? 1 : 0) }
         let newCount = slice.reduce(0) { $0 + ($1.newLineNumber != nil ? 1 : 0) }
-        return FileDiffHunk(
+        return ComputedFileDiffHunk(
             id: hunkIndex,
             oldStart: oldStart,
             oldCount: oldCount,
