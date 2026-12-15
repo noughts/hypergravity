@@ -111,10 +111,10 @@ struct AgyTaskActionLabel: View {
                 Image(systemName: symbolName)
                     .foregroundStyle(tint)
             }
-            .font(.title3)
+            .font(.body)
             if case .sendInput(_, let input) = action, !input.isEmpty {
                 Text(input)
-                    .font(.body.monospaced())
+                    .font(.callout.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)

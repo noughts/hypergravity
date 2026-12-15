@@ -1430,7 +1430,7 @@ private struct ToolCallCardView: View {
                             AgySubagentManagementLabel(action: action)
                         } else {
                             Text(toolCall.displayTitle)
-                                .font(.title3.monospaced())
+                                .font(.body.monospaced())
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .foregroundStyle(.primary)
@@ -1546,7 +1546,7 @@ private struct AgySubagentInvocationLabel: View {
                     Image(systemName: "person.2")
                         .foregroundStyle(.secondary)
                 }
-                .font(.title3)
+                .font(.body)
                 .foregroundStyle(.primary)
 
                 if !invocation.detailLabel.isEmpty {
@@ -1561,7 +1561,7 @@ private struct AgySubagentInvocationLabel: View {
             }
             if !invocation.prompt.isEmpty {
                 Text(invocation.prompt)
-                    .font(.body)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1582,7 +1582,7 @@ private struct AgySubagentManagementLabel: View {
             Image(systemName: symbolName)
                 .foregroundStyle(tint)
         }
-        .font(.title3)
+        .font(.body)
     }
 
     private var title: String {
