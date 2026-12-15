@@ -461,6 +461,127 @@ struct TimelineScrollTests {
 
         window.contentView = nil
     }
+
+    @Test func visibleTimelineTailTracksLastIDAndToolGroupGrowth() {
+        #expect(visibleTimelineTail(for: []) == nil)
+
+        let userEntries: [TimelineDisplayEntry] = [
+            .item(.userMessage(id: "u-1", text: "Hello"))
+        ]
+        #expect(
+            visibleTimelineTail(for: userEntries) == VisibleTimelineTail(
+                lastItemID: "u-1",
+                isUserMessage: true
+            )
+        )
+
+        let tool1 = ToolCallState(toolCallId: "t-1", name: "read", title: "Read", kind: "read", status: .completed, outputText: nil)
+        let tool2 = ToolCallState(toolCallId: "t-2", name: "edit", title: "Edit", kind: "edit", status: .inProgress, outputText: nil)
+        let toolEntries1: [TimelineDisplayEntry] = [
+            .item(.userMessage(id: "u-1", text: "Hello")),
+            .toolCallGroup(id: "tool-group-t-1", toolCalls: [tool1])
+        ]
+        let toolEntries2: [TimelineDisplayEntry] = [
+            .item(.userMessage(id: "u-1", text: "Hello")),
+            .toolCallGroup(id: "tool-group-t-1", toolCalls: [tool1, tool2])
+        ]
+        #expect(
+            visibleTimelineTail(for: toolEntries1) == VisibleTimelineTail(
+                lastItemID: "t-1",
+                isUserMessage: false
+            )
+        )
+        #expect(
+            visibleTimelineTail(for: toolEntries2) == VisibleTimelineTail(
+                lastItemID: "t-2",
+                isUserMessage: false
+            )
+        )
+    }
+
+    @Test @MainActor func streamingAgentMessageAppearsAndScrollsOnlyAfterCompletion() async throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let initialItems: [TimelineItem] = (1...20).flatMap { index in
+            [
+                TimelineItem.userMessage(id: "u-\(index)", text: "Question \(index)"),
+                TimelineItem.agentMessage(id: "a-\(index)", text: "Answer \(index) with enough lines to overflow the viewport."),
+            ]
+        } + [.userMessage(id: "u-21", text: "Latest question")]
+
+        var currentSession = SessionState(
+            sessionId: "test-deferred-agent-message",
+            cwd: "/tmp",
+            title: "Deferred Agent Message Test",
+            timeline: initialItems,
+            isRunning: true
+        )
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let hostingView = NSHostingView(
+            rootView: TimelineScrollView(
+                session: currentSession,
+                thoughtTranslationStrategy: .highFidelity
+            )
+        )
+        hostingView.frame = NSRect(x: 0, y: 0, width: 520, height: 320)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+
+        let scrollView = try #require(findAllScrollViews(in: hostingView).first)
+        let heightBeforeStreaming = scrollView.documentView?.frame.height ?? 0
+        let bottomBeforeStreaming = scrollView.contentView.bounds.minY
+        let metricsBeforeStreaming = TimelineScrollMetrics.from(scrollView)
+        #expect(metricsBeforeStreaming.isAtBottom())
+
+        // ストリーミング中の末尾 agentMessage は表示されないため、コンテンツ高さもスクロール位置も変わらない
+        let multiLineAnswer = (1...12).map { "Streamed answer line \($0)" }.joined(separator: "\n")
+        currentSession = SessionState(
+            sessionId: currentSession.sessionId,
+            cwd: currentSession.cwd,
+            title: currentSession.title,
+            timeline: initialItems + [.agentMessage(id: "a-21", text: multiLineAnswer)],
+            isRunning: true
+        )
+        hostingView.rootView = TimelineScrollView(
+            session: currentSession,
+            thoughtTranslationStrategy: .highFidelity
+        )
+        try await Task.sleep(for: .milliseconds(250))
+
+        let heightDuringStreaming = scrollView.documentView?.frame.height ?? 0
+        #expect(abs(heightDuringStreaming - heightBeforeStreaming) < 2)
+        #expect(abs(scrollView.contentView.bounds.minY - bottomBeforeStreaming) < 2)
+
+        // ターン完了（isRunning = false）でまとめて表示され、最下部へ追従する
+        currentSession = SessionState(
+            sessionId: currentSession.sessionId,
+            cwd: currentSession.cwd,
+            title: currentSession.title,
+            timeline: currentSession.timeline,
+            isRunning: false
+        )
+        hostingView.rootView = TimelineScrollView(
+            session: currentSession,
+            thoughtTranslationStrategy: .highFidelity
+        )
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(350))
+
+        let heightAfterCompletion = scrollView.documentView?.frame.height ?? 0
+        #expect(heightAfterCompletion > heightBeforeStreaming + 50)
+        #expect(scrollView.contentView.bounds.minY > bottomBeforeStreaming + 50)
+
+        window.contentView = nil
+    }
 }
 
 @MainActor
