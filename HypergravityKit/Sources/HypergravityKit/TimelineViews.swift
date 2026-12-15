@@ -1218,12 +1218,8 @@ struct ToolCallGroupView: View {
         toolCallGroupThumbnails(for: toolCalls, cwd: cwd)
     }
 
-    private var hasActiveTool: Bool {
-        toolCalls.contains { $0.status.isActive }
-    }
-
-    private var hasFailedTool: Bool {
-        toolCalls.contains { $0.status == .failed }
+    private var groupStatus: ToolCallGroupStatus {
+        toolCallGroupStatus(toolCalls)
     }
 
     private var durationText: String? {
@@ -1236,14 +1232,17 @@ struct ToolCallGroupView: View {
                 isExpanded.toggle()
             } label: {
                 HStack(spacing: 6) {
-                    if hasActiveTool {
+                    switch groupStatus {
+                    case .active:
                         ProgressView()
                             .controlSize(.mini)
                             .frame(width: 12, height: 12)
-                    } else if hasFailedTool {
+                    case .failed:
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.body)
                             .foregroundStyle(.red)
+                    case .completed:
+                        EmptyView()
                     }
 
                     HStack(spacing: 0) {
@@ -1270,7 +1269,7 @@ struct ToolCallGroupView: View {
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.tertiary)
 
-                    if hasActiveTool, let startDate = toolCallGroupStartDate(toolCalls) {
+                    if groupStatus == .active, let startDate = toolCallGroupStartDate(toolCalls) {
                         LiveDurationText(startDate: startDate)
                     } else if let durationText {
                         Text(durationText)
@@ -3876,6 +3875,47 @@ private struct ToolCallImageThumbnailsPreview: View {
         .padding(20)
     }
     .frame(width: 640, height: 480)
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Tool Call Group Status") {
+    let base = Date(timeIntervalSince1970: 1_700_000_000)
+    let failedFirst = ToolCallState(
+        toolCallId: "s1",
+        name: "run_command",
+        title: "gh pr checks 6362 --required",
+        kind: "execute",
+        status: .failed,
+        outputText: nil,
+        startedAt: base,
+        completedAt: base.addingTimeInterval(2.1)
+    )
+    let succeededLast = ToolCallState(
+        toolCallId: "s2",
+        name: "run_command",
+        title: "gh pr checks 6362 --watch",
+        kind: "execute",
+        status: .completed,
+        outputText: nil,
+        startedAt: base.addingTimeInterval(5.7),
+        completedAt: base.addingTimeInterval(61.0)
+    )
+    let failedLast = ToolCallState(
+        toolCallId: "s3",
+        name: "run_command",
+        title: "swift test",
+        kind: "execute",
+        status: .failed,
+        outputText: nil,
+        startedAt: base.addingTimeInterval(65.0),
+        completedAt: base.addingTimeInterval(70.0)
+    )
+    VStack(alignment: .leading, spacing: 16) {
+        ToolCallGroupView(toolCalls: [failedFirst, succeededLast], initiallyExpanded: true)
+        ToolCallGroupView(toolCalls: [succeededLast, failedLast], initiallyExpanded: true)
+    }
+    .padding(20)
+    .frame(width: 560, alignment: .leading)
     .preferredColorScheme(.dark)
 }
 #endif
