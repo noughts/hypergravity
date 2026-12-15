@@ -327,11 +327,44 @@ private struct TimelineDiffLineRow: View {
         ],
         outputText: nil
     )
+    let yamlCall = ToolCallState(
+        toolCallId: "diff-3",
+        name: "edit_file",
+        title: "File .github/workflows/api-checks.yml",
+        kind: "edit",
+        status: .completed,
+        diffs: [
+            ACPFileDiff(
+                path: "/repo/.github/workflows/api-checks.yml",
+                oldText: """
+                jobs:
+                  lint:
+                    if: ${{ !inputs.save-build-cache }}
+                    runs-on: ubuntu-latest
+                    defaults:
+                      run:
+                        working-directory: web/api
+                """,
+                newText: """
+                jobs:
+                  lint:
+                    if: ${{ !inputs.save-build-cache }}
+                    runs-on: ubuntu-24.04-arm
+                    timeout-minutes: 15
+                    fail-fast: false
+                    defaults:
+                      run:
+                        working-directory: web/api
+                """
+            )
+        ],
+        outputText: nil
+    )
     ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-            ToolCallGroupView(toolCalls: [editCall, createCall], cwd: "/repo")
+            ToolCallGroupView(toolCalls: [editCall, createCall, yamlCall], cwd: "/repo")
         }
         .padding(20)
     }
-    .frame(width: 620, height: 420)
+    .frame(width: 620, height: 640)
 }

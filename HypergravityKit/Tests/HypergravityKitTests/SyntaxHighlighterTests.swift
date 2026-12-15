@@ -55,6 +55,82 @@ struct SyntaxHighlighterTests {
         #expect(extracted.contains { $0.0 == .string && $0.1 == #""こんにちは \"世界\"""# })
     }
 
+    @Test func tokenizesYamlHyphenatedKeysAndPlainScalars() {
+        assertYamlTokens([
+            ("jobs:", [(.property, "jobs")]),
+            ("  egress-proxy:", [(.property, "egress-proxy")]),
+            ("    if: ${{ !inputs.save-build-cache }}", [(.property, "if")]),
+            ("    runs-on: ubuntu-latest", [(.property, "runs-on")]),
+            ("    runs-on: ubuntu-24.04-arm", [(.property, "runs-on")]),
+            ("        working-directory: web/api", [(.property, "working-directory")]),
+            ("    url: https://example.com/path#anchor", [(.property, "url")]),
+            ("  - ubuntu-24.04-arm", []),
+        ])
+    }
+
+    @Test func tokenizesYamlValuesCommentsFlowsAndToml() {
+        assertYamlTokens([
+            (
+                #"  - name: "Run tests #1" # inline comment"#,
+                [(.property, "name"), (.string, #""Run tests #1""#), (.comment, "# inline comment")]
+            ),
+            (
+                "  timeout-minutes: 15",
+                [(.property, "timeout-minutes"), (.number, "15")]
+            ),
+            (
+                "  fail-fast: false",
+                [(.property, "fail-fast"), (.keyword, "false")]
+            ),
+            (
+                #"  ports: [80, 443, "8080"]"#,
+                [(.property, "ports"), (.number, "80"), (.number, "443"), (.string, #""8080""#)]
+            ),
+            (
+                #"  env: { NODE_ENV: "production", DEBUG: false, PORT: 3000 }"#,
+                [
+                    (.property, "env"),
+                    (.property, "NODE_ENV"),
+                    (.string, #""production""#),
+                    (.property, "DEBUG"),
+                    (.keyword, "false"),
+                    (.property, "PORT"),
+                    (.number, "3000"),
+                ]
+            ),
+            (
+                "  'on': &defaults",
+                [(.property, "'on'"), (.attribute, "&defaults")]
+            ),
+            (
+                "  - 42",
+                [(.number, "42")]
+            ),
+            (
+                "  # full line comment",
+                [(.comment, "# full line comment")]
+            ),
+            (
+                "[dependencies]",
+                [(.attribute, "[dependencies]")]
+            ),
+            (
+                #"serde = { version = "1.0", features = ["derive"] }"#,
+                [
+                    (.property, "serde"),
+                    (.property, "version"),
+                    (.string, #""1.0""#),
+                    (.property, "features"),
+                    (.string, #""derive""#),
+                ]
+            ),
+            (
+                #"edition = "2024" # rust"#,
+                [(.property, "edition"), (.string, #""2024""#), (.comment, "# rust")]
+            ),
+        ])
+    }
+
     @Test func skipsMinifiedLinesExceedingMaxBytes() {
         let longLine = "const x = " + String(repeating: "1 + ", count: 600) + "0;"
         #expect(tokenizeCodeLine(longLine, language: .typescript).isEmpty)
@@ -90,6 +166,20 @@ struct SyntaxHighlighterTests {
 
         #expect(first == expected)
         #expect(second == expected)
+    }
+
+    private func assertYamlTokens(
+        _ cases: [(String, [(SyntaxTokenKind, String)])],
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        for (line, expected) in cases {
+            let actual = tokenizeCodeLine(line, language: .yaml)
+                .map { ($0.kind, sliceUTF8(line, start: $0.start, end: $0.end)) }
+            #expect(actual.count == expected.count, "line: \(line), actual: \(actual)", sourceLocation: sourceLocation)
+            for (lhs, rhs) in zip(actual, expected) {
+                #expect(lhs.0 == rhs.0 && lhs.1 == rhs.1, "line: \(line)", sourceLocation: sourceLocation)
+            }
+        }
     }
 
     private func sliceUTF8(_ string: String, start: Int, end: Int) -> String {
