@@ -80,6 +80,7 @@ struct TimelineFileDiffCardView: View {
 
             if isExpanded {
                 let digits = diff.maxLineNumberDigits
+                let language = syntaxLanguage(forPath: diff.path)
                 Divider()
                 let content = displayedContent
                 ScrollView(.horizontal, showsIndicators: true) {
@@ -98,7 +99,8 @@ struct TimelineFileDiffCardView: View {
                                 TimelineDiffLineRow(
                                     line: line,
                                     digits: digits,
-                                    isNewFile: diff.isNewFile
+                                    isNewFile: diff.isNewFile,
+                                    language: language
                                 )
                             }
                         }
@@ -206,6 +208,7 @@ private struct TimelineDiffLineRow: View {
     let line: ComputedFileDiffLine
     let digits: Int
     let isNewFile: Bool
+    let language: SyntaxLanguage?
 
     private var marker: String {
         switch line.kind {
@@ -250,9 +253,15 @@ private struct TimelineDiffLineRow: View {
                 .foregroundStyle(markerColor)
                 .fontWeight(.semibold)
 
-            Text(line.text.isEmpty ? " " : line.text)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
+            if let language, !line.text.isEmpty {
+                Text(cachedHighlightedCodeLine(line.text, language: language))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+            } else {
+                Text(line.text.isEmpty ? " " : line.text)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+            }
         }
         .font(.system(.callout, design: .monospaced))
         .padding(.horizontal, 10)
