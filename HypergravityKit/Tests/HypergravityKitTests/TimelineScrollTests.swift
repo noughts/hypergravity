@@ -303,32 +303,6 @@ struct TimelineScrollTests {
             isRunning: true
         )
 
-        func makeRootView(_ session: SessionState) -> some View {
-            NavigationSplitView {
-                List(0..<5, id: \.self) { i in
-                    Text("Sidebar \(i)")
-                }
-            } detail: {
-                VStack(spacing: 0) {
-                    TimelineScrollView(
-                        session: session,
-                        thoughtTranslationStrategy: .highFidelity
-                    )
-                    .id(session.sessionId)
-                    Text("Composer")
-                        .frame(height: 80)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Archive") {}
-                    }
-                }
-            }
-            .inspector(isPresented: .constant(true)) {
-                Text("Inspector")
-            }
-        }
-
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 500),
             styleMask: [.titled, .resizable, .fullSizeContentView],
@@ -336,7 +310,7 @@ struct TimelineScrollTests {
             defer: false
         )
         window.toolbar = NSToolbar(identifier: "test-toolbar")
-        let hostingView = NSHostingView(rootView: makeRootView(currentSession))
+        let hostingView = NSHostingView(rootView: makeNavigationSplitViewRoot(session: currentSession))
         hostingView.frame = NSRect(x: 0, y: 0, width: 1100, height: 500)
         window.contentView = hostingView
         window.layoutIfNeeded()
@@ -370,7 +344,7 @@ struct TimelineScrollTests {
                 timeline: timeline,
                 isRunning: true
             )
-            hostingView.rootView = makeRootView(currentSession)
+            hostingView.rootView = makeNavigationSplitViewRoot(session: currentSession)
             try await Task.sleep(for: .milliseconds(waitMilliseconds))
         }
 
@@ -406,6 +380,113 @@ struct TimelineScrollTests {
         #expect(scrollView.contentView.bounds.minY > bottomAfterReturn)
 
         window.contentView = nil
+    }
+
+    @Test @MainActor func initialLoadWithMixedHeightItemsRendersVisibleContentAtBottom() async throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let longDiffOld = (1...30).map { "    let oldLine\($0) = \($0)" }.joined(separator: "\n")
+        let longDiffNew = (1...30).map { "    let newLine\($0) = \($0 * 2)" }.joined(separator: "\n")
+        let items: [TimelineItem] = (1...18).flatMap { index -> [TimelineItem] in
+            var chunk: [TimelineItem] = [
+                .userMessage(id: "u-\(index)", text: "Step \(index): update implementation"),
+                .agentThought(id: "th-\(index)", text: "Analyzing change \(index) across files."),
+            ]
+            if index.isMultiple(of: 3) {
+                chunk.append(
+                    .toolCall(
+                        ToolCallState(
+                            toolCallId: "tc-\(index)",
+                            name: "edit_file",
+                            title: "Edit File\(index).swift",
+                            kind: "edit",
+                            status: .completed,
+                            diffs: [
+                                ACPFileDiff(
+                                    path: "/tmp/File\(index).swift",
+                                    oldText: longDiffOld,
+                                    newText: longDiffNew
+                                ),
+                            ],
+                            outputText: nil
+                        )
+                    )
+                )
+            }
+            chunk.append(
+                .agentMessage(id: "a-\(index)", text: "Completed step \(index).\n\n- Updated `File\(index).swift`\n- Verified tests")
+            )
+            return chunk
+        }
+
+        let session = SessionState(
+            sessionId: "test-mixed-height-session",
+            cwd: "/tmp",
+            title: "Mixed Height Session",
+            timeline: items,
+            isRunning: false
+        )
+
+        let rootView = makeNavigationSplitViewRoot(session: session)
+            .font(.title2)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.toolbar = NSToolbar(identifier: "mixed-height-toolbar")
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.frame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+
+        try await Task.sleep(for: .milliseconds(450))
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+
+        let scrollViews = findAllScrollViews(in: hostingView).filter { !($0.documentView is NSTableView) }
+        let scrollView = try #require(scrollViews.max(by: { $0.frame.width < $1.frame.width }))
+        let visibleRect = scrollView.contentView.bounds
+        let metrics = TimelineScrollMetrics.from(scrollView)
+        let renderedViews = scrollView.documentView?.subviews.flatMap(\.subviews) ?? []
+        let visibleViews = renderedViews.filter { $0.frame.intersects(visibleRect) }
+
+        #expect(visibleRect.minY > 0)
+        #expect(metrics.isAtBottom())
+        #expect(!visibleViews.isEmpty)
+
+        window.contentView = nil
+    }
+}
+
+@MainActor
+private func makeNavigationSplitViewRoot(session: SessionState) -> some View {
+    NavigationSplitView {
+        List(0..<5, id: \.self) { i in
+            Text("Sidebar \(i)")
+        }
+    } detail: {
+        VStack(spacing: 0) {
+            TimelineScrollView(
+                session: session,
+                thoughtTranslationStrategy: .highFidelity
+            )
+            .id(session.sessionId)
+            Text("Composer")
+                .frame(height: 80)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Archive") {}
+            }
+        }
+    }
+    .inspector(isPresented: .constant(true)) {
+        Text("Inspector")
     }
 }
 
