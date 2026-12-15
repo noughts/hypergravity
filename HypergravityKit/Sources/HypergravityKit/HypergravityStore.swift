@@ -190,6 +190,7 @@ final class HypergravityStore {
     private var eventFlushTask: Task<Void, Never>?
     private let pendingEventBuffer = OSAllocatedUnfairLock(initialState: [ACPEventEnvelope]())
     private static let eventFlushInterval: Duration = .milliseconds(33)
+    @ObservationIgnored private var loadingSessionStates: [String: SessionState] = [:]
     private var activePromptTasks: [String: Task<Void, Never>] = [:]
     /// ステア（実行中の追加 `session/prompt`）時に、`agy acp` が直前のリクエストへ即座に `end_turn` を返すため、
     /// 最新のプロンプト世代だけが完了処理・`isRunning = false`・次キュー送信を行うように識別する。
@@ -574,7 +575,7 @@ final class HypergravityStore {
         sessionsRefreshTask?.cancel()
         sessionsRefreshTask = nil
         loadedSessions.removeAll()
-        loadingSessionIds.removeAll()
+        clearAllLoadingSessions()
         activeSessionId = nil
         transientErrorMessage = nil
         isCreatingSession = false
@@ -848,18 +849,9 @@ final class HypergravityStore {
             return loadedSessions[summary.sessionId] != nil ? summary.sessionId : nil
         }
 
-        loadingSessionIds.insert(summary.sessionId)
-        defer { loadingSessionIds.remove(summary.sessionId) }
-
         let targetCwd = summary.cwd.isEmpty ? selectedWorkspacePath : summary.cwd
-        loadedSessions[summary.sessionId] = SessionState(
-            sessionId: summary.sessionId,
-            cwd: targetCwd,
-            additionalDirectories: summary.additionalDirectories,
-            title: summary.displayTitle,
-            updatedAt: summary.updatedAt,
-            availableCommands: cachedSlashCommands
-        )
+        beginSessionLoadState(for: summary, targetCwd: targetCwd)
+        defer { clearLoadingSession(summary.sessionId) }
 
         async let gitInspectionTask = inspectGitWorkspace(at: targetCwd)
 
@@ -881,50 +873,94 @@ final class HypergravityStore {
                 cachedConfigOptions = configOptions
                 recordConfigOptions(configOptions)
             }
-            if let current = loadedSessions[summary.sessionId] {
-                let updated = current.updating(
-                    configOptions: configOptions.isEmpty ? current.configOptions : configOptions,
-                    errorMessage: .some(nil),
-                    gitBranch: .some(gitInfo.currentBranch),
-                    isWorktree: gitInfo.isLinkedWorktree
-                )
-                if loaded.sessionId != summary.sessionId {
-                    loadedSessions.removeValue(forKey: summary.sessionId)
-                    loadedSessions[loaded.sessionId] = SessionState(
-                        sessionId: loaded.sessionId,
-                        cwd: updated.cwd,
-                        additionalDirectories: updated.additionalDirectories,
-                        title: updated.title,
-                        updatedAt: updated.updatedAt,
-                        timeline: updated.timeline,
-                        configOptions: updated.configOptions,
-                        availableCommands: updated.availableCommands,
-                        usage: updated.usage,
-                        responseMetrics: updated.responseMetrics,
-                        pendingPermissions: updated.pendingPermissions,
-                        pendingElicitations: updated.pendingElicitations,
-                        isRunning: updated.isRunning,
-                        isWaitingForBackgroundTasks: updated.isWaitingForBackgroundTasks,
-                        errorMessage: updated.errorMessage,
-                        gitBranch: updated.gitBranch,
-                        isWorktree: updated.isWorktree
-                    )
-                    if activeSessionId == summary.sessionId {
-                        activeSessionId = loaded.sessionId
-                    }
-                    if let migratedDraft = composerDrafts.removeValue(forKey: .session(summary.sessionId)),
-                       composerDrafts[.session(loaded.sessionId)] == nil {
-                        composerDrafts[.session(loaded.sessionId)] = migratedDraft
-                    }
-                } else {
-                    loadedSessions[summary.sessionId] = updated
-                }
-            }
+            commitLoadedSession(
+                summarySessionId: summary.sessionId,
+                resolvedSessionId: loaded.sessionId,
+                configOptions: configOptions,
+                gitInfo: gitInfo
+            )
             return loaded.sessionId
         } catch {
             setSessionError(error.localizedDescription, for: summary.sessionId)
             return nil
         }
+    }
+
+    func beginSessionLoadState(for summary: ACPSessionSummary, targetCwd: String) {
+        loadingSessionIds.insert(summary.sessionId)
+        let initialState = SessionState(
+            sessionId: summary.sessionId,
+            cwd: targetCwd,
+            additionalDirectories: summary.additionalDirectories,
+            title: summary.displayTitle,
+            updatedAt: summary.updatedAt,
+            availableCommands: cachedSlashCommands
+        )
+        loadedSessions[summary.sessionId] = initialState
+        loadingSessionStates[summary.sessionId] = initialState
+    }
+
+    func commitLoadedSession(
+        summarySessionId: String,
+        resolvedSessionId: String,
+        configOptions: [ACPConfigOption] = [],
+        gitInfo: GitWorkspaceInspection = .notGit
+    ) {
+        defer { clearLoadingSession(summarySessionId) }
+        guard let current = loadingSessionStates.removeValue(forKey: summarySessionId) ?? loadedSessions[summarySessionId] else {
+            return
+        }
+        let updated = current.updating(
+            configOptions: configOptions.isEmpty ? current.configOptions : configOptions,
+            errorMessage: .some(nil),
+            gitBranch: .some(gitInfo.currentBranch),
+            isWorktree: gitInfo.isLinkedWorktree
+        )
+        if resolvedSessionId != summarySessionId {
+            loadedSessions.removeValue(forKey: summarySessionId)
+            loadedSessions[resolvedSessionId] = SessionState(
+                sessionId: resolvedSessionId,
+                cwd: updated.cwd,
+                additionalDirectories: updated.additionalDirectories,
+                title: updated.title,
+                updatedAt: updated.updatedAt,
+                timeline: updated.timeline,
+                configOptions: updated.configOptions,
+                availableCommands: updated.availableCommands,
+                usage: updated.usage,
+                responseMetrics: updated.responseMetrics,
+                pendingPermissions: updated.pendingPermissions,
+                pendingElicitations: updated.pendingElicitations,
+                isRunning: updated.isRunning,
+                isWaitingForBackgroundTasks: updated.isWaitingForBackgroundTasks,
+                errorMessage: updated.errorMessage,
+                gitBranch: updated.gitBranch,
+                isWorktree: updated.isWorktree
+            )
+            if activeSessionId == summarySessionId {
+                activeSessionId = resolvedSessionId
+            }
+            if let migratedDraft = composerDrafts.removeValue(forKey: .session(summarySessionId)),
+               composerDrafts[.session(resolvedSessionId)] == nil {
+                composerDrafts[.session(resolvedSessionId)] = migratedDraft
+            }
+        } else {
+            loadedSessions[summarySessionId] = updated
+        }
+    }
+
+    private func clearLoadingSession(_ sessionId: String) {
+        if loadingSessionIds.contains(sessionId) {
+            loadingSessionIds.remove(sessionId)
+        }
+        loadingSessionStates.removeValue(forKey: sessionId)
+    }
+
+    private func clearAllLoadingSessions() {
+        if !loadingSessionIds.isEmpty {
+            loadingSessionIds.removeAll()
+        }
+        loadingSessionStates.removeAll()
     }
 
     private func triggerPullRequestAutoFixesIfNeeded() {
@@ -1014,7 +1050,7 @@ final class HypergravityStore {
         queuedPromptsBySession.removeValue(forKey: summary.sessionId)
         composerDrafts.removeValue(forKey: .session(summary.sessionId))
         loadedSessions.removeValue(forKey: summary.sessionId)
-        loadingSessionIds.remove(summary.sessionId)
+        clearLoadingSession(summary.sessionId)
         if activeSessionId == summary.sessionId {
             startNewSessionDraft(inheritActiveSessionWorkspace: false)
         }
@@ -1074,7 +1110,7 @@ final class HypergravityStore {
             queuedPromptsBySession.removeValue(forKey: sessionId)
             composerDrafts.removeValue(forKey: .session(sessionId))
             loadedSessions.removeValue(forKey: sessionId)
-            loadingSessionIds.remove(sessionId)
+            clearLoadingSession(sessionId)
             minConfigEventSequence.removeValue(forKey: sessionId)
             removeSessionConfigValues(for: sessionId)
         }
@@ -1623,12 +1659,30 @@ final class HypergravityStore {
         handleEvents(batch)
     }
 
-    private func handleEvents(_ batch: [ACPEventEnvelope]) {
+    func handleEvents(_ batch: [ACPEventEnvelope]) {
         var updatedLoadedSessions = loadedSessions
         var didChangeLoadedSessions = false
         var updatedSessions = sessions
         var didChangeSessions = false
         var hasLiveThoughtChunk = false
+
+        @discardableResult
+        func updateSession(_ sessionId: String, _ transform: (SessionState) -> SessionState?) -> Bool {
+            if let current = loadingSessionStates[sessionId] {
+                if let nextState = transform(current) {
+                    loadingSessionStates[sessionId] = nextState
+                }
+                return true
+            }
+            if let current = updatedLoadedSessions[sessionId] {
+                if let nextState = transform(current) {
+                    updatedLoadedSessions[sessionId] = nextState
+                    didChangeLoadedSessions = true
+                }
+                return true
+            }
+            return false
+        }
 
         for envelope in batch {
             switch envelope.event {
@@ -1636,24 +1690,28 @@ final class HypergravityStore {
                 if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
                     cachedSlashCommands = commands
                 }
-                if let current = updatedLoadedSessions[sessionId] {
+                var shouldSkipSessionInfoUpdate = false
+                updateSession(sessionId) { current in
                     if receivedAt != nil, case .agentThoughtChunk(let chunk) = update, !chunk.isEmpty {
                         hasLiveThoughtChunk = true
                     }
                     if let minSeq = minConfigEventSequence[sessionId], envelope.sequence <= minSeq {
                         switch update {
                         case .configOptionUpdate, .currentModeUpdate:
-                            continue
+                            shouldSkipSessionInfoUpdate = true
+                            return nil
                         default:
                             break
                         }
                     }
-                    updatedLoadedSessions[sessionId] = applySessionUpdate(update, to: current, receivedAt: receivedAt)
-                    didChangeLoadedSessions = true
                     if case .configOptionUpdate(let options) = update, !options.isEmpty {
                         cachedConfigOptions = options
                         recordConfigOptions(options)
                     }
+                    return applySessionUpdate(update, to: current, receivedAt: receivedAt)
+                }
+                if shouldSkipSessionInfoUpdate {
+                    continue
                 }
 
                 if case .sessionInfoUpdate(let newTitle, let newUpdatedAt) = update {
@@ -1662,29 +1720,25 @@ final class HypergravityStore {
                         title: newTitle,
                         updatedAt: newUpdatedAt,
                         to: updatedSessions,
-                        loadedSession: updatedLoadedSessions[sessionId],
+                        loadedSession: loadingSessionStates[sessionId] ?? updatedLoadedSessions[sessionId],
                         deletedIds: deletedSessionIds
                     )
                     didChangeSessions = true
                 }
 
             case .permissionRequest(let request):
-                guard let current = updatedLoadedSessions[request.sessionId] else { continue }
-                updatedLoadedSessions[request.sessionId] = appendPermissionRequest(request, to: current)
-                didChangeLoadedSessions = true
+                updateSession(request.sessionId) { appendPermissionRequest(request, to: $0) }
 
             case .elicitationRequest(let request):
                 // 表示先のセッションがない（request スコープなど）場合は、ユーザーが応答できないので cancel を返す
-                guard let current = updatedLoadedSessions[request.sessionId] else {
+                if !updateSession(request.sessionId, { appendElicitationRequest(request, to: $0) }) {
                     respondToElicitation(request, response: .cancel)
-                    continue
                 }
-                updatedLoadedSessions[request.sessionId] = appendElicitationRequest(request, to: current)
-                didChangeLoadedSessions = true
 
             case .terminated(let code, let stderr):
                 let message = ACPClientError.processTerminated(code: code, stderr: stderr).localizedDescription
                 connectionState = .failed(message)
+                clearAllLoadingSessions()
                 for (sessionId, current) in updatedLoadedSessions {
                     updatedLoadedSessions[sessionId] = cancelPromptMetrics(in: current).updating(
                         pendingPermissions: [],
