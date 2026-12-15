@@ -576,7 +576,6 @@ struct ComposerObservationTests {
                 backing: .buffered,
                 defer: false
             )
-            defer { window.close() }
             window.contentView = hostingView
             window.layoutIfNeeded()
             hostingView.layoutSubtreeIfNeeded()
