@@ -524,6 +524,41 @@ struct ToolCallTimelineTests {
         #expect(segments[1].isActive == false)
     }
 
+    @Test func toolCallGroupStatusReflectsActiveOrLastToolStatus() {
+        func makeCall(id: String, status: ToolCallStatus) -> ToolCallState {
+            ToolCallState(
+                toolCallId: id,
+                name: "run_command",
+                title: "Command \(id)",
+                kind: "execute",
+                status: status,
+                outputText: nil
+            )
+        }
+
+        #expect(toolCallGroupStatus([]) == .completed)
+        #expect(toolCallGroupStatus([
+            makeCall(id: "t1", status: .failed),
+            makeCall(id: "t2", status: .completed),
+        ]) == .completed)
+        #expect(toolCallGroupStatus([
+            makeCall(id: "t1", status: .completed),
+            makeCall(id: "t2", status: .failed),
+        ]) == .failed)
+        #expect(toolCallGroupStatus([
+            makeCall(id: "t1", status: .failed),
+            makeCall(id: "t2", status: .failed),
+        ]) == .failed)
+        #expect(toolCallGroupStatus([
+            makeCall(id: "t1", status: .inProgress),
+            makeCall(id: "t2", status: .failed),
+        ]) == .active)
+        #expect(toolCallGroupStatus([
+            makeCall(id: "t1", status: .failed),
+            makeCall(id: "t2", status: .pending),
+        ]) == .active)
+    }
+
     @Test func applySessionUpdateRecordsToolCallStartAndCompletionTimes() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let t1 = t0.addingTimeInterval(0.3)
