@@ -975,8 +975,184 @@ private final class MarkdownLayoutManager: NSLayoutManager {
 }
 
 
+/// 副作用: ローカル画像ファイルのヘッダのみを読み取り、向き補正後のピクセルサイズを返す。
+nonisolated func localImagePixelSize(at url: URL) -> CGSize? {
+    guard isReadableLocalFile(url),
+          let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+          let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
+          width > 0, height > 0 else {
+        return nil
+    }
+    let orientation = properties[kCGImagePropertyOrientation] as? UInt32 ?? 1
+    // EXIF orientation 5〜8 は 90°/270° 回転を伴うため幅と高さを入れ替える
+    if (5...8).contains(orientation) {
+        return CGSize(width: height, height: width)
+    }
+    return CGSize(width: width, height: height)
+}
+
+/// ローカル画像のデコード結果と表示サイズを保持する揮発性メモリキャッシュ。
+@MainActor
+private final class LocalImageCache {
+    static let markdown = LocalImageCache(countLimit: 64, maxDisplayWidth: 480, maxDisplayHeight: 480, maxDecodePixelSize: 960)
+    static let toolCallThumbnail = LocalImageCache(countLimit: 128, maxDisplayWidth: 200, maxDisplayHeight: 120, maxDecodePixelSize: 400)
+
+    let maxDisplayWidth: CGFloat
+    let maxDisplayHeight: CGFloat
+    nonisolated let maxDecodePixelSize: Int
+
+    private let imageCache: NSCache<NSURL, NSImage>
+    private var displaySizeCache: [URL: CGSize] = [:]
+    private var failedURLs: Set<URL> = []
+
+    private init(countLimit: Int, maxDisplayWidth: CGFloat, maxDisplayHeight: CGFloat, maxDecodePixelSize: Int) {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = countLimit
+        self.imageCache = cache
+        self.maxDisplayWidth = maxDisplayWidth
+        self.maxDisplayHeight = maxDisplayHeight
+        self.maxDecodePixelSize = maxDecodePixelSize
+    }
+
+    func cachedImage(for url: URL) -> NSImage? {
+        imageCache.object(forKey: url as NSURL)
+    }
+
+    /// 副作用: 未キャッシュのローカル画像についてヘッダのみ読み取り、表示サイズまたは失敗状態を記録する。
+    func displaySize(for url: URL) -> CGSize? {
+        if let cached = displaySizeCache[url] {
+            return cached
+        }
+        guard !failedURLs.contains(url) else {
+            return nil
+        }
+        guard let pixelSize = localImagePixelSize(at: url) else {
+            failedURLs.insert(url)
+            return nil
+        }
+        let size = thumbnailDisplaySize(for: pixelSize, maxWidth: maxDisplayWidth, maxHeight: maxDisplayHeight)
+        displaySizeCache[url] = size
+        return size
+    }
+
+    func isKnownFailure(for url: URL) -> Bool {
+        failedURLs.contains(url)
+    }
+
+    func store(_ image: NSImage, for url: URL) {
+        failedURLs.remove(url)
+        imageCache.setObject(image, forKey: url as NSURL)
+        if displaySizeCache[url] == nil {
+            displaySizeCache[url] = thumbnailDisplaySize(
+                for: image.size,
+                maxWidth: maxDisplayWidth,
+                maxHeight: maxDisplayHeight
+            )
+        }
+    }
+
+    func recordFailure(for url: URL) {
+        failedURLs.insert(url)
+    }
+}
+
 /// Markdown の `![alt](url)` を画像として表示する。クリックすると本文中のリンクと同じく Quick Look または確認のうえ開く
 private struct MarkdownImageView: View {
+    let alt: String
+    let url: URL
+
+    var body: some View {
+        if url.isFileURL {
+            LocalMarkdownImageView(alt: alt, url: url)
+        } else {
+            RemoteMarkdownImageView(alt: alt, url: url)
+        }
+    }
+}
+
+private struct LocalMarkdownImageView: View {
+    private enum LoadState {
+        case loading
+        case loaded(NSImage)
+        case failed
+    }
+
+    let alt: String
+    let url: URL
+
+    @Environment(\.openURL) private var openURL
+    @State private var loadState: LoadState
+
+    init(alt: String, url: URL) {
+        self.alt = alt
+        self.url = url
+        if let cached = LocalImageCache.markdown.cachedImage(for: url) {
+            _loadState = State(initialValue: .loaded(cached))
+        } else if LocalImageCache.markdown.isKnownFailure(for: url) {
+            _loadState = State(initialValue: .failed)
+        } else {
+            _loadState = State(initialValue: .loading)
+        }
+    }
+
+    var body: some View {
+        let displaySize = LocalImageCache.markdown.displaySize(for: url)
+        Group {
+            switch (loadState, displaySize) {
+            case (.loaded(let nsImage), let size?):
+                markdownImageButton(Image(nsImage: nsImage), alt: alt, url: url, openURL: openURL)
+                    .frame(width: size.width, height: size.height, alignment: .leading)
+            case (.loading, let size?):
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+                    .frame(width: size.width, height: size.height)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                    )
+                    .overlay {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+            default:
+                markdownImageFailurePlaceholder(url: url)
+            }
+        }
+        .task(id: url) {
+            await loadIfNeeded()
+        }
+    }
+
+    /// 副作用: キャッシュにないローカル画像をバックグラウンドでデコードしてキャッシュへ格納する。
+    private func loadIfNeeded() async {
+        let cache = LocalImageCache.markdown
+        if let cached = cache.cachedImage(for: url) {
+            loadState = .loaded(cached)
+            return
+        }
+        guard !cache.isKnownFailure(for: url) else {
+            loadState = .failed
+            return
+        }
+        let targetURL = url
+        let maxPixelSize = cache.maxDecodePixelSize
+        let decoded = await Task.detached(priority: .userInitiated) {
+            loadLocalThumbnailImage(from: targetURL, maxPixelSize: maxPixelSize)
+        }.value
+        guard !Task.isCancelled else { return }
+        if let decoded {
+            cache.store(decoded, for: targetURL)
+            loadState = .loaded(decoded)
+        } else {
+            cache.recordFailure(for: targetURL)
+            loadState = .failed
+        }
+    }
+}
+
+private struct RemoteMarkdownImageView: View {
     let alt: String
     let url: URL
 
@@ -986,40 +1162,48 @@ private struct MarkdownImageView: View {
         AsyncImage(url: url) { phase in
             switch phase {
             case .success(let image):
-                Button { openURL(url) } label: {
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-                .pointerStyle(.link)
-                .frame(maxWidth: 480, maxHeight: 480, alignment: .leading)
-                .accessibilityLabel(alt.isEmpty ? String(localized: "Image") : alt)
-                .help(alt.isEmpty ? displayLocation(of: url) : alt)
+                markdownImageButton(image, alt: alt, url: url, openURL: openURL)
+                    .frame(
+                        maxWidth: LocalImageCache.markdown.maxDisplayWidth,
+                        maxHeight: LocalImageCache.markdown.maxDisplayHeight,
+                        alignment: .leading
+                    )
             case .failure:
-                failurePlaceholder
+                markdownImageFailurePlaceholder(url: url)
             default:
                 ProgressView()
                     .controlSize(.small)
             }
         }
     }
+}
 
-    private var failurePlaceholder: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label("Could not load image", systemImage: "photo")
-                .font(.body)
-                .foregroundStyle(.secondary)
-            Text(displayLocation(of: url))
-                .font(.system(.subheadline, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-        }
+private func markdownImageButton(_ image: Image, alt: String, url: URL, openURL: OpenURLAction) -> some View {
+    Button { openURL(url) } label: {
+        image
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            )
+    }
+    .buttonStyle(.plain)
+    .pointerStyle(.link)
+    .accessibilityLabel(alt.isEmpty ? String(localized: "Image") : alt)
+    .help(alt.isEmpty ? displayLocation(of: url) : alt)
+}
+
+private func markdownImageFailurePlaceholder(url: URL) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+        Label("Could not load image", systemImage: "photo")
+            .font(.body)
+            .foregroundStyle(.secondary)
+        Text(displayLocation(of: url))
+            .font(.system(.subheadline, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
     }
 }
 
@@ -1631,42 +1815,6 @@ private struct ToolCallThumbnailStripView: View {
     }
 }
 
-/// デコード済みサムネイル画像と表示サイズを保持する揮発性メモリキャッシュ。
-@MainActor
-private final class ToolCallThumbnailCache {
-    static let shared = ToolCallThumbnailCache()
-
-    private let imageCache: NSCache<NSURL, NSImage> = {
-        let cache = NSCache<NSURL, NSImage>()
-        cache.countLimit = 128
-        return cache
-    }()
-    private var displaySizeCache: [URL: CGSize] = [:]
-    private var failedURLs: Set<URL> = []
-
-    func cachedImage(for url: URL) -> NSImage? {
-        imageCache.object(forKey: url as NSURL)
-    }
-
-    func cachedDisplaySize(for url: URL) -> CGSize? {
-        displaySizeCache[url]
-    }
-
-    func isKnownFailure(for url: URL) -> Bool {
-        failedURLs.contains(url)
-    }
-
-    func store(_ image: NSImage, for url: URL) {
-        failedURLs.remove(url)
-        imageCache.setObject(image, forKey: url as NSURL)
-        displaySizeCache[url] = thumbnailDisplaySize(for: image.size)
-    }
-
-    func recordFailure(for url: URL) {
-        failedURLs.insert(url)
-    }
-}
-
 struct ToolCallThumbnailView: View {
     let thumbnail: ToolCallThumbnail
     let onPreview: (URL) -> Void
@@ -1679,7 +1827,7 @@ struct ToolCallThumbnailView: View {
         case .inline(let image):
             _loadedImage = State(initialValue: NSImage(data: image.data))
         case .file(let url):
-            _loadedImage = State(initialValue: ToolCallThumbnailCache.shared.cachedImage(for: url))
+            _loadedImage = State(initialValue: LocalImageCache.toolCallThumbnail.cachedImage(for: url))
         }
     }
 
@@ -1688,7 +1836,7 @@ struct ToolCallThumbnailView: View {
             if let nsImage = loadedImage {
                 thumbnailContainer(nsImage)
             } else if case .file(let url) = thumbnail,
-                      let placeholderSize = ToolCallThumbnailCache.shared.cachedDisplaySize(for: url) {
+                      let placeholderSize = LocalImageCache.toolCallThumbnail.displaySize(for: url) {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.primary.opacity(0.05))
                     .frame(width: placeholderSize.width, height: placeholderSize.height)
@@ -1711,20 +1859,22 @@ struct ToolCallThumbnailView: View {
                 loadedImage = NSImage(data: image.data)
             }
         case .file(let url):
-            if let cached = ToolCallThumbnailCache.shared.cachedImage(for: url) {
+            let cache = LocalImageCache.toolCallThumbnail
+            if let cached = cache.cachedImage(for: url) {
                 loadedImage = cached
                 return
             }
-            guard !ToolCallThumbnailCache.shared.isKnownFailure(for: url) else { return }
+            guard !cache.isKnownFailure(for: url) else { return }
+            let maxPixelSize = cache.maxDecodePixelSize
             let decoded = await Task.detached(priority: .userInitiated) {
-                loadLocalThumbnailImage(from: url)
+                loadLocalThumbnailImage(from: url, maxPixelSize: maxPixelSize)
             }.value
             guard !Task.isCancelled else { return }
             if let decoded {
-                ToolCallThumbnailCache.shared.store(decoded, for: url)
+                cache.store(decoded, for: url)
                 loadedImage = decoded
             } else {
-                ToolCallThumbnailCache.shared.recordFailure(for: url)
+                cache.recordFailure(for: url)
             }
         }
     }

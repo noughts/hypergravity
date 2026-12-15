@@ -582,6 +582,167 @@ struct TimelineScrollTests {
 
         window.contentView = nil
     }
+
+    @Test func thumbnailDisplaySizePreservesAspectRatioWithinSquareMarkdownBounds() {
+        #expect(
+            thumbnailDisplaySize(for: CGSize(width: 400, height: 860), maxWidth: 480, maxHeight: 480)
+                == CGSize(width: 223, height: 480)
+        )
+        #expect(
+            thumbnailDisplaySize(for: CGSize(width: 960, height: 480), maxWidth: 480, maxHeight: 480)
+                == CGSize(width: 480, height: 240)
+        )
+        #expect(
+            thumbnailDisplaySize(for: CGSize(width: 120, height: 80), maxWidth: 480, maxHeight: 480)
+                == CGSize(width: 120, height: 80)
+        )
+        #expect(
+            thumbnailDisplaySize(for: .zero, maxWidth: 480, maxHeight: 480)
+                == CGSize(width: 480, height: 480)
+        )
+    }
+
+    @Test @MainActor func localImagePixelSizeReadsDimensionsFromLocalPNG() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("markdown-image-size-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let url = try writeSolidTestPNG(to: tempDir.appendingPathComponent("sample.png"), width: 400, height: 860)
+        #expect(localImagePixelSize(at: url) == CGSize(width: 400, height: 860))
+        #expect(localImagePixelSize(at: tempDir.appendingPathComponent("missing.png")) == nil)
+    }
+
+    @Test @MainActor func upwardScrollWithMixedHeightDiffsAndMarkdownImagesDoesNotSkip() async throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("scroll-skip-repro-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let img1 = try writeSolidTestPNG(to: tempDir.appendingPathComponent("screen1.png"), width: 400, height: 860)
+        let img2 = try writeSolidTestPNG(to: tempDir.appendingPathComponent("screen2.png"), width: 400, height: 860)
+
+        let diffOld = (1...30).map { "let line\($0) = \($0)" }.joined(separator: "\n")
+        let diffNew = (1...30).map { "let line\($0) = \($0 * 2) // updated" }.joined(separator: "\n")
+        let largeDiffCalls: [TimelineItem] = (1...5).map { index in
+            .toolCall(
+                ToolCallState(
+                    toolCallId: "edit-\(index)",
+                    name: "edit_file",
+                    title: "Edit file \(index)",
+                    kind: "edit",
+                    status: .completed,
+                    diffs: [ACPFileDiff(path: "/tmp/file\(index).swift", oldText: diffOld, newText: diffNew)],
+                    outputText: nil
+                )
+            )
+        }
+
+        var timeline: [TimelineItem] = [
+            .userMessage(id: "u-0", text: "Initial prompt"),
+            .agentMessage(
+                id: "a-images",
+                text: "Here are the screenshots:\n\n![Screen 1](\(img1.absoluteString))\n\n![Screen 2](\(img2.absoluteString))\n\nSummary text below images."
+            ),
+            .userMessage(id: "u-1", text: "Please check the implementation details."),
+            .agentMessage(id: "a-1", text: "1. First point\n2. Second point\n3. Third point"),
+            .userMessage(id: "u-2", text: "Go ahead with the tool calls."),
+        ]
+        timeline.append(contentsOf: largeDiffCalls)
+        for index in 3...12 {
+            timeline.append(.userMessage(id: "u-\(index)", text: "Follow up question \(index)"))
+            timeline.append(.agentMessage(id: "a-\(index)", text: "Follow up answer \(index) with several lines of explanation.\nLine 2 of answer \(index).\nLine 3 of answer \(index)."))
+        }
+
+        let session = SessionState(
+            sessionId: "repro-scroll-skip",
+            cwd: "/tmp",
+            title: "Scroll Skip Repro",
+            timeline: timeline,
+            isRunning: false
+        )
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 600),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let hostingView = NSHostingView(
+            rootView: TimelineScrollView(
+                session: session,
+                thoughtTranslationStrategy: .highFidelity
+            )
+        )
+        hostingView.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(350))
+
+        let scrollView = try #require(findAllScrollViews(in: hostingView).max(by: { $0.frame.height < $1.frame.height }))
+
+        let initial = TimelineScrollMetrics.from(scrollView)
+        #expect(initial.isAtBottom())
+        #expect(initial.visibleMinY > 1000)
+
+        var maxStepDistanceDelta: Double = 0
+        var maxHeightDelta: Double = 0
+        var prevDist = initial.distanceFromBottom
+        var prevHeight = initial.contentHeight
+        var reachedTop = false
+
+        for _ in 1...120 {
+            sendScrollWheelEvent(to: scrollView, delta: 80, phase: .began)
+            try await Task.sleep(for: .milliseconds(16))
+            sendScrollWheelEvent(to: scrollView, delta: 0, phase: .ended)
+            try await Task.sleep(for: .milliseconds(16))
+            let metrics = TimelineScrollMetrics.from(scrollView)
+            maxStepDistanceDelta = max(maxStepDistanceDelta, metrics.distanceFromBottom - prevDist)
+            maxHeightDelta = max(maxHeightDelta, abs(metrics.contentHeight - prevHeight))
+            prevDist = metrics.distanceFromBottom
+            prevHeight = metrics.contentHeight
+            if metrics.visibleMinY <= 1 {
+                reachedTop = true
+                break
+            }
+        }
+
+        #expect(reachedTop)
+        #expect(maxHeightDelta < 2, "Content height should stay stable during upward scroll, but changed by \(maxHeightDelta)pt")
+        #expect(maxStepDistanceDelta <= 120, "Upward scroll should not skip, but saw jump of \(maxStepDistanceDelta)pt")
+
+        window.contentView = nil
+    }
+}
+
+@MainActor
+private func writeSolidTestPNG(to url: URL, width: Int, height: Int) throws -> URL {
+    let rep = try #require(
+        NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+    )
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSColor.systemBlue.setFill()
+    NSRect(x: 0, y: 0, width: width, height: height).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    let data = try #require(rep.representation(using: .png, properties: [:]))
+    try data.write(to: url)
+    return url
 }
 
 @MainActor
@@ -656,33 +817,34 @@ private func simulateLiveScroll(_ scrollView: NSScrollView, toY: CGFloat) async 
 }
 
 @MainActor
-private func simulateLiveScroll(_ scrollView: NSScrollView, targetY: () -> CGFloat) async {
-    func sendWheel(_ stepDelta: Double, phase: NSEvent.Phase) {
-        guard let cg = CGEvent(
-            scrollWheelEvent2Source: nil,
-            units: .pixel,
-            wheelCount: 1,
-            wheel1: Int32(stepDelta.rounded()),
-            wheel2: 0,
-            wheel3: 0
-        ) else { return }
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: stepDelta)
-        cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: stepDelta)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
-        guard let event = NSEvent(cgEvent: cg) else { return }
-        scrollView.scrollWheel(with: event)
-    }
+private func sendScrollWheelEvent(to scrollView: NSScrollView, delta: Double, phase: NSEvent.Phase) {
+    guard let cg = CGEvent(
+        scrollWheelEvent2Source: nil,
+        units: .pixel,
+        wheelCount: 1,
+        wheel1: Int32(delta.rounded()),
+        wheel2: 0,
+        wheel3: 0
+    ) else { return }
+    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: delta)
+    cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: delta)
+    cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+    guard let event = NSEvent(cgEvent: cg) else { return }
+    scrollView.scrollWheel(with: event)
+}
 
+@MainActor
+private func simulateLiveScroll(_ scrollView: NSScrollView, targetY: () -> CGFloat) async {
     for _ in 0..<24 {
         let remaining = Double(scrollView.contentView.bounds.minY - targetY())
         if abs(remaining) <= 4 {
             break
         }
         let step = remaining.sign == .minus ? max(remaining, -120) : min(remaining, 120)
-        sendWheel(step, phase: .began)
+        sendScrollWheelEvent(to: scrollView, delta: step, phase: .began)
         try? await Task.sleep(for: .milliseconds(16))
-        sendWheel(0, phase: .ended)
+        sendScrollWheelEvent(to: scrollView, delta: 0, phase: .ended)
         try? await Task.sleep(for: .milliseconds(16))
     }
 }
