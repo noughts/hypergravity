@@ -1424,11 +1424,12 @@ nonisolated enum TimelineDisplayEntry: Identifiable, Equatable, Sendable {
 
 nonisolated func groupTimelineItems(
     _ items: [TimelineItem],
-    groupToolCalls: Bool
+    showThoughts: Bool = true
 ) -> [TimelineDisplayEntry] {
-    let visibleItems = items.filter { !isChecklistTimelineItem($0) }
-    guard groupToolCalls else {
-        return visibleItems.map { .item($0) }
+    let visibleItems = items.filter { item in
+        if isChecklistTimelineItem(item) { return false }
+        if !showThoughts, case .agentThought = item { return false }
+        return true
     }
 
     var entries: [TimelineDisplayEntry] = []

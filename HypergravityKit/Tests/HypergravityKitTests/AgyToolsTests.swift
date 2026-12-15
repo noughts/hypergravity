@@ -108,14 +108,11 @@ struct AgyToolsTests {
             toolCallItem("c", name: "manage_task")
         ]
 
-        let grouped = groupTimelineItems(items, groupToolCalls: true)
+        let grouped = groupTimelineItems(items)
         #expect(grouped.map(\.id) == ["tool-group-a"])
         if case .toolCallGroup(_, let calls) = grouped.first {
             #expect(calls.map(\.toolCallId) == ["a", "b", "c"])
         }
-
-        let ungrouped = groupTimelineItems(items, groupToolCalls: false)
-        #expect(ungrouped.map(\.id) == ["tool-a", "tool-b", "tool-c"])
     }
 
     @Test func manageTaskCallsAreSummarizedAsBackgroundTasks() {

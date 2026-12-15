@@ -127,7 +127,8 @@ struct TimelineScrollView: View {
     }
 
     let session: SessionState
-    let groupToolCalls: Bool
+    let showThoughts: Bool
+    let showFileDiffs: Bool
     let thoughtTranslationStrategy: ThoughtTranslationStrategy
 
     @State private var tracker: ScrollTracker
@@ -135,12 +136,14 @@ struct TimelineScrollView: View {
 
     init(
         session: SessionState,
-        groupToolCalls: Bool,
+        showThoughts: Bool = true,
+        showFileDiffs: Bool = true,
         thoughtTranslationStrategy: ThoughtTranslationStrategy,
         initialScrollState: TimelineScrollState = TimelineScrollState()
     ) {
         self.session = session
-        self.groupToolCalls = groupToolCalls
+        self.showThoughts = showThoughts
+        self.showFileDiffs = showFileDiffs
         self.thoughtTranslationStrategy = thoughtTranslationStrategy
         _tracker = State(initialValue: ScrollTracker(state: initialScrollState))
         _hasUnreadMessages = State(initialValue: initialScrollState.hasUnreadMessages)
@@ -164,7 +167,10 @@ struct TimelineScrollView: View {
     }
 
     var body: some View {
-        let entries = groupTimelineItems(session.timeline, groupToolCalls: groupToolCalls)
+        let entries = groupTimelineItems(
+            session.timeline,
+            showThoughts: showThoughts
+        )
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -180,10 +186,15 @@ struct TimelineScrollView: View {
                                     TimelineItemView(
                                         item: item,
                                         thoughtTranslationStrategy: thoughtTranslationStrategy,
-                                        cwd: session.cwd
+                                        cwd: session.cwd,
+                                        showFileDiffs: showFileDiffs
                                     )
                                 case .toolCallGroup(_, let toolCalls):
-                                    ToolCallGroupView(toolCalls: toolCalls, cwd: session.cwd)
+                                    ToolCallGroupView(
+                                        toolCalls: toolCalls,
+                                        cwd: session.cwd,
+                                        showFileDiffs: showFileDiffs
+                                    )
                                 }
                             }
                             .background {
@@ -368,7 +379,6 @@ struct TimelineScrollView: View {
     )
     TimelineScrollView(
         session: session,
-        groupToolCalls: true,
         thoughtTranslationStrategy: .highFidelity
     )
     .frame(width: 560, height: 220)
@@ -390,7 +400,6 @@ struct TimelineScrollView: View {
     )
     TimelineScrollView(
         session: session,
-        groupToolCalls: true,
         thoughtTranslationStrategy: .highFidelity,
         initialScrollState: TimelineScrollState(isPinnedToBottom: false, hasUnreadMessages: true)
     )
@@ -412,7 +421,6 @@ struct TimelineScrollView: View {
     )
     TimelineScrollView(
         session: session,
-        groupToolCalls: true,
         thoughtTranslationStrategy: .highFidelity
     )
     .frame(width: 560, height: 220)

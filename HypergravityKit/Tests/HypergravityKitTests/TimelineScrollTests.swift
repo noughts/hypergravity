@@ -225,7 +225,6 @@ struct TimelineScrollTests {
         let hostingView = NSHostingView(
             rootView: TimelineScrollView(
                 session: currentSession,
-                groupToolCalls: true,
                 thoughtTranslationStrategy: .highFidelity
             )
         )
@@ -248,7 +247,6 @@ struct TimelineScrollTests {
             )
             hostingView.rootView = TimelineScrollView(
                 session: currentSession,
-                groupToolCalls: true,
                 thoughtTranslationStrategy: .highFidelity
             )
             try await Task.sleep(for: .milliseconds(250))
@@ -314,7 +312,6 @@ struct TimelineScrollTests {
                 VStack(spacing: 0) {
                     TimelineScrollView(
                         session: session,
-                        groupToolCalls: true,
                         thoughtTranslationStrategy: .highFidelity
                     )
                     .id(session.sessionId)
