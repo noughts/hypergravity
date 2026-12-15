@@ -1383,40 +1383,17 @@ private struct SessionChangesSection: View {
                 .buttonStyle(.plain)
 
                 if isExpanded {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
                         ForEach(summary.files) { file in
-                            HStack(spacing: 6) {
-                                Image(systemName: file.isNewFile ? "doc.badge.plus" : "doc.text")
-                                    .font(.body)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 16, alignment: .center)
-                                Text(displayFileLabel(for: file, among: summary.files, cwd: cwd))
-                                    .font(.body.monospaced())
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 6)
-                                DiffCountsLabel(
-                                    added: file.addedLines,
-                                    removed: file.removedLines,
-                                    showZero: false
-                                )
-                            }
-                            .help(file.path)
-                            .contextMenu {
-                                Button("Copy Path") {
-                                    copyToPasteboard(file.path)
-                                }
-                                Button("Reveal in Finder") {
-                                    NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "")
-                                }
-                                Divider()
-                                Button("Refresh") {
-                                    onRefresh()
-                                }
-                            }
+                            SessionChangedFileRow(
+                                file: file,
+                                label: displayFileLabel(for: file, among: summary.files, cwd: cwd),
+                                cwd: cwd,
+                                onRefresh: onRefresh
+                            )
                         }
                     }
+                    .padding(.horizontal, -6)
                     .padding(.top, 2)
                 }
 
@@ -1439,10 +1416,266 @@ private struct SessionChangesSection: View {
     }
 }
 
+private struct SessionChangedFileRow: View {
+    let file: FileChangeSummary
+    let label: String
+    let cwd: String
+    let onRefresh: () -> Void
+
+    @State private var isShowingPopover = false
+    @State private var isHovering = false
+
+    var body: some View {
+        Button {
+            isShowingPopover.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: file.isNewFile ? "doc.badge.plus" : "doc.text")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, alignment: .center)
+                Text(label)
+                    .font(.body.monospaced())
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 6)
+                DiffCountsLabel(
+                    added: file.addedLines,
+                    removed: file.removedLines,
+                    showZero: false
+                )
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovering || isShowingPopover ? Color.primary.opacity(0.06) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .help(file.path)
+        .contextMenu {
+            Button("Copy Path") {
+                copyToPasteboard(file.path)
+            }
+            Button("Reveal in Finder") {
+                NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "")
+            }
+            Divider()
+            Button("Refresh") {
+                onRefresh()
+            }
+        }
+        .popover(isPresented: $isShowingPopover, arrowEdge: .leading) {
+            FileChangeDiffPopoverView(file: file, cwd: cwd)
+        }
+    }
+}
+
+struct FileChangeDiffPopoverView: View {
+    let file: FileChangeSummary
+    let cwd: String
+    var previewContent: FileDiffPreviewContent? = nil
+
+    @State private var loadedContent: FileDiffPreviewContent?
+
+    private static let popoverWidth: CGFloat = 560
+    private static let popoverHeight: CGFloat = 440
+
+    private var displayedContent: FileDiffPreviewContent? {
+        previewContent ?? loadedContent
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(12)
+
+            Divider()
+
+            contentBody
+        }
+        .frame(width: Self.popoverWidth, height: Self.popoverHeight)
+        .task(id: file) {
+            guard previewContent == nil else { return }
+            let fetched = await fetchGitFileDiff(for: file, at: cwd)
+            guard !Task.isCancelled else { return }
+            loadedContent = fetched
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: file.isNewFile ? "doc.badge.plus" : "doc.text")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Text(file.fileName)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 8)
+
+                DiffCountsLabel(
+                    added: file.addedLines,
+                    removed: file.removedLines,
+                    showZero: false,
+                    font: .callout.monospacedDigit()
+                )
+            }
+
+            Text(displayRelativePath(file.path, relativeTo: cwd))
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder
+    private var contentBody: some View {
+        switch displayedContent {
+        case nil:
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .empty:
+            emptyMessage("No diff available")
+        case .binary:
+            emptyMessage("Binary file preview is not available")
+        case .lines(let lines, let isTruncated):
+            let digits = maxLineNumberDigits(in: lines)
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView([.horizontal, .vertical]) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(lines) { line in
+                            FileDiffLineRow(line: line, lineNumberDigits: digits)
+                        }
+                    }
+                    .frame(minWidth: Self.popoverWidth, alignment: .leading)
+                    .padding(.vertical, 6)
+                    .textSelection(.enabled)
+                }
+
+                if isTruncated {
+                    Divider()
+                    Text("Showing first \(lines.count) lines")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                }
+            }
+        }
+    }
+
+    private func emptyMessage(_ key: LocalizedStringKey) -> some View {
+        Text(key)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func maxLineNumberDigits(in lines: [FileDiffLine]) -> Int {
+        let maxLine = lines.reduce(0) { currentMax, line in
+            max(currentMax, max(line.oldLineNumber ?? 0, line.newLineNumber ?? 0))
+        }
+        return max(3, String(maxLine).count)
+    }
+}
+
+private struct FileDiffLineRow: View {
+    let line: FileDiffLine
+    let lineNumberDigits: Int
+
+    var body: some View {
+        Group {
+            switch line.kind {
+            case .hunkHeader:
+                Text(line.text)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 3)
+            case .metadata:
+                Text(line.text)
+                    .foregroundStyle(.tertiary)
+                    .italic()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 1)
+            case .context, .addition, .deletion:
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text("\(paddedLineNumber(line.oldLineNumber)) \(paddedLineNumber(line.newLineNumber))")
+                        .foregroundStyle(.tertiary)
+                        .padding(.trailing, 8)
+
+                    Text(prefixCharacter)
+                        .foregroundStyle(prefixColor)
+                        .padding(.trailing, 4)
+
+                    Text(line.text.isEmpty ? " " : line.text)
+                        .foregroundStyle(.primary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 1)
+            }
+        }
+        .font(.caption.monospaced())
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(backgroundColor)
+    }
+
+    private var prefixCharacter: String {
+        switch line.kind {
+        case .addition: "+"
+        case .deletion: "-"
+        case .context: " "
+        case .hunkHeader, .metadata: ""
+        }
+    }
+
+    private var prefixColor: Color {
+        switch line.kind {
+        case .addition: .green
+        case .deletion: .red
+        case .context, .hunkHeader, .metadata: .secondary
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch line.kind {
+        case .addition: Color.green.opacity(0.14)
+        case .deletion: Color.red.opacity(0.14)
+        case .hunkHeader: Color.accentColor.opacity(0.10)
+        case .context, .metadata: Color.clear
+        }
+    }
+
+    private func paddedLineNumber(_ number: Int?) -> String {
+        guard let number else {
+            return String(repeating: " ", count: lineNumberDigits)
+        }
+        let str = String(number)
+        if str.count >= lineNumberDigits {
+            return str
+        }
+        return String(repeating: " ", count: lineNumberDigits - str.count) + str
+    }
+}
+
 private struct DiffCountsLabel: View {
     let added: Int
     let removed: Int
     let showZero: Bool
+    var font: Font = .title3.monospacedDigit()
 
     var body: some View {
         HStack(spacing: 4) {
@@ -1455,7 +1688,7 @@ private struct DiffCountsLabel: View {
                     .foregroundStyle(.red)
             }
         }
-        .font(.title3.monospacedDigit())
+        .font(font)
         .fixedSize()
     }
 }
@@ -2614,4 +2847,33 @@ private func backgroundTaskKindBadge(
     .padding(16)
     .font(.title3)
     .frame(width: 280)
+}
+
+#Preview("File Change Diff Popover") {
+    let sampleFile = FileChangeSummary(
+        path: "/repo/Sources/TerritoryMapLayers.swift",
+        addedLines: 4,
+        removedLines: 2,
+        isNewFile: false
+    )
+    let sampleDiff = parseUnifiedDiff("""
+    diff --git a/Sources/TerritoryMapLayers.swift b/Sources/TerritoryMapLayers.swift
+    index 1111111..2222222 100644
+    --- a/Sources/TerritoryMapLayers.swift
+    +++ b/Sources/TerritoryMapLayers.swift
+    @@ -18,7 +18,9 @@ struct TerritoryMapLayers {
+         func opacity(for level: Int) -> Double {
+    -        let base = 0.25
+    -        return min(1.0, base * Double(level))
+    +        let clampedLevel = max(0, level)
+    +        let base = 0.22
+    +        return min(0.88, base * Double(clampedLevel))
+         }
+     }
+    """)
+    FileChangeDiffPopoverView(
+        file: sampleFile,
+        cwd: "/repo",
+        previewContent: sampleDiff
+    )
 }
