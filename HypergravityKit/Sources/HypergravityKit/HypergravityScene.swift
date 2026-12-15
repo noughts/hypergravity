@@ -68,8 +68,11 @@ private struct HypergravityCommands: Commands {
         }
 
         CommandGroup(after: .sidebar) {
-            Toggle("Collapse Tool Calls", isOn: $store.groupToolCalls)
+            Toggle("Show Thinking Log", isOn: $store.showThoughts)
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+
+            Toggle("Show File Diffs", isOn: $store.showFileDiffs)
+                .keyboardShortcut("d", modifiers: [.command, .shift])
 
             Divider()
 

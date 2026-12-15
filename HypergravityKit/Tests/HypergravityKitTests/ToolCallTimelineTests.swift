@@ -67,7 +67,7 @@ struct ToolCallTimelineTests {
         }
     }
 
-    @Test func groupTimelineItemsGroupsConsecutiveToolCallsWhenEnabled() {
+    @Test func groupTimelineItemsGroupsConsecutiveToolCalls() {
         let tool1 = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .completed, outputText: nil)
         let tool2 = ToolCallState(toolCallId: "t2", name: "exec", title: "Run test", kind: "execute", status: .completed, outputText: nil)
         let tool3 = ToolCallState(toolCallId: "t3", name: "edit", title: "Edit B", kind: "edit", status: .inProgress, outputText: nil)
@@ -80,16 +80,68 @@ struct ToolCallTimelineTests {
             .toolCall(tool3)
         ]
 
-        let grouped = groupTimelineItems(items, groupToolCalls: true)
+        let grouped = groupTimelineItems(items)
         #expect(grouped == [
             .item(.userMessage(id: "u1", text: "Hi")),
             .toolCallGroup(id: "tool-group-t1", toolCalls: [tool1, tool2]),
             .item(.agentMessage(id: "a1", text: "Middle")),
             .toolCallGroup(id: "tool-group-t3", toolCalls: [tool3])
         ])
+    }
 
-        let ungrouped = groupTimelineItems(items, groupToolCalls: false)
-        #expect(ungrouped == items.map { .item($0) })
+    @Test func groupTimelineItemsFiltersThoughtsWhenHidden() {
+        let tool1 = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .completed, outputText: nil)
+        let tool2 = ToolCallState(toolCallId: "t2", name: "edit", title: "Edit B", kind: "edit", status: .completed, outputText: nil)
+
+        let items: [TimelineItem] = [
+            .userMessage(id: "u1", text: "Hi"),
+            .agentThought(id: "th1", text: "Planning"),
+            .toolCall(tool1),
+            .agentThought(id: "th2", text: "Next step"),
+            .toolCall(tool2),
+            .agentMessage(id: "a1", text: "Done")
+        ]
+
+        let hiddenGrouped = groupTimelineItems(items, showThoughts: false)
+        #expect(hiddenGrouped == [
+            .item(.userMessage(id: "u1", text: "Hi")),
+            .toolCallGroup(id: "tool-group-t1", toolCalls: [tool1, tool2]),
+            .item(.agentMessage(id: "a1", text: "Done"))
+        ])
+
+        let shownGrouped = groupTimelineItems(items, showThoughts: true)
+        #expect(shownGrouped == [
+            .item(.userMessage(id: "u1", text: "Hi")),
+            .item(.agentThought(id: "th1", text: "Planning")),
+            .toolCallGroup(id: "tool-group-t1", toolCalls: [tool1]),
+            .item(.agentThought(id: "th2", text: "Next step")),
+            .toolCallGroup(id: "tool-group-t2", toolCalls: [tool2]),
+            .item(.agentMessage(id: "a1", text: "Done"))
+        ])
+    }
+
+    @Test @MainActor func showThoughtsAndShowFileDiffsDefaultToTrueAndPersist() {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let first = HypergravityStore(userDefaults: defaults)
+        #expect(first.showThoughts == true)
+        #expect(first.showFileDiffs == true)
+
+        first.showThoughts = false
+        first.showFileDiffs = false
+
+        let second = HypergravityStore(userDefaults: defaults)
+        #expect(second.showThoughts == false)
+        #expect(second.showFileDiffs == false)
+
+        second.showThoughts = true
+        second.showFileDiffs = true
+
+        let third = HypergravityStore(userDefaults: defaults)
+        #expect(third.showThoughts == true)
+        #expect(third.showFileDiffs == true)
     }
 
     @Test func thoughtSourceLanguageReturnsDetectedLanguageOnlyWhenItDiffersFromTarget() {

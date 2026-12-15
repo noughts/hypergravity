@@ -1033,23 +1033,6 @@
         }
       }
     },
-    "Collapse Tool Calls" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Collapse Tool Calls"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ツール呼び出しを折りたたむ"
-          }
-        }
-      }
-    },
     "Commands" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5275,6 +5258,23 @@
         }
       }
     },
+    "Show File Diffs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show File Diffs"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル変更のDiffを表示"
+          }
+        }
+      }
+    },
     "Show Original" : {
       "comment" : "Button that shows the untranslated thinking text",
       "extractionState" : "stale",
@@ -5306,6 +5306,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "セッションレールを表示"
+          }
+        }
+      }
+    },
+    "Show Thinking Log" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Thinking Log"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "思考ログを表示"
           }
         }
       }

@@ -79,9 +79,14 @@ final class HypergravityStore {
             }
         }
     }
-    var groupToolCalls: Bool {
+    var showThoughts: Bool {
         didSet {
-            userDefaults.set(groupToolCalls, forKey: "Hypergravity.groupToolCalls")
+            userDefaults.set(showThoughts, forKey: "Hypergravity.showThoughts")
+        }
+    }
+    var showFileDiffs: Bool {
+        didSet {
+            userDefaults.set(showFileDiffs, forKey: "Hypergravity.showFileDiffs")
         }
     }
     var showSessionRail: Bool {
@@ -306,11 +311,8 @@ final class HypergravityStore {
             userDefaults.stringArray(forKey: "Hypergravity.favoriteWorkspaces") ?? []
         )
         self.useWorktreeForNewSession = userDefaults.bool(forKey: "Hypergravity.useWorktreeForNewSession")
-        if let savedGroupToolCalls = userDefaults.object(forKey: "Hypergravity.groupToolCalls") as? Bool {
-            self.groupToolCalls = savedGroupToolCalls
-        } else {
-            self.groupToolCalls = true
-        }
+        self.showThoughts = (userDefaults.object(forKey: "Hypergravity.showThoughts") as? Bool) ?? true
+        self.showFileDiffs = (userDefaults.object(forKey: "Hypergravity.showFileDiffs") as? Bool) ?? true
         if let savedShowSessionRail = userDefaults.object(forKey: "Hypergravity.showSessionRail") as? Bool {
             self.showSessionRail = savedShowSessionRail
         } else {

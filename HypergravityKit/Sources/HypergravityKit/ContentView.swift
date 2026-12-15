@@ -276,7 +276,8 @@ struct ContentView: View {
                 } else {
                     TimelineScrollView(
                         session: session,
-                        groupToolCalls: store.groupToolCalls,
+                        showThoughts: store.showThoughts,
+                        showFileDiffs: store.showFileDiffs,
                         thoughtTranslationStrategy: store.thoughtTranslationStrategy
                     )
                     .id(session.sessionId)

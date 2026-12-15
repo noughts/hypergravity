@@ -10,6 +10,7 @@ struct TimelineItemView: View {
     let item: TimelineItem
     let thoughtTranslationStrategy: ThoughtTranslationStrategy
     var cwd: String? = nil
+    var showFileDiffs: Bool = true
 
     var body: some View {
         switch item {
@@ -23,7 +24,7 @@ struct TimelineItemView: View {
             if state.name == "update_steps" {
                 EmptyView()
             } else {
-                ToolCallCardView(toolCall: state, timestamp: timestamp, cwd: cwd)
+                ToolCallCardView(toolCall: state, timestamp: timestamp, cwd: cwd, showFileDiffs: showFileDiffs)
             }
         case .plan:
             EmptyView()
@@ -1201,12 +1202,19 @@ private final class ToolCallSummaryCache {
 struct ToolCallGroupView: View {
     let toolCalls: [ToolCallState]
     var cwd: String? = nil
+    var showFileDiffs: Bool = true
     @Environment(\.locale) private var locale
     @State private var isExpanded: Bool
 
-    init(toolCalls: [ToolCallState], cwd: String? = nil, initiallyExpanded: Bool = false) {
+    init(
+        toolCalls: [ToolCallState],
+        cwd: String? = nil,
+        initiallyExpanded: Bool = false,
+        showFileDiffs: Bool = true
+    ) {
         self.toolCalls = toolCalls
         self.cwd = cwd
+        self.showFileDiffs = showFileDiffs
         _isExpanded = State(initialValue: initiallyExpanded)
     }
 
@@ -1294,7 +1302,7 @@ struct ToolCallGroupView: View {
                     ForEach(toolCallGroupRows(toolCalls)) { row in
                         switch row {
                         case .toolCall(let toolCall):
-                            ToolCallCardView(toolCall: toolCall, timestamp: nil, cwd: cwd)
+                            ToolCallCardView(toolCall: toolCall, timestamp: nil, cwd: cwd, showFileDiffs: showFileDiffs)
                         case .thinking(_, let duration):
                             ToolCallGroupThinkingRow(duration: duration)
                         }
@@ -1305,9 +1313,11 @@ struct ToolCallGroupView: View {
                 if !thumbnails.isEmpty {
                     ToolCallThumbnailStripView(thumbnails: thumbnails)
                 }
-                let groupDiffs = diffs
-                if !groupDiffs.isEmpty {
-                    ToolCallDiffListView(diffs: groupDiffs, cwd: cwd)
+                if showFileDiffs {
+                    let groupDiffs = diffs
+                    if !groupDiffs.isEmpty {
+                        ToolCallDiffListView(diffs: groupDiffs, cwd: cwd)
+                    }
                 }
             }
         }
@@ -1338,6 +1348,7 @@ private struct ToolCallCardView: View {
     let toolCall: ToolCallState
     let timestamp: Date?
     var cwd: String? = nil
+    var showFileDiffs: Bool = true
     @State private var isExpanded = false
 
     private var thumbnails: [ToolCallThumbnail] {
@@ -1404,7 +1415,7 @@ private struct ToolCallCardView: View {
                     .padding(.top, 2)
             }
 
-            if !toolCall.diffs.isEmpty {
+            if showFileDiffs, !toolCall.diffs.isEmpty {
                 ToolCallDiffListView(diffs: toolCall.diffs, cwd: cwd)
                     .padding(.top, 2)
             }
