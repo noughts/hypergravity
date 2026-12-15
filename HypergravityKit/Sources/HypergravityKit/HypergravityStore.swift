@@ -372,7 +372,9 @@ final class HypergravityStore {
     }
 
     var canCreateWorktreeForSelectedWorkspace: Bool {
-        selectedWorkspaceGitInfo.isGitRepository
+        // ワークスペース切り替え直後の非同期 Git 検査中にオプションカードが一瞬縮んで
+        // ガタつくのを防ぐため、新しい検査が完了するまでは直前の判定を維持する。
+        selectedWorkspaceGitSnapshot?.info.isGitRepository ?? false
     }
 
     private var referenceConfigOptions: [ACPConfigOption] {
@@ -708,7 +710,6 @@ final class HypergravityStore {
         let didChangeWorkspace = normalized != selectedWorkspacePath
         selectedWorkspacePath = normalized
         if didChangeWorkspace {
-            selectedWorkspaceGitSnapshot = nil
             selectedWorktreeBaseRef = nil
             remotePrefetchTask?.cancel()
         }

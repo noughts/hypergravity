@@ -569,6 +569,49 @@ struct GitWorktreeTests {
         #expect(relaunchedStore.selectedWorktreeBaseRef == nil)
     }
 
+    @MainActor
+    @Test func switchingGitWorkspacesKeepsCanCreateWorktreeTrueWhileInspecting() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-worktree-switch-\(UUID().uuidString)", isDirectory: true)
+        let repoA = tempRoot.appendingPathComponent("repoA", isDirectory: true)
+        let repoB = tempRoot.appendingPathComponent("repoB", isDirectory: true)
+        let nonGitDir = tempRoot.appendingPathComponent("plain", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: nonGitDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        try runTestGit(["init"], in: repoA)
+        try runTestGit(["init"], in: repoB)
+
+        let suiteName = "HypergravityTests.switchWorktree.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        func waitUntil(_ condition: () -> Bool) async {
+            for _ in 0..<100 {
+                if condition() { return }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        store.selectWorkspaceDirectory(repoA.path)
+        await waitUntil { store.selectedWorkspaceGitInfo.isGitRepository }
+        #expect(store.canCreateWorktreeForSelectedWorkspace == true)
+
+        // Switching to another Git workspace should not drop canCreateWorktreeForSelectedWorkspace to false synchronously.
+        store.selectWorkspaceDirectory(repoB.path)
+        #expect(store.canCreateWorktreeForSelectedWorkspace == true)
+        await waitUntil { store.selectedWorkspaceGitInfo.isGitRepository }
+        #expect(store.canCreateWorktreeForSelectedWorkspace == true)
+
+        // Switching to a non-Git workspace eventually updates canCreateWorktreeForSelectedWorkspace to false.
+        store.selectWorkspaceDirectory(nonGitDir.path)
+        await waitUntil { !store.canCreateWorktreeForSelectedWorkspace }
+        #expect(store.canCreateWorktreeForSelectedWorkspace == false)
+    }
+
     @Test func createGitWorktreeSupportsExplicitRemoteAndLocalBaseBranches() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("hypergravity-worktree-base-\(UUID().uuidString)", isDirectory: true)
