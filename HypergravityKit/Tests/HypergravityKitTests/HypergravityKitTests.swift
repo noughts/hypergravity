@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import Observation
+import os
 import Testing
 import UniformTypeIdentifiers
 @testable import HypergravityKit
@@ -609,5 +611,112 @@ struct HypergravityKitTests {
         #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "thought_level", value: "xhigh"), to: current) == false)
         #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "thought_level", value: "high"), to: current) == true)
         #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "unknown", value: "x"), to: current) == false)
+    }
+
+    @Test @MainActor func sessionLoadBuffersReplayUpdatesUntilCommit() {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let loadingSummary = ACPSessionSummary(sessionId: "s-loading", cwd: "/tmp/repo", title: "Loading Session", updatedAt: nil)
+        store.loadedSessions["s-ready"] = SessionState(sessionId: "s-ready", cwd: "/tmp/other")
+        store.activeSessionId = loadingSummary.sessionId
+        store.beginSessionLoadState(for: loadingSummary, targetCwd: "/tmp/repo")
+
+        #expect(store.isLoadingSession == true)
+        #expect(store.activeSession?.title == "Loading Session")
+
+        let observedLoadingChanges = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking {
+            _ = store.loadedSessions[loadingSummary.sessionId]
+        } onChange: {
+            observedLoadingChanges.withLock { $0 += 1 }
+        }
+
+        func makeChecklist(id: String, fixStatus: String) -> ToolCallState {
+            ToolCallState(
+                toolCallId: id,
+                name: "update_steps",
+                title: "update_steps",
+                kind: "other",
+                status: .completed,
+                rawInput: .object([
+                    "steps": .array([
+                        .object(["title": .string("Inspect"), "status": .string("done")]),
+                        .object(["title": .string("Fix"), "status": .string(fixStatus)])
+                    ])
+                ]),
+                outputText: nil
+            )
+        }
+
+        store.handleEvents([
+            ACPEventEnvelope(sequence: 1, event: .sessionUpdate(sessionId: "s-loading", update: .userMessageChunk(.text("Please fix this")), receivedAt: nil)),
+            ACPEventEnvelope(sequence: 2, event: .sessionUpdate(sessionId: "s-loading", update: .toolCall(makeChecklist(id: "steps-1", fixStatus: "in_progress")), receivedAt: nil)),
+            ACPEventEnvelope(sequence: 3, event: .sessionUpdate(sessionId: "s-loading", update: .agentMessageChunk("Working on it. Should I continue?"), receivedAt: nil)),
+        ])
+
+        // リプレイ途中の中間状態は公開中の loadedSessions に露出せず、Observation も発火しない
+        #expect(observedLoadingChanges.withLock { $0 } == 0)
+        #expect(store.loadedSessions["s-loading"]?.timeline.isEmpty == true)
+        if let loadingSession = store.loadedSessions["s-loading"] {
+            #expect(pinnedChecklist(in: loadingSession.timeline, isRunning: loadingSession.isActivelyRunning) == nil)
+            #expect(replySuggestionSource(in: loadingSession.timeline, isRunning: loadingSession.isActivelyRunning) == nil)
+        }
+
+        // 既にロード済みの別セッションへのイベントは通常どおり即時反映される
+        store.handleEvents([
+            ACPEventEnvelope(sequence: 4, event: .sessionUpdate(sessionId: "s-ready", update: .agentMessageChunk("Live update"), receivedAt: Date()))
+        ])
+        #expect(store.loadedSessions["s-ready"]?.timeline.count == 1)
+
+        store.handleEvents([
+            ACPEventEnvelope(sequence: 5, event: .sessionUpdate(sessionId: "s-loading", update: .toolCall(makeChecklist(id: "steps-2", fixStatus: "done")), receivedAt: nil)),
+            ACPEventEnvelope(sequence: 6, event: .sessionUpdate(sessionId: "s-loading", update: .agentMessageChunk("All done."), receivedAt: nil)),
+        ])
+        #expect(store.loadedSessions["s-loading"]?.timeline.isEmpty == true)
+
+        // ロード完了時に最終状態が一括反映される
+        store.commitLoadedSession(
+            summarySessionId: "s-loading",
+            resolvedSessionId: "s-loading",
+            gitInfo: GitWorkspaceInspection(
+                isGitRepository: true,
+                repositoryRoot: "/tmp/repo",
+                mainRepositoryRoot: "/tmp/repo",
+                currentBranch: "main",
+                isLinkedWorktree: false
+            )
+        )
+
+        #expect(store.isLoadingSession == false)
+        let committed = store.loadedSessions["s-loading"]
+        #expect(committed?.gitBranch == "main")
+        #expect(committed?.timeline.isEmpty == false)
+        if let committed {
+            #expect(pinnedChecklist(in: committed.timeline, isRunning: committed.isActivelyRunning) == nil)
+            #expect(replySuggestionSource(in: committed.timeline, isRunning: committed.isActivelyRunning)?.agentMessage.contains("All done.") == true)
+        }
+    }
+
+    @Test @MainActor func archivingLoadingSessionDropsBufferedStateOnCommit() async {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let summary = ACPSessionSummary(sessionId: "s-archive-loading", cwd: "/tmp/repo", title: "Archive Me", updatedAt: nil)
+        store.activeSessionId = summary.sessionId
+        store.beginSessionLoadState(for: summary, targetCwd: "/tmp/repo")
+        store.handleEvents([
+            ACPEventEnvelope(sequence: 1, event: .sessionUpdate(sessionId: summary.sessionId, update: .userMessageChunk(.text("Hello")), receivedAt: nil))
+        ])
+
+        await store.archiveSession(summary)
+        store.commitLoadedSession(summarySessionId: summary.sessionId, resolvedSessionId: summary.sessionId)
+
+        #expect(store.isLoadingSession == false)
+        #expect(store.loadedSessions[summary.sessionId] == nil)
     }
 }
