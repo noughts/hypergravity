@@ -453,7 +453,7 @@ private enum InlineCodeStyle {
 
 /// `NSCache` 上で値型のキーと値を扱うための軽量ラッパー。
 @MainActor
-private final class ValueCache<Key: Hashable, Value> {
+final class ValueCache<Key: Hashable, Value> {
     private final class KeyBox: NSObject {
         let key: Key
         private let cachedHash: Int
@@ -1218,6 +1218,10 @@ struct ToolCallGroupView: View {
         toolCallGroupThumbnails(for: toolCalls, cwd: cwd)
     }
 
+    private var diffs: [ACPFileDiff] {
+        toolCallGroupDiffs(for: toolCalls)
+    }
+
     private var hasActiveTool: Bool {
         toolCalls.contains { $0.status.isActive }
     }
@@ -1298,8 +1302,14 @@ struct ToolCallGroupView: View {
                     }
                 }
                 .padding(.leading, 8)
-            } else if !thumbnails.isEmpty {
-                ToolCallThumbnailStripView(thumbnails: thumbnails)
+            } else {
+                if !thumbnails.isEmpty {
+                    ToolCallThumbnailStripView(thumbnails: thumbnails)
+                }
+                let groupDiffs = diffs
+                if !groupDiffs.isEmpty {
+                    ToolCallDiffListView(diffs: groupDiffs, cwd: cwd)
+                }
             }
         }
     }
@@ -1392,6 +1402,11 @@ private struct ToolCallCardView: View {
 
             if !thumbnails.isEmpty {
                 ToolCallThumbnailStripView(thumbnails: thumbnails)
+                    .padding(.top, 2)
+            }
+
+            if !toolCall.diffs.isEmpty {
+                ToolCallDiffListView(diffs: toolCall.diffs, cwd: cwd)
                     .padding(.top, 2)
             }
 
