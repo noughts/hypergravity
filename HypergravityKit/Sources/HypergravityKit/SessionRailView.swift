@@ -1553,11 +1553,16 @@ struct FileChangeDiffPopoverView: View {
             emptyMessage("Binary file preview is not available")
         case .lines(let lines, let isTruncated):
             let digits = maxLineNumberDigits(in: lines)
+            let language = syntaxLanguage(forPath: file.path)
             VStack(alignment: .leading, spacing: 0) {
                 ScrollView([.horizontal, .vertical]) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(lines) { line in
-                            FileDiffLineRow(line: line, lineNumberDigits: digits)
+                            FileDiffLineRow(
+                                line: line,
+                                lineNumberDigits: digits,
+                                language: language
+                            )
                         }
                     }
                     .frame(minWidth: Self.popoverWidth, alignment: .leading)
@@ -1595,6 +1600,7 @@ struct FileChangeDiffPopoverView: View {
 private struct FileDiffLineRow: View {
     let line: FileDiffLine
     let lineNumberDigits: Int
+    let language: SyntaxLanguage?
 
     var body: some View {
         Group {
@@ -1620,8 +1626,13 @@ private struct FileDiffLineRow: View {
                         .foregroundStyle(prefixColor)
                         .padding(.trailing, 4)
 
-                    Text(line.text.isEmpty ? " " : line.text)
-                        .foregroundStyle(.primary)
+                    if let language, !line.text.isEmpty {
+                        Text(cachedHighlightedCodeLine(line.text, language: language))
+                            .foregroundStyle(.primary)
+                    } else {
+                        Text(line.text.isEmpty ? " " : line.text)
+                            .foregroundStyle(.primary)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 1)
