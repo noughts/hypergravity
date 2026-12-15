@@ -49,12 +49,18 @@ nonisolated struct PullRequestReviewSummary: Equatable, Sendable {
     let authorLogin: String
 }
 
+nonisolated enum PullRequestMergeableState: Equatable, Sendable {
+    case mergeable
+    case conflicting
+    case unknown
+}
+
 nonisolated struct GitHubPullRequest: Equatable, Sendable {
     let number: Int
     let title: String
     let url: URL
     let status: PullRequestStatus
-    let hasMergeConflict: Bool
+    let mergeableState: PullRequestMergeableState
     let headRefName: String
     let headRefOid: String?
     let checks: PullRequestChecksSummary?
@@ -67,7 +73,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         title: String,
         url: URL,
         status: PullRequestStatus,
-        hasMergeConflict: Bool = false,
+        mergeableState: PullRequestMergeableState = .unknown,
         headRefName: String,
         headRefOid: String? = nil,
         checks: PullRequestChecksSummary? = nil,
@@ -79,13 +85,17 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         self.title = title
         self.url = url
         self.status = status
-        self.hasMergeConflict = hasMergeConflict
+        self.mergeableState = mergeableState
         self.headRefName = headRefName
         self.headRefOid = headRefOid
         self.checks = checks
         self.reviews = reviews
         self.unresolvedReviewCommentIds = unresolvedReviewCommentIds
         self.unaddressedIssueCommentIds = unaddressedIssueCommentIds
+    }
+
+    var hasMergeConflict: Bool {
+        mergeableState == .conflicting
     }
 
     var hasPendingChecks: Bool {
@@ -163,14 +173,21 @@ nonisolated func resolvePullRequestStatus(
     }
 }
 
-nonisolated func resolvePullRequestHasMergeConflict(
+nonisolated func resolvePullRequestMergeableState(
     status: PullRequestStatus,
     mergeable: String?
-) -> Bool {
+) -> PullRequestMergeableState {
     guard isOpenPullRequestStatus(status) else {
-        return false
+        return .unknown
     }
-    return mergeable?.uppercased() == "CONFLICTING"
+    switch mergeable?.uppercased() {
+    case "MERGEABLE":
+        return .mergeable
+    case "CONFLICTING":
+        return .conflicting
+    default:
+        return .unknown
+    }
 }
 
 private nonisolated struct GraphQLPullRequestResponse: Decodable {
@@ -436,7 +453,7 @@ private nonisolated func selectRepresentativePullRequest(
         title: selected.node.title,
         url: selected.url,
         status: selected.status,
-        hasMergeConflict: resolvePullRequestHasMergeConflict(
+        mergeableState: resolvePullRequestMergeableState(
             status: selected.status,
             mergeable: selected.node.mergeable
         ),

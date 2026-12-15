@@ -55,15 +55,17 @@ struct GitHubPullRequestTests {
         )
     }
 
-    @Test func resolveMergeConflictState() {
-        #expect(resolvePullRequestHasMergeConflict(status: .open, mergeable: "CONFLICTING"))
-        #expect(resolvePullRequestHasMergeConflict(status: .draft, mergeable: "CONFLICTING"))
-        #expect(resolvePullRequestHasMergeConflict(status: .inMergeQueue(position: 1), mergeable: "conflicting"))
-        #expect(!resolvePullRequestHasMergeConflict(status: .open, mergeable: "MERGEABLE"))
-        #expect(!resolvePullRequestHasMergeConflict(status: .open, mergeable: "UNKNOWN"))
-        #expect(!resolvePullRequestHasMergeConflict(status: .open, mergeable: nil))
-        #expect(!resolvePullRequestHasMergeConflict(status: .merged, mergeable: "CONFLICTING"))
-        #expect(!resolvePullRequestHasMergeConflict(status: .closed, mergeable: "CONFLICTING"))
+    @Test func resolveMergeableState() {
+        #expect(resolvePullRequestMergeableState(status: .open, mergeable: "CONFLICTING") == .conflicting)
+        #expect(resolvePullRequestMergeableState(status: .draft, mergeable: "CONFLICTING") == .conflicting)
+        #expect(resolvePullRequestMergeableState(status: .inMergeQueue(position: 1), mergeable: "conflicting") == .conflicting)
+        #expect(resolvePullRequestMergeableState(status: .open, mergeable: "MERGEABLE") == .mergeable)
+        #expect(resolvePullRequestMergeableState(status: .open, mergeable: "mergeable") == .mergeable)
+        #expect(resolvePullRequestMergeableState(status: .open, mergeable: "UNKNOWN") == .unknown)
+        #expect(resolvePullRequestMergeableState(status: .open, mergeable: nil) == .unknown)
+        #expect(resolvePullRequestMergeableState(status: .merged, mergeable: "CONFLICTING") == .unknown)
+        #expect(resolvePullRequestMergeableState(status: .closed, mergeable: "CONFLICTING") == .unknown)
+        #expect(resolvePullRequestMergeableState(status: .merged, mergeable: "MERGEABLE") == .unknown)
     }
 
     @Test func parseGraphQLResponseParsesMergeConflict() throws {

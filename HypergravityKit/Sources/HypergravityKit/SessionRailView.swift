@@ -2668,7 +2668,7 @@ private func backgroundTaskKindBadge(
                 title: "Add live PR status section",
                 url: URL(string: "https://github.com/noughts/hypergravity/pull/60")!,
                 status: .open,
-                hasMergeConflict: true,
+                mergeableState: .conflicting,
                 headRefName: "hypergravity/open",
                 checks: PullRequestChecksSummary(passed: 24, failed: 2, pending: 10, skipped: 1)
             ),
