@@ -801,6 +801,23 @@
         }
       }
     },
+    "Binary file preview is not available" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Binary file preview is not available"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バイナリファイルはプレビューできません"
+          }
+        }
+      }
+    },
     "Cache hit" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3659,6 +3676,23 @@
         }
       }
     },
+    "No diff available" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No diff available"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分がありません"
+          }
+        }
+      }
+    },
     "No file changes yet" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5227,6 +5261,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "翻訳を表示"
+          }
+        }
+      }
+    },
+    "Showing first %lld lines" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Showing first %lld lines"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先頭 %lld 行を表示しています"
           }
         }
       }
