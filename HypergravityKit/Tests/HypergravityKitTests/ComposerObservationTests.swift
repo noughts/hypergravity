@@ -414,28 +414,29 @@ struct ComposerObservationTests {
             window.contentView = nil
         }
 
-        try await Task.sleep(for: .milliseconds(150))
-
-        let composerTextView = try #require(findEditableTextView(in: hostingView))
+        let composerTextView = try #require(await waitForValue(timeout: .milliseconds(500)) {
+            window.layoutIfNeeded()
+            return findEditableTextView(in: hostingView)
+        })
         _ = window.makeFirstResponder(composerTextView)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(20))
 
         composerTextView.insertText("どうかな？これはテストです。", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(20))
 
         composerTextView.setMarkedText(
             "はやくさいげんするといいけど",
             selectedRange: NSRange(location: 14, length: 0),
             replacementRange: NSRange(location: NSNotFound, length: 0)
         )
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(20))
 
         #expect(composerTextView.hasMarkedText())
         #expect(composerTextView.selectedRange() == NSRange(location: 28, length: 0))
 
         // タイムライン側の NSTextView がストリーミングで更新された状況を再現
         siblingTextView.textStorage?.setAttributedString(NSAttributedString(string: "エージェント応答チャンク1234567890"))
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(40))
 
         #expect(composerTextView.hasMarkedText(), "Sibling NSTextView update committed composer marked text")
         #expect(composerTextView.markedRange() == NSRange(location: 14, length: 14))
@@ -443,7 +444,7 @@ struct ComposerObservationTests {
 
         // タイムライン側の NSTextView が空になって選択位置が 0 になっても、コンポーザーの変換・キャレットは壊れない
         siblingTextView.textStorage?.setAttributedString(NSAttributedString(string: ""))
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(40))
 
         #expect(composerTextView.hasMarkedText(), "Empty sibling NSTextView update committed composer marked text")
         #expect(composerTextView.markedRange() == NSRange(location: 14, length: 14))

@@ -232,12 +232,14 @@ struct TimelineScrollTests {
         window.contentView = hostingView
         window.layoutIfNeeded()
 
-        try await Task.sleep(for: .milliseconds(250))
-
-        let scrollView = try #require(findAllScrollViews(in: hostingView).first)
+        let scrollView = try #require(await waitForValue { findAllScrollViews(in: hostingView).first })
+        await waitUntil {
+            window.layoutIfNeeded()
+            return TimelineScrollMetrics.from(scrollView).isAtBottom() && scrollView.contentView.bounds.minY > 0
+        }
         let initialBottomY = scrollView.contentView.bounds.minY
 
-        func appendAgentMessage(id: String, text: String) async throws {
+        func appendAgentMessage(id: String, text: String, waitForFollowFrom previousY: CGFloat? = nil) async throws {
             currentSession = SessionState(
                 sessionId: currentSession.sessionId,
                 cwd: currentSession.cwd,
@@ -249,11 +251,19 @@ struct TimelineScrollTests {
                 session: currentSession,
                 thoughtTranslationStrategy: .highFidelity
             )
-            try await Task.sleep(for: .milliseconds(250))
+            window.layoutIfNeeded()
+            if let previousY {
+                await waitUntil {
+                    window.layoutIfNeeded()
+                    return scrollView.contentView.bounds.minY > previousY
+                }
+            } else {
+                try await Task.sleep(for: .milliseconds(60))
+            }
         }
 
         // 1. 最下部にいる状態で新着エージェントメッセージが届くと、自動で最下部に追従する
-        try await appendAgentMessage(id: "a-follow-1", text: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5")
+        try await appendAgentMessage(id: "a-follow-1", text: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5", waitForFollowFrom: initialBottomY)
 
         let bottomAfterFollow = scrollView.contentView.bounds.minY
         #expect(bottomAfterFollow > initialBottomY)
@@ -261,7 +271,7 @@ struct TimelineScrollTests {
         // 2. ユーザーが上にスクロールして最下部から離れる
         let targetUpY = max(0, bottomAfterFollow - 280)
         await simulateLiveScroll(scrollView, toY: targetUpY)
-        try await Task.sleep(for: .milliseconds(200))
+        await waitUntil { scrollView.contentView.bounds.minY < bottomAfterFollow - 50 }
 
         let scrolledUpMinY = scrollView.contentView.bounds.minY
         #expect(scrolledUpMinY < bottomAfterFollow - 50)
@@ -275,10 +285,10 @@ struct TimelineScrollTests {
 
         // 4. ユーザーが最下部まで戻すと、次の新着メッセージで再び自動追従する
         await simulateLiveScrollToBottom(scrollView)
-        try await Task.sleep(for: .milliseconds(200))
+        await waitUntil { TimelineScrollMetrics.from(scrollView).isAtBottom() }
 
         let bottomAfterManualReturn = scrollView.contentView.bounds.minY
-        try await appendAgentMessage(id: "a-resumed-1", text: "Resumed 1\nResumed 2\nResumed 3\nResumed 4")
+        try await appendAgentMessage(id: "a-resumed-1", text: "Resumed 1\nResumed 2\nResumed 3\nResumed 4", waitForFollowFrom: bottomAfterManualReturn)
 
         #expect(scrollView.contentView.bounds.minY > bottomAfterManualReturn)
 
@@ -315,28 +325,37 @@ struct TimelineScrollTests {
         window.contentView = hostingView
         window.layoutIfNeeded()
 
-        try await Task.sleep(for: .milliseconds(350))
-
-        let scrollViews = findAllScrollViews(in: hostingView).filter { !($0.documentView is NSTableView) }
-        let scrollView = try #require(scrollViews.max(by: { $0.frame.width < $1.frame.width }))
+        let scrollView = try #require(await waitForValue { () -> NSScrollView? in
+            window.layoutIfNeeded()
+            let scrollViews = findAllScrollViews(in: hostingView).filter { !($0.documentView is NSTableView) }
+            guard let sv = scrollViews.max(by: { $0.frame.width < $1.frame.width }),
+                  (sv.documentView?.frame.height ?? 0) > sv.contentView.bounds.height else {
+                return nil
+            }
+            return sv
+        })
         // NavigationSplitView のオフスクリーン初期レイアウトで defaultScrollAnchor が反映されるのを促す
+        await waitUntil(timeout: .milliseconds(150)) {
+            window.layoutIfNeeded()
+            return scrollView.contentView.bounds.minY > 0
+        }
         if scrollView.contentView.bounds.minY <= 0 {
             window.displayIfNeeded()
             scrollView.contentView.scroll(to: NSPoint(x: 0, y: maxScrollY(for: scrollView)))
             scrollView.reflectScrolledClipView(scrollView.contentView)
-            try await Task.sleep(for: .milliseconds(150))
+            await waitUntil { TimelineScrollMetrics.from(scrollView).isAtBottom() }
         }
         let initialBottomY = scrollView.contentView.bounds.minY
 
         // 1. ユーザーが上にスクロールして最下部から離れる
         let targetUpY = max(0, initialBottomY - 280)
         await simulateLiveScroll(scrollView, toY: targetUpY)
-        try await Task.sleep(for: .milliseconds(200))
+        await waitUntil { scrollView.contentView.bounds.minY < initialBottomY - 50 }
 
         let scrolledUpMinY = scrollView.contentView.bounds.minY
         #expect(scrolledUpMinY < initialBottomY - 50)
 
-        func updateTimeline(_ timeline: [TimelineItem], waitMilliseconds: Int = 250) async throws {
+        func updateTimeline(_ timeline: [TimelineItem], waitMilliseconds: Int = 60, waitForFollowFrom previousY: CGFloat? = nil) async throws {
             currentSession = SessionState(
                 sessionId: currentSession.sessionId,
                 cwd: currentSession.cwd,
@@ -345,7 +364,15 @@ struct TimelineScrollTests {
                 isRunning: true
             )
             hostingView.rootView = makeNavigationSplitViewRoot(session: currentSession)
-            try await Task.sleep(for: .milliseconds(waitMilliseconds))
+            window.layoutIfNeeded()
+            if let previousY {
+                await waitUntil {
+                    window.layoutIfNeeded()
+                    return scrollView.contentView.bounds.minY > previousY
+                }
+            } else {
+                try await Task.sleep(for: .milliseconds(waitMilliseconds))
+            }
         }
 
         // 2. 新着エージェントメッセージが追加されても強制スクロールしない
@@ -361,7 +388,7 @@ struct TimelineScrollTests {
             streamingText += "\nChunk \(chunk) with additional streamed lines\nMore text \(chunk)"
             var updatedTimeline = currentSession.timeline
             updatedTimeline[updatedTimeline.count - 1] = .agentMessage(id: "a-stream", text: streamingText)
-            try await updateTimeline(updatedTimeline, waitMilliseconds: 100)
+            try await updateTimeline(updatedTimeline, waitMilliseconds: 30)
         }
 
         let metricsAfterStreaming = TimelineScrollMetrics.from(scrollView)
@@ -370,11 +397,12 @@ struct TimelineScrollTests {
 
         // 4. 最下部まで手動スクロールして戻ると、再び自動追従する
         await simulateLiveScrollToBottom(scrollView)
-        try await Task.sleep(for: .milliseconds(200))
+        await waitUntil { TimelineScrollMetrics.from(scrollView).isAtBottom() }
 
         let bottomAfterReturn = scrollView.contentView.bounds.minY
         try await updateTimeline(
-            currentSession.timeline + [.agentMessage(id: "a-resumed", text: "Resumed 1\nResumed 2\nResumed 3\nResumed 4")]
+            currentSession.timeline + [.agentMessage(id: "a-resumed", text: "Resumed 1\nResumed 2\nResumed 3\nResumed 4")],
+            waitForFollowFrom: bottomAfterReturn
         )
 
         #expect(scrollView.contentView.bounds.minY > bottomAfterReturn)
@@ -444,12 +472,17 @@ struct TimelineScrollTests {
         window.layoutIfNeeded()
         window.displayIfNeeded()
 
-        try await Task.sleep(for: .milliseconds(450))
-        window.layoutIfNeeded()
-        window.displayIfNeeded()
-
-        let scrollViews = findAllScrollViews(in: hostingView).filter { !($0.documentView is NSTableView) }
-        let scrollView = try #require(scrollViews.max(by: { $0.frame.width < $1.frame.width }))
+        let scrollView = try #require(await waitForValue { () -> NSScrollView? in
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            let scrollViews = findAllScrollViews(in: hostingView).filter { !($0.documentView is NSTableView) }
+            guard let sv = scrollViews.max(by: { $0.frame.width < $1.frame.width }),
+                  TimelineScrollMetrics.from(sv).isAtBottom(),
+                  sv.documentView?.subviews.contains(where: { !$0.subviews.isEmpty }) == true else {
+                return nil
+            }
+            return sv
+        })
         let visibleRect = scrollView.contentView.bounds
         let metrics = TimelineScrollMetrics.from(scrollView)
         let renderedViews = scrollView.documentView?.subviews.flatMap(\.subviews) ?? []
@@ -533,9 +566,12 @@ struct TimelineScrollTests {
         hostingView.frame = NSRect(x: 0, y: 0, width: 520, height: 320)
         window.contentView = hostingView
         window.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(250))
 
-        let scrollView = try #require(findAllScrollViews(in: hostingView).first)
+        let scrollView = try #require(await waitForValue { findAllScrollViews(in: hostingView).first })
+        await waitUntil {
+            window.layoutIfNeeded()
+            return TimelineScrollMetrics.from(scrollView).isAtBottom() && scrollView.contentView.bounds.minY > 0
+        }
         let heightBeforeStreaming = scrollView.documentView?.frame.height ?? 0
         let bottomBeforeStreaming = scrollView.contentView.bounds.minY
         let metricsBeforeStreaming = TimelineScrollMetrics.from(scrollView)
@@ -554,7 +590,8 @@ struct TimelineScrollTests {
             session: currentSession,
             thoughtTranslationStrategy: .highFidelity
         )
-        try await Task.sleep(for: .milliseconds(250))
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(60))
 
         let heightDuringStreaming = scrollView.documentView?.frame.height ?? 0
         #expect(abs(heightDuringStreaming - heightBeforeStreaming) < 2)
@@ -574,7 +611,11 @@ struct TimelineScrollTests {
         )
         window.layoutIfNeeded()
         window.displayIfNeeded()
-        try await Task.sleep(for: .milliseconds(350))
+        await waitUntil {
+            window.layoutIfNeeded()
+            let h = scrollView.documentView?.frame.height ?? 0
+            return h > heightBeforeStreaming + 50 && scrollView.contentView.bounds.minY > bottomBeforeStreaming + 50
+        }
 
         let heightAfterCompletion = scrollView.documentView?.frame.height ?? 0
         #expect(heightAfterCompletion > heightBeforeStreaming + 50)
@@ -841,10 +882,10 @@ private func simulateLiveScroll(_ scrollView: NSScrollView, targetY: () -> CGFlo
         if abs(remaining) <= 4 {
             break
         }
-        let step = remaining.sign == .minus ? max(remaining, -120) : min(remaining, 120)
+        let step = remaining.sign == .minus ? max(remaining, -240) : min(remaining, 240)
         sendScrollWheelEvent(to: scrollView, delta: step, phase: .began)
-        try? await Task.sleep(for: .milliseconds(16))
+        try? await Task.sleep(for: .milliseconds(5))
         sendScrollWheelEvent(to: scrollView, delta: 0, phase: .ended)
-        try? await Task.sleep(for: .milliseconds(16))
+        try? await Task.sleep(for: .milliseconds(5))
     }
 }
