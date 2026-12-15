@@ -168,6 +168,61 @@ struct SyntaxHighlighterTests {
         #expect(second == expected)
     }
 
+    @Test func detectsLanguageFromCodeFenceInfoString() {
+        #expect(syntaxLanguage(forCodeFence: "swift") == .swift)
+        #expect(syntaxLanguage(forCodeFence: "  Swift title=\"App.swift\"  ") == .swift)
+        #expect(syntaxLanguage(forCodeFence: "typescript") == .typescript)
+        #expect(syntaxLanguage(forCodeFence: "javascript") == .typescript)
+        #expect(syntaxLanguage(forCodeFence: "python") == .python)
+        #expect(syntaxLanguage(forCodeFence: "rust") == .rust)
+        #expect(syntaxLanguage(forCodeFence: "golang") == .go)
+        #expect(syntaxLanguage(forCodeFence: "c++") == .cFamily)
+        #expect(syntaxLanguage(forCodeFence: "kotlin") == .cFamily)
+        #expect(syntaxLanguage(forCodeFence: "bash") == .shell)
+        #expect(syntaxLanguage(forCodeFence: "zsh") == .shell)
+        #expect(syntaxLanguage(forCodeFence: "postgresql") == .sql)
+        #expect(syntaxLanguage(forCodeFence: "json") == .json)
+        #expect(syntaxLanguage(forCodeFence: "yaml") == .yaml)
+        #expect(syntaxLanguage(forCodeFence: "markdown") == .markdown)
+        #expect(syntaxLanguage(forCodeFence: "") == nil)
+        #expect(syntaxLanguage(forCodeFence: "plaintext") == nil)
+    }
+
+    @Test func highlightCodeBlockPreservesMultilineTextBlankLinesAndSetsNoFontAttribute() {
+        let code = """
+        #Preview("深大寺") {
+
+            let count = 1 // 件数
+        }
+        """
+        let attributed = highlightCodeBlock(code, language: .swift)
+
+        #expect(String(attributed.characters) == code)
+        var coloredRunCount = 0
+        for run in attributed.runs {
+            #expect(run.font == nil)
+            if run.foregroundColor != nil {
+                coloredRunCount += 1
+            }
+        }
+        #expect(coloredRunCount >= 5)
+    }
+
+    @Test func highlightCodeBlockEmptyReturnsEmptyString() {
+        let attributed = highlightCodeBlock("", language: .swift)
+        #expect(String(attributed.characters).isEmpty)
+    }
+
+    @Test @MainActor func cachedHighlightedCodeBlockMatchesUncachedResult() {
+        let code = "let x = 1\nreturn x"
+        let first = cachedHighlightedCodeBlock(code, language: .swift)
+        let second = cachedHighlightedCodeBlock(code, language: .swift)
+        let expected = highlightCodeBlock(code, language: .swift)
+
+        #expect(first == expected)
+        #expect(second == expected)
+    }
+
     private func assertYamlTokens(
         _ cases: [(String, [(SyntaxTokenKind, String)])],
         sourceLocation: SourceLocation = #_sourceLocation
