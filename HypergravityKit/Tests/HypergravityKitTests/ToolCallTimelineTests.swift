@@ -120,6 +120,51 @@ struct ToolCallTimelineTests {
         ])
     }
 
+    @Test func groupTimelineItemsHidesOnlyTrailingStreamingAgentMessage() {
+        let tool = ToolCallState(toolCallId: "t1", name: "read", title: "Read A", kind: "read", status: .inProgress, outputText: nil)
+
+        // 末尾が agentMessage かつ実行中のときはその 1 件だけ非表示になる
+        let streamingItems: [TimelineItem] = [
+            .userMessage(id: "u1", text: "Hi"),
+            .agentThought(id: "th1", text: "Thinking"),
+            .agentMessage(id: "a1", text: "Partial response")
+        ]
+        #expect(
+            groupTimelineItems(streamingItems, showThoughts: true, hideStreamingTrailingAgentMessage: true) == [
+                .item(.userMessage(id: "u1", text: "Hi")),
+                .item(.agentThought(id: "th1", text: "Thinking"))
+            ]
+        )
+        // 完了時（hideStreamingTrailingAgentMessage == false）はそのまま表示される
+        #expect(
+            groupTimelineItems(streamingItems, showThoughts: true, hideStreamingTrailingAgentMessage: false) == [
+                .item(.userMessage(id: "u1", text: "Hi")),
+                .item(.agentThought(id: "th1", text: "Thinking")),
+                .item(.agentMessage(id: "a1", text: "Partial response"))
+            ]
+        )
+
+        // 直後に toolCall や agentThought が届いたら、直前の agentMessage も末尾も両方表示される
+        let withTool: [TimelineItem] = streamingItems + [.toolCall(tool)]
+        #expect(
+            groupTimelineItems(withTool, showThoughts: true, hideStreamingTrailingAgentMessage: true) == [
+                .item(.userMessage(id: "u1", text: "Hi")),
+                .item(.agentThought(id: "th1", text: "Thinking")),
+                .item(.agentMessage(id: "a1", text: "Partial response")),
+                .toolCallGroup(id: "tool-group-t1", toolCalls: [tool])
+            ]
+        )
+
+        // showThoughts == false でもフィルタ前の末尾（agentThought）で判定するため、確定済み agentMessage は隠れない
+        let withHiddenTrailingThought: [TimelineItem] = streamingItems + [.agentThought(id: "th2", text: "Next")]
+        #expect(
+            groupTimelineItems(withHiddenTrailingThought, showThoughts: false, hideStreamingTrailingAgentMessage: true) == [
+                .item(.userMessage(id: "u1", text: "Hi")),
+                .item(.agentMessage(id: "a1", text: "Partial response"))
+            ]
+        )
+    }
+
     @Test @MainActor func showThoughtsAndShowFileDiffsDefaultToTrueAndPersist() {
         let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

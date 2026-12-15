@@ -114,15 +114,47 @@ nonisolated struct TimelineScrollState: Equatable, Sendable {
     }
 }
 
+nonisolated struct VisibleTimelineTail: Equatable, Sendable {
+    let lastItemID: String
+    let isUserMessage: Bool
+}
+
+nonisolated func visibleTimelineTail(for entries: [TimelineDisplayEntry]) -> VisibleTimelineTail? {
+    guard let last = entries.last else { return nil }
+    let (lastItemID, isUserMessage): (String, Bool) = switch last {
+    case .item(.userMessage(let id, _, _, _)):
+        (id, true)
+    case .item(let item):
+        (item.id, false)
+    case .toolCallGroup(let groupID, let toolCalls):
+        (toolCalls.last?.toolCallId ?? groupID, false)
+    }
+    return VisibleTimelineTail(
+        lastItemID: lastItemID,
+        isUserMessage: isUserMessage
+    )
+}
+
 struct TimelineScrollView: View {
     /// UI 再描画を伴わないスクロール追跡状態（`body` の再評価トリガーから分離する）
     private final class ScrollTracker {
         var state: TimelineScrollState
         var isUserScrolling = false
+        var lastShowThoughts: Bool
         var followScrollTask: Task<Void, Never>?
+        var pendingAnimationDuration: Double?
+        var pendingForce = false
 
-        init(state: TimelineScrollState) {
+        init(state: TimelineScrollState, showThoughts: Bool) {
             self.state = state
+            self.lastShowThoughts = showThoughts
+        }
+
+        func cancelPendingFollowScroll() {
+            followScrollTask?.cancel()
+            followScrollTask = nil
+            pendingAnimationDuration = nil
+            pendingForce = false
         }
     }
 
@@ -145,7 +177,7 @@ struct TimelineScrollView: View {
         self.showThoughts = showThoughts
         self.showFileDiffs = showFileDiffs
         self.thoughtTranslationStrategy = thoughtTranslationStrategy
-        _tracker = State(initialValue: ScrollTracker(state: initialScrollState))
+        _tracker = State(initialValue: ScrollTracker(state: initialScrollState, showThoughts: showThoughts))
         _hasUnreadMessages = State(initialValue: initialScrollState.hasUnreadMessages)
     }
 
@@ -156,21 +188,41 @@ struct TimelineScrollView: View {
         }
     }
 
-    private func scheduleFollowScrollToBottom(using proxy: ScrollViewProxy) {
+    private func scheduleFollowScrollToBottom(
+        using proxy: ScrollViewProxy,
+        animationDuration: Double? = nil,
+        force: Bool = false
+    ) {
+        if let animationDuration {
+            tracker.pendingAnimationDuration = max(tracker.pendingAnimationDuration ?? 0, animationDuration)
+        }
+        tracker.pendingForce = tracker.pendingForce || force
         guard tracker.followScrollTask == nil else { return }
         tracker.followScrollTask = Task {
             await Task.yield()
+            let duration = tracker.pendingAnimationDuration
+            let shouldForce = tracker.pendingForce
             tracker.followScrollTask = nil
-            guard !Task.isCancelled, tracker.state.isPinnedToBottom, !tracker.isUserScrolling else { return }
-            proxy.scrollTo("bottom-anchor", anchor: .bottom)
+            tracker.pendingAnimationDuration = nil
+            tracker.pendingForce = false
+            guard !Task.isCancelled, tracker.state.isPinnedToBottom, (shouldForce || !tracker.isUserScrolling) else { return }
+            if let duration {
+                withAnimation(.easeOut(duration: duration)) {
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo("bottom-anchor", anchor: .bottom)
+            }
         }
     }
 
     var body: some View {
         let entries = groupTimelineItems(
             session.timeline,
-            showThoughts: showThoughts
+            showThoughts: showThoughts,
+            hideStreamingTrailingAgentMessage: session.isActivelyRunning
         )
+        let visibleTail = visibleTimelineTail(for: entries)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -283,42 +335,37 @@ struct TimelineScrollView: View {
                       !session.timeline.isEmpty else { return }
                 proxy.scrollTo("bottom-anchor", anchor: .bottom)
             }
-            .onChange(of: session.timeline.last) { _, newLast in
-                guard let newLast else { return }
-                let isUserMessage: Bool
-                if case .userMessage = newLast {
-                    isUserMessage = true
-                } else {
-                    isUserMessage = false
+            .onChange(of: visibleTail) { _, newTail in
+                guard let newTail else { return }
+                if tracker.lastShowThoughts != showThoughts {
+                    tracker.lastShowThoughts = showThoughts
+                    return
                 }
-                let result = tracker.state.receivingTimelineUpdate(isUserMessage: isUserMessage)
+                let result = tracker.state.receivingTimelineUpdate(isUserMessage: newTail.isUserMessage)
                 updateScrollState(result.state)
-                if result.shouldScrollToBottom && (isUserMessage || !tracker.isUserScrolling) {
-                    tracker.followScrollTask?.cancel()
-                    tracker.followScrollTask = nil
-                    if isUserMessage {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo("bottom-anchor", anchor: .bottom)
-                        }
-                    } else {
-                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
-                    }
+                if result.shouldScrollToBottom && (newTail.isUserMessage || !tracker.isUserScrolling) {
+                    scheduleFollowScrollToBottom(
+                        using: proxy,
+                        animationDuration: newTail.isUserMessage ? 0.2 : 0.15,
+                        force: newTail.isUserMessage
+                    )
                 }
             }
+            .onChange(of: showThoughts) { _, newValue in
+                tracker.lastShowThoughts = newValue
+            }
             .onChange(of: session.isActivelyRunning) { _, isActivelyRunning in
-                if isActivelyRunning && tracker.state.isPinnedToBottom {
-                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                if isActivelyRunning && tracker.state.isPinnedToBottom && !tracker.isUserScrolling {
+                    scheduleFollowScrollToBottom(using: proxy, animationDuration: 0.15)
                 }
             }
             .onDisappear {
-                tracker.followScrollTask?.cancel()
-                tracker.followScrollTask = nil
+                tracker.cancelPendingFollowScroll()
             }
             .overlay(alignment: .bottom) {
                 if hasUnreadMessages {
                     newMessagesPillButton {
-                        tracker.followScrollTask?.cancel()
-                        tracker.followScrollTask = nil
+                        tracker.cancelPendingFollowScroll()
                         updateScrollState(tracker.state.jumpingToBottom())
                         withAnimation(.easeOut(duration: 0.25)) {
                             proxy.scrollTo("bottom-anchor", anchor: .bottom)
