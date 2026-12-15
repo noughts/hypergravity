@@ -232,17 +232,32 @@ private struct AgentMessageView: View {
 private struct AgentMessageContentView: View {
     let text: String
 
+    var body: some View {
+        MarkdownSegmentsView(segments: MarkdownRenderCache.shared.segments(for: text))
+    }
+}
+
+private struct MarkdownSegmentsView: View {
+    let segments: [MarkdownSegment]
+    var foregroundColor: NSColor = .labelColor
+
     @ScaledMetric(relativeTo: .title3) private var listIndentWidth = 18.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(MarkdownRenderCache.shared.segments(for: text).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .text(let blocks):
                     MarkdownTextView(
-                        content: .markdownBlocks(blocks: blocks, listIndentWidth: listIndentWidth)
+                        content: .markdownBlocks(
+                            blocks: blocks,
+                            listIndentWidth: listIndentWidth,
+                            foregroundColor: foregroundColor
+                        )
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
+                case .blockquote(let innerSegments):
+                    MarkdownBlockquoteView(segments: innerSegments)
                 case .code(let language, let code):
                     MarkdownCodeBlockView(language: language, code: code)
                 case .table(let table):
@@ -252,6 +267,22 @@ private struct AgentMessageContentView: View {
                 }
             }
         }
+    }
+}
+
+private struct MarkdownBlockquoteView: View {
+    let segments: [MarkdownSegment]
+
+    var body: some View {
+        MarkdownSegmentsView(segments: segments, foregroundColor: .secondaryLabelColor)
+            .padding(.leading, 14)
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(Color.secondary.opacity(0.45))
+                    .frame(width: 3)
+            }
     }
 }
 
@@ -567,10 +598,11 @@ private final class MarkdownRenderCache {
                 )
                 hasInlineCode = Self.containsTrueAttribute(.inlineCode, in: rendered)
                 hasThematicBreaks = false
-            case .markdownBlocks(let blocks, let listIndentWidth):
+            case .markdownBlocks(let blocks, let listIndentWidth, let foregroundColor):
                 rendered = makeMarkdownNSAttributedString(
                     from: blocks,
                     listIndentWidth: listIndentWidth,
+                    foregroundColor: foregroundColor,
                     horizontalPadding: InlineCodeStyle.horizontalPadding,
                     outerSpacing: InlineCodeStyle.outerSpacing
                 )
@@ -617,7 +649,11 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
             foregroundColor: NSColor,
             alignment: NSTextAlignment
         )
-        case markdownBlocks(blocks: [MarkdownBlock], listIndentWidth: CGFloat)
+        case markdownBlocks(
+            blocks: [MarkdownBlock],
+            listIndentWidth: CGFloat,
+            foregroundColor: NSColor = .labelColor
+        )
 
         var isLeadingAligned: Bool {
             switch self {
@@ -2176,12 +2212,23 @@ nonisolated enum MarkdownBlock: Hashable, Sendable {
     case thematicBreak
     case prose(String)
     case list([MarkdownListItem])
+    case blockquote([MarkdownBlock])
     case code(language: String, content: String)
     case table(MarkdownTable)
     case image(alt: String, url: URL)
 }
 
 nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
+    let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+    return splitMarkdownBlocks(lines: normalized.components(separatedBy: "\n"), blockquoteDepth: 0)
+}
+
+private nonisolated let maxMarkdownBlockquoteDepth = 8
+
+private nonisolated func splitMarkdownBlocks(
+    lines: [String],
+    blockquoteDepth: Int
+) -> [MarkdownBlock] {
     var blocks: [MarkdownBlock] = []
     var proseLines: [String] = []
     var listItems: [MarkdownListItem] = []
@@ -2211,8 +2258,6 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
         flushList()
     }
 
-    let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
-    let lines = normalized.components(separatedBy: "\n")
     var index = 0
 
     while index < lines.count {
@@ -2244,6 +2289,7 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
                 if trimmed.isEmpty
                     || parseCodeFenceOpen(rowLine) != nil
                     || parseMarkdownHeading(rowLine) != nil
+                    || parseBlockquoteLine(rowLine) != nil
                     || isThematicBreak(rowLine)
                     || !rowLine.contains("|") {
                     break
@@ -2261,6 +2307,22 @@ nonisolated func splitMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
                 index += 1
             }
             blocks.append(.table(MarkdownTable(headers: headers, alignments: alignments, rows: rows)))
+        } else if blockquoteDepth < maxMarkdownBlockquoteDepth,
+                  let firstQuoted = parseBlockquoteLine(line) {
+            flushOpenBlocks()
+            var quotedLines = [String(firstQuoted)]
+            index += 1
+            while index < lines.count, let nextQuoted = parseBlockquoteLine(lines[index]) {
+                quotedLines.append(String(nextQuoted))
+                index += 1
+            }
+            let innerBlocks = splitMarkdownBlocks(
+                lines: quotedLines,
+                blockquoteDepth: blockquoteDepth + 1
+            )
+            if !innerBlocks.isEmpty {
+                blocks.append(.blockquote(innerBlocks))
+            }
         } else if let heading = parseMarkdownHeading(line) {
             flushOpenBlocks()
             blocks.append(.heading(level: heading.level, text: heading.text))
@@ -2378,6 +2440,7 @@ private nonisolated func parseMarkdownTableHeader(
     guard !trimmedHeader.isEmpty,
           headerLine.contains("|") || separatorLine.contains("|"),
           parseMarkdownHeading(headerLine) == nil,
+          parseBlockquoteLine(headerLine) == nil,
           !isThematicBreak(headerLine) else {
         return nil
     }
@@ -2778,16 +2841,34 @@ extension NSAttributedString.Key {
     nonisolated static let thematicBreak = NSAttributedString.Key("HypergravityThematicBreak")
 }
 
+/// CommonMark のブロッククォート行（0〜3 個の先頭スペース + `>` + 任意の 1 スペース）を解釈し、
+/// マーカーを取り除いた内側テキストを返す。
+private nonisolated func parseBlockquoteLine(_ line: String) -> Substring? {
+    var cursor = line.startIndex
+    var leadingSpaces = 0
+    while cursor < line.endIndex, line[cursor] == " ", leadingSpaces < 3 {
+        cursor = line.index(after: cursor)
+        leadingSpaces += 1
+    }
+    guard cursor < line.endIndex, line[cursor] == ">" else { return nil }
+    cursor = line.index(after: cursor)
+    if cursor < line.endIndex, line[cursor] == " " {
+        cursor = line.index(after: cursor)
+    }
+    return line[cursor...]
+}
+
 /// 連続するテキスト系ブロックを1つの選択可能領域にまとめたセグメント。
 nonisolated enum MarkdownSegment: Equatable, Sendable {
     case text([MarkdownBlock])
+    case blockquote([MarkdownSegment])
     case code(language: String, content: String)
     case table(MarkdownTable)
     case image(alt: String, url: URL)
 }
 
 /// 連続する見出し・本文・リスト・水平線を `.text` セグメントにまとめる。
-/// コードブロック・テーブル・画像は独立したセグメントとして保持する。
+/// 引用ブロック・コードブロック・テーブル・画像は独立したセグメントとして保持する。
 nonisolated func groupMarkdownSegments(_ blocks: [MarkdownBlock]) -> [MarkdownSegment] {
     var segments: [MarkdownSegment] = []
     var pendingTextBlocks: [MarkdownBlock] = []
@@ -2803,6 +2884,12 @@ nonisolated func groupMarkdownSegments(_ blocks: [MarkdownBlock]) -> [MarkdownSe
         switch block {
         case .heading, .prose, .list, .thematicBreak:
             pendingTextBlocks.append(block)
+        case .blockquote(let innerBlocks):
+            flushText()
+            let innerSegments = groupMarkdownSegments(innerBlocks)
+            if !innerSegments.isEmpty {
+                segments.append(.blockquote(innerSegments))
+            }
         case .code(let language, let content):
             flushText()
             segments.append(.code(language: language, content: content))
@@ -2822,6 +2909,7 @@ nonisolated func groupMarkdownSegments(_ blocks: [MarkdownBlock]) -> [MarkdownSe
 nonisolated func makeMarkdownNSAttributedString(
     from blocks: [MarkdownBlock],
     listIndentWidth: CGFloat = 18,
+    foregroundColor: NSColor = .labelColor,
     horizontalPadding: CGFloat = 4,
     outerSpacing: CGFloat = 1.5
 ) -> NSAttributedString {
@@ -2829,7 +2917,7 @@ nonisolated func makeMarkdownNSAttributedString(
     let textBlocks = blocks.filter {
         switch $0 {
         case .heading, .prose, .list, .thematicBreak: true
-        case .code, .table, .image: false
+        case .blockquote, .code, .table, .image: false
         }
     }
 
@@ -2843,6 +2931,7 @@ nonisolated func makeMarkdownNSAttributedString(
                 from: inlineMarkdown(headingText),
                 textStyle: markdownHeadingTextStyle(for: level),
                 fontWeight: markdownHeadingFontWeight(for: level),
+                foregroundColor: foregroundColor,
                 horizontalPadding: horizontalPadding,
                 outerSpacing: outerSpacing
             )
@@ -2863,6 +2952,7 @@ nonisolated func makeMarkdownNSAttributedString(
                 textStyle: .title3,
                 fontWeight: .regular,
                 lineSpacing: 3,
+                foregroundColor: foregroundColor,
                 horizontalPadding: horizontalPadding,
                 outerSpacing: outerSpacing
             )
@@ -2881,6 +2971,7 @@ nonisolated func makeMarkdownNSAttributedString(
                 hasNextBlock: hasNext,
                 listIndentWidth: listIndentWidth,
                 blockSpacing: blockSpacing,
+                foregroundColor: foregroundColor,
                 horizontalPadding: horizontalPadding,
                 outerSpacing: outerSpacing
             ))
@@ -2897,7 +2988,7 @@ nonisolated func makeMarkdownNSAttributedString(
                 .thematicBreak: true,
             ]))
 
-        case .code, .table, .image:
+        case .blockquote, .code, .table, .image:
             break
         }
     }
@@ -2910,6 +3001,7 @@ private nonisolated func makeMarkdownListAttributedString(
     hasNextBlock: Bool,
     listIndentWidth: CGFloat,
     blockSpacing: CGFloat,
+    foregroundColor: NSColor,
     horizontalPadding: CGFloat,
     outerSpacing: CGFloat
 ) -> NSAttributedString {
@@ -2966,6 +3058,7 @@ private nonisolated func makeMarkdownListAttributedString(
             textStyle: .title3,
             fontWeight: .regular,
             lineSpacing: 3,
+            foregroundColor: foregroundColor,
             horizontalPadding: horizontalPadding,
             outerSpacing: outerSpacing
         ))
@@ -3901,6 +3994,42 @@ private struct ToolCallImageThumbnailsPreview: View {
         .padding(20)
     }
     .frame(width: 640, height: 480)
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Markdown Blockquote") {
+    ScrollView {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            AgentMessageView(
+                text: """
+                ### 1. スポットチェックイン時：完了ダイアログが出る
+
+                - ボタン：「シェアする」（共有リンクがある場合）と「OK」
+                - 閉じた後：足あと XP を獲得していれば、`XpFeedbackOverlay` が表示される
+
+                > 注意点（以前との違い）
+                > PR #6282（分割時）に外された以下の陣地系演出は、PR #6388 の再統合では完了ダイアログには戻っていません（裏のホーム地図側でヘックスが塗られてフラッシュするだけです）：
+                > - ハニカムが塗られる Lottie アニメーション
+                > - ダイアログ内マップ上の陣地ヘックス表示・タイル数ラベル
+                > - 自治体の達成率ピル（「渋谷区 2.8% 達成！」）
+                >
+                > （※ [spot-check-in.md](https://example.com) にはこれらが残っているような古い記述がそのまま残っています）
+
+                ### 2. ネストとコードブロックを含む引用
+
+                > 外側の引用ブロックです。
+                > > 入れ子の引用ブロックで `inlineCode` も使えます。
+                >
+                > ```swift
+                > let quoted = true
+                > ```
+                """,
+                timestamp: Date()
+            )
+        }
+        .padding(20)
+    }
+    .frame(width: 680, height: 640)
     .preferredColorScheme(.dark)
 }
 

@@ -596,4 +596,120 @@ struct MarkdownTests {
         #expect(inlineCodeTextView.acceptsPreviewPanelControl(panel) == false)
         #expect(composerTextView.acceptsPreviewPanelControl(panel) == false)
     }
+
+    @Test func splitMarkdownBlocksParsesBlockquotesWithListsAndParagraphs() {
+        let md = """
+        - 閉じた後：演出が表示される
+        > 注意点（以前との違い）
+        > PR #6282 で外された演出は戻っていません：
+        > - ハニカムが塗られる Lottie アニメーション
+        >   - 入れ子の補足
+        > - 自治体の達成率ピル
+        >
+        > （※ `spot-check-in.md` には古い記述が残っています）
+
+        ### 2. エリアチェックイン時
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .list([
+                MarkdownListItem(marker: .bullet, depth: 0, text: "閉じた後：演出が表示される")
+            ]),
+            .blockquote([
+                .prose("注意点（以前との違い）\nPR #6282 で外された演出は戻っていません："),
+                .list([
+                    MarkdownListItem(marker: .bullet, depth: 0, text: "ハニカムが塗られる Lottie アニメーション"),
+                    MarkdownListItem(marker: .bullet, depth: 1, text: "入れ子の補足"),
+                    MarkdownListItem(marker: .bullet, depth: 0, text: "自治体の達成率ピル"),
+                ]),
+                .prose("（※ `spot-check-in.md` には古い記述が残っています）"),
+            ]),
+            .heading(level: 3, text: "2. エリアチェックイン時"),
+        ])
+    }
+
+    @Test func splitMarkdownBlocksParsesNestedBlockquotesAndEdgeCases() {
+        let md = """
+        > 外側の引用
+        > > 入れ子の引用
+        >>スペースなしの入れ子
+        >
+        > ```swift
+        > let x = 1
+        > ```
+        > | A | B |
+        > | --- | --- |
+        > | 1 | 2 |
+
+           > 3スペース先頭は引用
+            > 4スペース先頭は通常本文
+
+        >
+
+        | Col | Val |
+        | --- | --- |
+        | a | b |
+        > 引用内の | パイプ
+        """
+        let blocks = splitMarkdownBlocks(md)
+        #expect(blocks == [
+            .blockquote([
+                .prose("外側の引用"),
+                .blockquote([
+                    .prose("入れ子の引用\nスペースなしの入れ子"),
+                ]),
+                .code(language: "swift", content: "let x = 1"),
+                .table(MarkdownTable(headers: ["A", "B"], alignments: [.leading, .leading], rows: [["1", "2"]])),
+            ]),
+            .blockquote([
+                .prose("3スペース先頭は引用"),
+            ]),
+            .prose("    > 4スペース先頭は通常本文"),
+            .table(MarkdownTable(headers: ["Col", "Val"], alignments: [.leading, .leading], rows: [["a", "b"]])),
+            .blockquote([
+                .prose("引用内の | パイプ"),
+            ]),
+        ])
+    }
+
+    @Test func groupMarkdownSegmentsAndForegroundColorForBlockquotes() {
+        let md = """
+        前の本文
+
+        > 引用内の本文と [リンク](https://example.com)
+        > - 引用内リスト
+        > ```bash
+        > echo hi
+        > ```
+
+        後の本文
+        """
+        let blocks = splitMarkdownBlocks(md)
+        let segments = groupMarkdownSegments(blocks)
+        #expect(segments == [
+            .text([.prose("前の本文")]),
+            .blockquote([
+                .text([
+                    .prose("引用内の本文と [リンク](https://example.com)"),
+                    .list([MarkdownListItem(marker: .bullet, depth: 0, text: "引用内リスト")]),
+                ]),
+                .code(language: "bash", content: "echo hi"),
+            ]),
+            .text([.prose("後の本文")]),
+        ])
+
+        guard case .blockquote(let innerSegments) = segments[1],
+              case .text(let innerTextBlocks) = innerSegments.first else {
+            Issue.record("Expected blockquote text segment")
+            return
+        }
+        let ns = makeMarkdownNSAttributedString(from: innerTextBlocks, foregroundColor: .secondaryLabelColor)
+        let nsString = ns.string as NSString
+        let bodyLoc = nsString.range(of: "引用内の本文").location
+        let linkLoc = nsString.range(of: "リンク").location
+        let listLoc = nsString.range(of: "引用内リスト").location
+        #expect(ns.attribute(.foregroundColor, at: bodyLoc, effectiveRange: nil) as? NSColor == .secondaryLabelColor)
+        #expect(ns.attribute(.foregroundColor, at: linkLoc, effectiveRange: nil) as? NSColor == .linkColor)
+        #expect(ns.attribute(.foregroundColor, at: listLoc, effectiveRange: nil) as? NSColor == .secondaryLabelColor)
+    }
 }
