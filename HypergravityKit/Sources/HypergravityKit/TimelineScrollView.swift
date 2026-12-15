@@ -225,7 +225,7 @@ struct TimelineScrollView: View {
         let visibleTail = visibleTimelineTail(for: entries)
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     if session.timeline.isEmpty {
                         emptyConversationPlaceholder(cwd: session.cwd)
                     } else {
@@ -305,6 +305,7 @@ struct TimelineScrollView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 10)
             }
+            .defaultScrollAnchor(.bottom)
             .onScrollPhaseChange { oldPhase, newPhase, context in
                 let wasUserScrolling = oldPhase == .interacting || oldPhase == .decelerating
                 let isUserScrolling = newPhase == .interacting || newPhase == .decelerating
@@ -323,17 +324,6 @@ struct TimelineScrollView: View {
                 if isAtBottom && !tracker.state.isPinnedToBottom {
                     updateScrollState(tracker.state.jumpingToBottom())
                 }
-            }
-            .task {
-                // LazyVStack + .defaultScrollAnchor(.bottom) は高さのばらつきが大きいセッションで
-                // 初期オフセットが全要素の下の空白領域に外れて末尾要素が生成されない不具合があるため、
-                // 初期レイアウト後に ScrollViewReader で明示的に最下部へ移動する。
-                await Task.yield()
-                guard !Task.isCancelled,
-                      tracker.state.isPinnedToBottom,
-                      !tracker.isUserScrolling,
-                      !session.timeline.isEmpty else { return }
-                proxy.scrollTo("bottom-anchor", anchor: .bottom)
             }
             .onChange(of: visibleTail) { _, newTail in
                 guard let newTail else { return }
