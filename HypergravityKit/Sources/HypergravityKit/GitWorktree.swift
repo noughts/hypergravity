@@ -962,18 +962,51 @@ nonisolated struct ManagedWorktreeCandidate: Identifiable, Equatable, Sendable {
     let mainRepositoryRoot: String?
     let status: ManagedWorktreeStatus
     let reason: UnusedWorktreeReason
+    let sizeBytes: Int64
 
     var id: String { path }
 }
 
 nonisolated struct WorktreeRemovalSummary: Equatable, Sendable {
     let removedCount: Int
+    let removedBytes: Int64
     let skippedDirtyCount: Int
     let failedCount: Int
 }
 
 nonisolated func isGitWorktreeStatusOutputDirty(_ statusPorcelainOutput: String) -> Bool {
     !statusPorcelainOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
+/// `du -sk <path>` の標準出力からバイト数（1024 バイト単位 × ブロック数）を抽出する純粋関数。
+nonisolated func parseDuKilobytesOutput(_ stdout: String) -> Int64? {
+    let trimmed = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty,
+          let firstToken = trimmed.split(whereSeparator: \.isWhitespace).first,
+          let kilobytes = Int64(firstToken),
+          kilobytes >= 0 else {
+        return nil
+    }
+    let (bytes, overflow) = kilobytes.multipliedReportingOverflow(by: 1024)
+    return overflow ? Int64.max : bytes
+}
+
+/// バイト数を UI 表示用のファイルサイズ表記（例: `24.3 GB`）に整形する純粋関数。
+nonisolated func formatStorageByteCount(_ bytes: Int64) -> String {
+    guard bytes > 0 else { return "0 B" }
+    return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+}
+
+/// 副作用: `/usr/bin/du -sk` でディレクトリのディスク使用量（バイト）を計測する。
+nonisolated func measureDirectoryDiskUsageBytes(at path: String) async -> Int64 {
+    guard FileManager.default.fileExists(atPath: path) else { return 0 }
+    guard let output = try? await runProcess(
+        executablePath: "/usr/bin/du",
+        arguments: ["-sk", path]
+    ), output.status == 0 else {
+        return 0
+    }
+    return parseDuKilobytesOutput(output.stdout) ?? 0
 }
 
 /// 管理対象ワークツリーパスのうち、アクティブなセッションから参照されていないものを抽出し理由を付与する。
@@ -1065,9 +1098,11 @@ private nonisolated func inspectSingleManagedWorktree(
         arguments: ["status", "--porcelain"],
         workingDirectory: path
     )
+    async let sizeBytesTask = measureDirectoryDiskUsageBytes(at: path)
 
     let inspection = await inspectionTask
     let statusOutput = await statusTask
+    let sizeBytes = await sizeBytesTask
 
     let status: ManagedWorktreeStatus
     if !inspection.isLinkedWorktree || inspection.mainRepositoryRoot == nil {
@@ -1085,7 +1120,8 @@ private nonisolated func inspectSingleManagedWorktree(
         branchName: inspection.currentBranch,
         mainRepositoryRoot: inspection.mainRepositoryRoot,
         status: status,
-        reason: reason
+        reason: reason,
+        sizeBytes: sizeBytes
     )
 }
 
@@ -1131,6 +1167,9 @@ nonisolated func inspectUnusedManagedWorktrees(
     }
 
     return results.sorted {
+        if $0.sizeBytes != $1.sizeBytes {
+            return $0.sizeBytes > $1.sizeBytes
+        }
         if $0.repositorySlug != $1.repositorySlug {
             return $0.repositorySlug.localizedStandardCompare($1.repositorySlug) == .orderedAscending
         }
@@ -1146,6 +1185,7 @@ nonisolated func removeManagedWorktrees(
 ) async -> WorktreeRemovalSummary {
     let canonicalBase = canonicalFilePath(for: URL(fileURLWithPath: baseDirectory))
     var removedCount = 0
+    var removedBytes: Int64 = 0
     var skippedDirtyCount = 0
     var failedCount = 0
     var prunedRepoRoots: Set<String> = []
@@ -1168,6 +1208,7 @@ nonisolated func removeManagedWorktrees(
             do {
                 try FileManager.default.removeItem(atPath: candidate.path)
                 removedCount += 1
+                removedBytes += candidate.sizeBytes
             } catch {
                 worktreeLogger.warning("Failed to remove invalid worktree \(candidate.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 failedCount += 1
@@ -1189,6 +1230,7 @@ nonisolated func removeManagedWorktrees(
         )
         if removed {
             removedCount += 1
+            removedBytes += candidate.sizeBytes
             prunedRepoRoots.insert(mainRepoRoot)
         } else {
             failedCount += 1
@@ -1201,6 +1243,7 @@ nonisolated func removeManagedWorktrees(
 
     return WorktreeRemovalSummary(
         removedCount: removedCount,
+        removedBytes: removedBytes,
         skippedDirtyCount: skippedDirtyCount,
         failedCount: failedCount
     )
