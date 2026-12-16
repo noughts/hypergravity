@@ -1000,6 +1000,157 @@ struct GitHubPullRequestTests {
         let elicitationSession = appendElicitationRequest(elicitation, to: runningSession)
         #expect(sidebarSessionIndicator(loadedState: elicitationSession, pullRequest: pendingPR) == .inputRequired)
     }
+
+    @Test func extractGitHubPullRequestRefsFromText() {
+        let text = """
+        Check [PR #101](https://github.com/Noughts/Hypergravity/pull/101/files#diff-1),
+        duplicate https://github.com/noughts/hypergravity/pull/101?w=1,
+        enterprise https://github.example.com/org/service/pull/42/checks.
+        Ignore issues https://github.com/noughts/hypergravity/issues/10 and invalid https://github.com/noughts/hypergravity/pull/0.
+        """
+        let refs = extractGitHubPullRequestRefs(from: text)
+        #expect(refs == [
+            GitHubPullRequestRef(
+                repository: GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "hypergravity"),
+                number: 101
+            ),
+            GitHubPullRequestRef(
+                repository: GitHubRepositoryRef(host: "github.example.com", owner: "org", name: "service"),
+                number: 42
+            )
+        ])
+    }
+
+    @Test func extractGitHubPullRequestRefsFromTimelineIgnoresThoughtsAndDeduplicates() {
+        let timeline: [TimelineItem] = [
+            .userMessage(id: "u1", text: "Please review https://github.com/noughts/hypergravity/pull/10"),
+            .agentThought(id: "th1", text: "Maybe look at https://github.com/noughts/hypergravity/pull/999"),
+            .toolCall(
+                ToolCallState(
+                    toolCallId: "t1",
+                    name: "run_command",
+                    title: "gh pr create",
+                    kind: "execute",
+                    status: .completed,
+                    rawInput: .object(["command": .string("gh pr view https://github.com/noughts/hypergravity/pull/10")]),
+                    outputText: "https://github.com/noughts/hypergravity/pull/11\n"
+                )
+            ),
+            .agentMessage(id: "a1", text: "Created https://github.com/noughts/companion/pull/22 and updated https://github.com/noughts/hypergravity/pull/11.")
+        ]
+
+        let refs = extractGitHubPullRequestRefs(from: timeline)
+        #expect(refs == [
+            GitHubPullRequestRef(
+                repository: GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "hypergravity"),
+                number: 10
+            ),
+            GitHubPullRequestRef(
+                repository: GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "hypergravity"),
+                number: 11
+            ),
+            GitHubPullRequestRef(
+                repository: GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "companion"),
+                number: 22
+            )
+        ])
+    }
+
+    @Test func buildAndParseBatchPullRequestNumberGraphQL() throws {
+        let batch = try #require(buildBatchPullRequestNumberGraphQLQuery(numbers: [101, 0, -1, 101, 202]))
+        #expect(batch.variables.map(\.name) == ["p0", "p1"])
+        #expect(batch.variables.map(\.value) == [101, 202])
+        #expect(batch.numberByAlias == ["p0": 101, "p1": 202])
+        #expect(batch.query.contains("$p0: Int!"))
+        #expect(batch.query.contains("p0: pullRequest(number: $p0)"))
+
+        let json = """
+        {
+          "data": {
+            "viewer": { "login": "noughts" },
+            "repository": {
+              "p0": {
+                "number": 101,
+                "title": "First PR",
+                "url": "https://github.com/noughts/hypergravity/pull/101",
+                "state": "OPEN",
+                "isDraft": false,
+                "mergeable": "MERGEABLE",
+                "headRefName": "feat/first",
+                "mergeQueueEntry": null
+              },
+              "p1": null
+            }
+          },
+          "errors": [
+            { "type": "NOT_FOUND", "path": ["repository", "p1"], "message": "Could not resolve to a PullRequest with the number of 202." }
+          ]
+        }
+        """
+        let parsed = try #require(
+            parseBatchPullRequestNumberGraphQLResponse(Data(json.utf8), numberByAlias: batch.numberByAlias)
+        )
+        #expect(parsed[101]?.pullRequest?.title == "First PR")
+        #expect(parsed[202] == .notFound)
+    }
+
+    @Test func resolvedPullRequestsOrdersCurrentBranchFirstThenOpenThenClosed() {
+        let cwdPR = GitHubPullRequest(
+            number: 12,
+            title: "Current branch PR",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/12")!,
+            status: .open,
+            headRefName: "feat/current"
+        )
+        let mergedPR = GitHubPullRequest(
+            number: 10,
+            title: "Earlier merged PR",
+            url: URL(string: "https://github.com/noughts/hypergravity/pull/10")!,
+            status: .merged,
+            headRefName: "feat/earlier"
+        )
+        let otherOpenPR = GitHubPullRequest(
+            number: 11,
+            title: "Companion open PR",
+            url: URL(string: "https://github.com/noughts/companion/pull/11")!,
+            status: .draft,
+            headRefName: "feat/companion"
+        )
+        let session = SessionState(
+            sessionId: "s1",
+            cwd: "/tmp/repo",
+            timeline: [
+                .agentMessage(id: "a1", text: "Merged https://github.com/noughts/hypergravity/pull/10"),
+                .agentMessage(id: "a2", text: "Opened https://github.com/noughts/companion/pull/11"),
+                .agentMessage(id: "a3", text: "Opened https://github.com/noughts/hypergravity/pull/12")
+            ]
+        )
+
+        let byRef: [GitHubPullRequestRef: GitHubPullRequest] = [
+            mergedPR.ref!: mergedPR,
+            otherOpenPR.ref!: otherOpenPR,
+            cwdPR.ref!: cwdPR
+        ]
+        let resolved = resolvedPullRequests(
+            for: session,
+            pullRequestsByCwd: ["/tmp/repo": cwdPR],
+            pullRequestsByRef: byRef
+        )
+        #expect(resolved.map(\.number) == [12, 11, 10])
+    }
+
+    @Test func pollIntervalUsesFiveSecondsWhenRefPullRequestHasPendingChecks() {
+        let pendingPR = GitHubPullRequest(
+            number: 11,
+            title: "Companion PR",
+            url: URL(string: "https://github.com/noughts/companion/pull/11")!,
+            status: .open,
+            headRefName: "feat/companion",
+            checks: PullRequestChecksSummary(passed: 1, failed: 0, pending: 1, skipped: 0)
+        )
+        #expect(pullRequestPollIntervalSeconds(for: [:], pullRequestsByRef: [pendingPR.ref!: pendingPR]) == 5)
+        #expect(pullRequestPollIntervalSeconds(for: [:], pullRequestsByRef: [:]) == 15)
+    }
 }
 
 private extension PullRequestFetchResult {

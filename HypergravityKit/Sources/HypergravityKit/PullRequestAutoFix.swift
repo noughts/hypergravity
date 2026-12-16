@@ -219,9 +219,12 @@ nonisolated func recordingPullRequestAutoFix(
 }
 
 /// 未アーカイブのセッション一覧と取得済み PR 情報から、通知すべきトリガーとベースライン更新対象を算出する。
-/// 同じ `cwd` に複数セッションがある場合は、アクティブセッションを優先し、なければ先頭（最新）1 件のみを対象にする。
+/// 同じ PR に複数セッションが紐づく場合は、アクティブセッションを優先し、なければ先頭（最新）1 件のみを対象にする。
+/// 1 つのセッションに複数 PR がある場合は、現在ブランチの PR とタイムラインに出現した PR をすべて評価し、
+/// 同時に複数トリガーが発火した場合は先頭 1 件のみを返す（残りは次回更新時に評価される）。
 nonisolated func resolvePullRequestAutoFixTargets(
     pullRequestsByCwd: [String: GitHubPullRequest],
+    pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [:],
     sessions: [ACPSessionSummary],
     archivedSessionIds: Set<String>,
     activeSessionId: String?,
@@ -230,16 +233,27 @@ nonisolated func resolvePullRequestAutoFixTargets(
     inFlightAutoFixSessionIds: Set<String>,
     recordsByPullRequestURL: [URL: PullRequestAutoFixRecord]
 ) -> PullRequestAutoFixResolution {
-    guard !pullRequestsByCwd.isEmpty else {
+    guard !pullRequestsByCwd.isEmpty || !pullRequestsByRef.isEmpty else {
         return PullRequestAutoFixResolution(triggers: [], baselineUpdatesByURL: [:])
+    }
+
+    struct PullRequestAssignment {
+        let sessionId: String
+        let cwd: String
+        let pullRequest: GitHubPullRequest
     }
 
     var representativeSessionIdByCwd: [String: String] = [:]
     var orderedCwds: [String] = []
+    var unarchivedSessions: [(sessionId: String, cwd: String)] = []
+    var seenSessionIds = Set<String>()
 
-    func registerCandidate(sessionId: String, rawCwd: String) {
+    func registerSession(sessionId: String, rawCwd: String) {
         guard !archivedSessionIds.contains(sessionId) else { return }
         let normalized = normalizeWorkspacePath(rawCwd)
+        if seenSessionIds.insert(sessionId).inserted {
+            unarchivedSessions.append((sessionId: sessionId, cwd: normalized))
+        }
         guard !normalized.isEmpty, pullRequestsByCwd[normalized] != nil else { return }
         if representativeSessionIdByCwd[normalized] == nil {
             orderedCwds.append(normalized)
@@ -250,36 +264,90 @@ nonisolated func resolvePullRequestAutoFixTargets(
     }
 
     for summary in sessions {
-        registerCandidate(sessionId: summary.sessionId, rawCwd: summary.cwd)
+        registerSession(sessionId: summary.sessionId, rawCwd: summary.cwd)
     }
 
     if let activeSessionId, let activeSession = loadedSessions[activeSessionId] {
-        registerCandidate(sessionId: activeSessionId, rawCwd: activeSession.cwd)
+        registerSession(sessionId: activeSessionId, rawCwd: activeSession.cwd)
+    }
+
+    var assignments: [PullRequestAssignment] = []
+    var assignedCwdURLs = Set<URL>()
+    for cwd in orderedCwds {
+        guard let pullRequest = pullRequestsByCwd[cwd],
+              let sessionId = representativeSessionIdByCwd[cwd] else {
+            continue
+        }
+        assignments.append(
+            PullRequestAssignment(sessionId: sessionId, cwd: cwd, pullRequest: pullRequest)
+        )
+        assignedCwdURLs.insert(pullRequest.url)
+    }
+
+    if !pullRequestsByRef.isEmpty {
+        var timelineAssignmentByURL: [URL: PullRequestAssignment] = [:]
+        var orderedTimelineURLs: [URL] = []
+
+        for entry in unarchivedSessions {
+            guard let loaded = loadedSessions[entry.sessionId] else { continue }
+            let sessionPRs = resolvedPullRequests(
+                for: loaded,
+                pullRequestsByCwd: [:],
+                pullRequestsByRef: pullRequestsByRef
+            )
+            for pr in sessionPRs {
+                if assignedCwdURLs.contains(pr.url) {
+                    continue
+                }
+                if timelineAssignmentByURL[pr.url] == nil {
+                    orderedTimelineURLs.append(pr.url)
+                    timelineAssignmentByURL[pr.url] = PullRequestAssignment(
+                        sessionId: entry.sessionId,
+                        cwd: entry.cwd,
+                        pullRequest: pr
+                    )
+                } else if entry.sessionId == activeSessionId {
+                    timelineAssignmentByURL[pr.url] = PullRequestAssignment(
+                        sessionId: entry.sessionId,
+                        cwd: entry.cwd,
+                        pullRequest: pr
+                    )
+                }
+            }
+        }
+
+        for url in orderedTimelineURLs {
+            if let assignment = timelineAssignmentByURL[url] {
+                assignments.append(assignment)
+            }
+        }
     }
 
     var triggers: [PullRequestAutoFixTrigger] = []
     var baselineUpdatesByURL: [URL: PullRequestAutoFixRecord] = [:]
+    var triggeredSessionIds = Set<String>()
 
-    for cwd in orderedCwds {
-        guard let pullRequest = pullRequestsByCwd[cwd],
-              let sessionId = representativeSessionIdByCwd[cwd],
-              !loadingSessionIds.contains(sessionId),
-              !inFlightAutoFixSessionIds.contains(sessionId) else {
+    for assignment in assignments {
+        guard !loadingSessionIds.contains(assignment.sessionId),
+              !inFlightAutoFixSessionIds.contains(assignment.sessionId) else {
             continue
         }
-        if let loaded = loadedSessions[sessionId],
+        if let loaded = loadedSessions[assignment.sessionId],
            loaded.isRunning || loaded.errorMessage != nil {
             continue
         }
 
+        let pullRequest = assignment.pullRequest
         let record = recordsByPullRequestURL[pullRequest.url] ?? PullRequestAutoFixRecord()
         if let trigger = evaluatePullRequestAutoFix(
-            sessionId: sessionId,
-            cwd: cwd,
+            sessionId: assignment.sessionId,
+            cwd: assignment.cwd,
             pullRequest: pullRequest,
             record: record
         ) {
-            triggers.append(trigger)
+            if triggeredSessionIds.insert(assignment.sessionId).inserted {
+                triggers.append(trigger)
+            }
         } else {
             let updatedBaseline = recordingPullRequestBaseline(record, pullRequest: pullRequest)
             if updatedBaseline != record {
