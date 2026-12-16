@@ -433,6 +433,13 @@ final class HypergravityStore {
         return false
     }
 
+    var supportsForkSession: Bool {
+        if case .ready(_, _, _, let sessionCapabilities) = connectionState {
+            return sessionCapabilities.fork
+        }
+        return false
+    }
+
     var hasRunningTurn: Bool {
         !activePromptTasks.isEmpty
     }
@@ -829,6 +836,46 @@ final class HypergravityStore {
             ).sessions
             Task { await refreshSessions() }
             return created.sessionId
+        } catch {
+            transientErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    func forkSession(_ summary: ACPSessionSummary) async -> String? {
+        guard supportsForkSession, let client, !isCreatingSession else { return nil }
+        transientErrorMessage = nil
+        isCreatingSession = true
+        defer { isCreatingSession = false }
+
+        let targetCwd = summary.cwd.isEmpty ? selectedWorkspacePath : summary.cwd
+        let sourceConfigOptions = loadedSessions[summary.sessionId]?.configOptions ?? []
+        let inheritedOverrides = sourceConfigOptions.isEmpty
+            ? savedSessionConfigValues(for: summary.sessionId)
+            : configValues(of: sourceConfigOptions)
+        do {
+            let forked = try await client.forkSession(sessionId: summary.sessionId, cwd: targetCwd)
+            saveSessionConfigValues(inheritedOverrides, for: forked.sessionId)
+
+            let forkedSummary = ACPSessionSummary(
+                sessionId: forked.sessionId,
+                cwd: targetCwd,
+                title: summary.title,
+                updatedAt: Date.now.ISO8601Format(),
+                additionalDirectories: summary.additionalDirectories
+            )
+            activeSessionId = forked.sessionId
+            pendingSessionListIds.insert(forked.sessionId, at: 0)
+            _ = await ensureSessionLoaded(forkedSummary)
+            sessions = reconcileSessionSummaries(
+                listed: sessions,
+                pendingIds: pendingSessionListIds,
+                loadedSessions: loadedSessions,
+                deletedIds: deletedSessionIds
+            ).sessions
+            Task { await refreshSessions() }
+            return forked.sessionId
         } catch {
             transientErrorMessage = error.localizedDescription
             return nil
@@ -1610,8 +1657,12 @@ final class HypergravityStore {
     }
 
     private func saveSessionConfigValues(_ options: [ACPConfigOption], for sessionId: String) {
-        guard !options.isEmpty else { return }
-        userDefaults.set(configValues(of: options), forKey: Self.sessionConfigValuesKey(sessionId))
+        saveSessionConfigValues(configValues(of: options), for: sessionId)
+    }
+
+    private func saveSessionConfigValues(_ values: [String: String], for sessionId: String) {
+        guard !values.isEmpty else { return }
+        userDefaults.set(values, forKey: Self.sessionConfigValuesKey(sessionId))
     }
 
     private func removeSessionConfigValues(for sessionId: String) {

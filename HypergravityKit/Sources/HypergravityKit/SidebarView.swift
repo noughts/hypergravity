@@ -89,6 +89,14 @@ struct SidebarView: View {
         store.sessions.filter { selection.contains(.session($0.sessionId)) }
     }
 
+    private func forkSession(_ summary: ACPSessionSummary) {
+        selectedUtilityPage = nil
+        multiSelection = []
+        Task {
+            await store.forkSession(summary)
+        }
+    }
+
     private func archiveSessions(_ summaries: [ACPSessionSummary]) {
         multiSelection = []
         Task {
@@ -260,6 +268,15 @@ struct SidebarView: View {
                 .contextMenu(forSelectionType: SidebarSelection.self) { selection in
                     let targets = sessions(in: selection)
                     if !targets.isEmpty {
+                        if store.supportsForkSession, targets.count == 1, let target = targets.first {
+                            Button {
+                                forkSession(target)
+                            } label: {
+                                Label("Fork Conversation", systemImage: "arrow.triangle.branch")
+                            }
+                            .disabled(store.isCreatingSession)
+                        }
+
                         let unarchivedTargets = targets.filter { !store.archivedSessionIds.contains($0.sessionId) }
                         if !unarchivedTargets.isEmpty {
                             Button {

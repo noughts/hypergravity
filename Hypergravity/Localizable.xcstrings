@@ -2625,6 +2625,23 @@
         }
       }
     },
+    "Fork Conversation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fork Conversation"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話をフォーク"
+          }
+        }
+      }
+    },
     "Git branch: %@" : {
       "extractionState" : "stale",
       "localizations" : {
