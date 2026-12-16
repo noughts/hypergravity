@@ -130,6 +130,7 @@ struct ContentView: View {
                                 .disabled(store.isCreatingSession)
                                 .help(LocalizedStringKey("Fork Conversation"))
                             }
+                            ToolbarSpacer(.fixed, placement: .primaryAction)
                         }
                         let isArchived = isSessionArchived(summary)
                         let archiveTitle: LocalizedStringKey = isArchived ? "Unarchive Conversation" : "Archive Conversation"
