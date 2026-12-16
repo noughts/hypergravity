@@ -364,8 +364,10 @@ private nonisolated struct TopPrependState: Equatable, Sendable {
 
 struct TimelineScrollView: View {
     static let initialVisibleEntryCount = 26
-    static let prependChunkSize = 30
-    private static let prependTriggerTopDistance: Double = 450
+    static let prependChunkSize = 8
+    static let idlePrependChunkSize = 12
+    static let maxIdlePreloadEntryCount = 160
+    private static let prependTriggerTopDistance: Double = 900
 
     /// UI 再描画を伴わないスクロール追跡状態（`body` の再評価トリガーから分離する）
     private final class ScrollTracker {
@@ -492,10 +494,13 @@ struct TimelineScrollView: View {
         }
     }
 
-    private func prependEarlierEntriesIfNeeded(totalEntryCount: Int) {
+    private func prependEarlierEntriesIfNeeded(
+        totalEntryCount: Int,
+        chunkSize: Int = TimelineScrollView.prependChunkSize
+    ) {
         guard visibleEntryLimit < totalEntryCount else { return }
         tracker.prependAnchor.beginPrepend()
-        visibleEntryLimit = min(totalEntryCount, visibleEntryLimit + Self.prependChunkSize)
+        visibleEntryLimit = min(totalEntryCount, visibleEntryLimit + chunkSize)
     }
 
     var body: some View {
@@ -697,6 +702,25 @@ struct TimelineScrollView: View {
                 tracker.cancelPendingFollowScroll()
                 tracker.prependAnchor.detach()
             }
+            .task(id: session.sessionId) {
+                // 初期表示をブロックせず、ユーザーが最下部で静止している間に先頭側の履歴を少量ずつ段階展開しておく。
+                // 上方向スクロール中や最下部から離れている間は介入しない。
+                let targetLimit = min(allEntries.count, Self.maxIdlePreloadEntryCount)
+                guard visibleEntryLimit < targetLimit else { return }
+                try? await Task.sleep(for: .seconds(1))
+                while !Task.isCancelled {
+                    guard tracker.state.isPinnedToBottom, visibleEntryLimit < targetLimit else { break }
+                    if tracker.isUserScrolling {
+                        try? await Task.sleep(for: .milliseconds(150))
+                        continue
+                    }
+                    prependEarlierEntriesIfNeeded(
+                        totalEntryCount: targetLimit,
+                        chunkSize: Self.idlePrependChunkSize
+                    )
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+            }
             .overlay(alignment: .top) {
                 StickyUserMessageOverlay(
                     stickyState: stickyState,
@@ -806,7 +830,7 @@ private struct StickyUserMessageHeaderView: View {
                         if !message.images.isEmpty {
                             HStack(spacing: 4) {
                                 ForEach(message.images.prefix(3)) { image in
-                                    if let nsImage = NSImage(data: image.data) {
+                                    if let nsImage = cachedInlineImage(for: image) {
                                         Image(nsImage: nsImage)
                                             .resizable()
                                             .aspectRatio(contentMode: .fill)

@@ -186,7 +186,7 @@ nonisolated func parseGitHubPullRequestRef(from url: URL) -> GitHubPullRequestRe
 
 /// 任意のテキストから GitHub PR 参照を出現順に重複排除して抽出する。
 nonisolated func extractGitHubPullRequestRefs(from text: String) -> [GitHubPullRequestRef] {
-    guard text.contains("/pull/") else { return [] }
+    guard text.utf8.contains("/pull/".utf8) else { return [] }
     let nsText = text as NSString
     let range = NSRange(location: 0, length: nsText.length)
     let matches = githubPullRequestURLRegex.matches(in: text, range: range)
@@ -951,7 +951,8 @@ nonisolated func mergePullRequestsByRef(
 nonisolated func resolvedPullRequests(
     for session: SessionState,
     pullRequestsByCwd: [String: GitHubPullRequest],
-    pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest]
+    pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest],
+    timelineRefs: [GitHubPullRequestRef]? = nil
 ) -> [GitHubPullRequest] {
     var result: [GitHubPullRequest] = []
     var seenRefs = Set<GitHubPullRequestRef>()
@@ -971,10 +972,10 @@ nonisolated func resolvedPullRequests(
         result.append(cwdPR)
     }
 
-    let timelineRefs = extractGitHubPullRequestRefs(from: session.timeline)
+    let resolvedRefs = timelineRefs ?? extractGitHubPullRequestRefs(from: session.timeline)
     var openTimelinePRs: [GitHubPullRequest] = []
     var closedTimelinePRs: [GitHubPullRequest] = []
-    for ref in timelineRefs.reversed() {
+    for ref in resolvedRefs.reversed() {
         guard let pr = pullRequestsByRef[ref], markSeen(pr) else { continue }
         if isOpenPullRequestStatus(pr.status) {
             openTimelinePRs.append(pr)

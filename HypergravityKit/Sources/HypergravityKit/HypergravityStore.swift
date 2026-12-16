@@ -469,7 +469,8 @@ final class HypergravityStore {
         resolvedPullRequests(
             for: session,
             pullRequestsByCwd: pullRequestsByCwd,
-            pullRequestsByRef: pullRequestsByRef
+            pullRequestsByRef: pullRequestsByRef,
+            timelineRefs: cachedPullRequestRefs(for: session)
         )
     }
 
@@ -493,11 +494,27 @@ final class HypergravityStore {
         return targets
     }
 
+    @ObservationIgnored
+    private var cachedPullRequestRefsBySessionId: [String: (timeline: [TimelineItem], refs: [GitHubPullRequestRef])] = [:]
+
+    func cachedPullRequestRefs(for session: SessionState) -> [GitHubPullRequestRef] {
+        if let cached = cachedPullRequestRefsBySessionId[session.sessionId] {
+            let sameBackingStorage = cached.timeline.count == session.timeline.count
+                && cached.timeline.withUnsafeBufferPointer(\.baseAddress) == session.timeline.withUnsafeBufferPointer(\.baseAddress)
+            if sameBackingStorage || cached.timeline == session.timeline {
+                return cached.refs
+            }
+        }
+        let refs = extractGitHubPullRequestRefs(from: session.timeline)
+        cachedPullRequestRefsBySessionId[session.sessionId] = (timeline: session.timeline, refs: refs)
+        return refs
+    }
+
     var pullRequestRefTargets: [GitHubPullRequestRef] {
         var refs: [GitHubPullRequestRef] = []
         var seen = Set<GitHubPullRequestRef>()
         for (sessionId, session) in loadedSessions where !archivedSessionIds.contains(sessionId) {
-            for ref in extractGitHubPullRequestRefs(from: session.timeline) where seen.insert(ref).inserted {
+            for ref in cachedPullRequestRefs(for: session) where seen.insert(ref).inserted {
                 refs.append(ref)
             }
         }
@@ -507,7 +524,7 @@ final class HypergravityStore {
     private var validPullRequestRefs: Set<GitHubPullRequestRef> {
         var refs = Set<GitHubPullRequestRef>()
         for session in loadedSessions.values {
-            refs.formUnion(extractGitHubPullRequestRefs(from: session.timeline))
+            refs.formUnion(cachedPullRequestRefs(for: session))
         }
         return refs
     }
@@ -685,6 +702,7 @@ final class HypergravityStore {
         sessionsRefreshTask?.cancel()
         sessionsRefreshTask = nil
         loadedSessions.removeAll()
+        cachedPullRequestRefsBySessionId.removeAll()
         clearAllLoadingSessions()
         activeSessionId = nil
         transientErrorMessage = nil
@@ -1078,6 +1096,7 @@ final class HypergravityStore {
         )
         if resolvedSessionId != summarySessionId {
             loadedSessions.removeValue(forKey: summarySessionId)
+            cachedPullRequestRefsBySessionId.removeValue(forKey: summarySessionId)
             loadedSessions[resolvedSessionId] = SessionState(
                 sessionId: resolvedSessionId,
                 cwd: updated.cwd,
@@ -1211,6 +1230,7 @@ final class HypergravityStore {
         queuedPromptsBySession.removeValue(forKey: summary.sessionId)
         composerDrafts.removeValue(forKey: .session(summary.sessionId))
         loadedSessions.removeValue(forKey: summary.sessionId)
+        cachedPullRequestRefsBySessionId.removeValue(forKey: summary.sessionId)
         clearLoadingSession(summary.sessionId)
         if activeSessionId == summary.sessionId {
             startNewSessionDraft(inheritActiveSessionWorkspace: false)
@@ -1271,6 +1291,7 @@ final class HypergravityStore {
             queuedPromptsBySession.removeValue(forKey: sessionId)
             composerDrafts.removeValue(forKey: .session(sessionId))
             loadedSessions.removeValue(forKey: sessionId)
+            cachedPullRequestRefsBySessionId.removeValue(forKey: sessionId)
             clearLoadingSession(sessionId)
             minConfigEventSequence.removeValue(forKey: sessionId)
             removeSessionConfigValues(for: sessionId)
@@ -1463,7 +1484,7 @@ final class HypergravityStore {
                 let cwd = finishedSession.cwd
                 let branch = finishedSession.gitBranch
                 let timeline = finishedSession.timeline
-                if !cwd.isEmpty || !extractGitHubPullRequestRefs(from: timeline).isEmpty {
+                if !cwd.isEmpty || !self.cachedPullRequestRefs(for: finishedSession).isEmpty {
                     Task {
                         await self.refreshPullRequest(
                             forCwd: cwd,

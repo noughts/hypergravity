@@ -1151,6 +1151,48 @@ struct GitHubPullRequestTests {
         #expect(pullRequestPollIntervalSeconds(for: [:], pullRequestsByRef: [pendingPR.ref!: pendingPR]) == 5)
         #expect(pullRequestPollIntervalSeconds(for: [:], pullRequestsByRef: [:]) == 15)
     }
+
+    @Test @MainActor func cachedPullRequestRefsInvalidatesWhenMiddleTimelineItemChanges() {
+        let store = HypergravityStore()
+        let initialSession = SessionState(
+            sessionId: "s-cache",
+            cwd: "/tmp/repo",
+            timeline: [
+                .toolCall(ToolCallState(toolCallId: "t1", name: "run_command", title: "gh pr create", kind: "execute", status: .inProgress, outputText: nil)),
+                .agentMessage(id: "a1", text: "完了待ちです。")
+            ]
+        )
+
+        #expect(store.cachedPullRequestRefs(for: initialSession).isEmpty)
+
+        let updatedSession = SessionState(
+            sessionId: "s-cache",
+            cwd: "/tmp/repo",
+            timeline: [
+                .toolCall(
+                    ToolCallState(
+                        toolCallId: "t1",
+                        name: "run_command",
+                        title: "gh pr create",
+                        kind: "execute",
+                        status: .completed,
+                        outputText: "作成しました: https://github.com/noughts/hypergravity/pull/999"
+                    )
+                ),
+                .agentMessage(id: "a1", text: "完了待ちです。")
+            ]
+        )
+        let refs = store.cachedPullRequestRefs(for: updatedSession)
+        #expect(refs.map(\.number) == [999])
+    }
+
+    @Test func extractGitHubPullRequestRefsHandlesShortAndMultibyteText() {
+        #expect(extractGitHubPullRequestRefs(from: "").isEmpty)
+        #expect(extractGitHubPullRequestRefs(from: "/pull").isEmpty)
+        #expect(extractGitHubPullRequestRefs(from: "日本語テキストだけで PR URL はありません").isEmpty)
+        let refs = extractGitHubPullRequestRefs(from: "詳細：https://github.com/noughts/hypergravity/pull/42（確認済み）")
+        #expect(refs.map(\.number) == [42])
+    }
 }
 
 private extension PullRequestFetchResult {

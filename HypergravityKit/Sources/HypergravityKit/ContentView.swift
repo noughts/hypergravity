@@ -53,7 +53,7 @@ struct ContentView: View {
             }
             return false
         }
-        let refKeys = extractGitHubPullRequestRefs(from: session.timeline)
+        let refKeys = store.cachedPullRequestRefs(for: session)
             .map(\.identityKey)
             .joined(separator: ",")
         return "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")|\(completedToolCallCount)|\(refKeys)"
