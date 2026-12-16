@@ -1307,15 +1307,22 @@ struct GitWorktreeTests {
         let dirtyCandidate = try #require(candidates.first(where: { $0.path == orphanDirtyCanonical }))
         #expect(cleanCandidate.status == .clean)
         #expect(cleanCandidate.reason == .archivedSession)
+        #expect(cleanCandidate.sizeBytes > 0)
         #expect(dirtyCandidate.status == .dirty)
         #expect(dirtyCandidate.reason == .orphaned)
+        #expect(dirtyCandidate.sizeBytes > 0)
 
         let safeSummary = await removeManagedWorktrees(
             candidates,
             includeDirty: false,
             baseDirectory: worktreesBase.path
         )
-        #expect(safeSummary == WorktreeRemovalSummary(removedCount: 1, skippedDirtyCount: 1, failedCount: 0))
+        #expect(safeSummary == WorktreeRemovalSummary(
+            removedCount: 1,
+            removedBytes: cleanCandidate.sizeBytes,
+            skippedDirtyCount: 1,
+            failedCount: 0
+        ))
         #expect(!FileManager.default.fileExists(atPath: archivedCleanWt.worktreePath))
         #expect(FileManager.default.fileExists(atPath: orphanDirtyWt.worktreePath))
         #expect(FileManager.default.fileExists(atPath: activeWt.worktreePath))
@@ -1325,9 +1332,24 @@ struct GitWorktreeTests {
             includeDirty: true,
             baseDirectory: worktreesBase.path
         )
-        #expect(forceSummary == WorktreeRemovalSummary(removedCount: 1, skippedDirtyCount: 0, failedCount: 0))
+        #expect(forceSummary == WorktreeRemovalSummary(
+            removedCount: 1,
+            removedBytes: dirtyCandidate.sizeBytes,
+            skippedDirtyCount: 0,
+            failedCount: 0
+        ))
         #expect(!FileManager.default.fileExists(atPath: orphanDirtyWt.worktreePath))
         #expect(FileManager.default.fileExists(atPath: activeWt.worktreePath))
+    }
+
+    @Test func parsesDuKilobytesOutputAndFormatsByteCounts() {
+        #expect(parseDuKilobytesOutput("1024\t/Users/example/.hypergravity/worktrees/repo/wt\n") == 1_048_576)
+        #expect(parseDuKilobytesOutput("  0   /tmp/empty\n") == 0)
+        #expect(parseDuKilobytesOutput("") == nil)
+        #expect(parseDuKilobytesOutput("not-a-number\t/tmp") == nil)
+        #expect(formatStorageByteCount(0) == "0 B")
+        #expect(formatStorageByteCount(-10) == "0 B")
+        #expect(!formatStorageByteCount(2_500_000_000).isEmpty)
     }
 
     private func writeTestFile(_ relativePath: String, content: String, in dir: URL) throws {
