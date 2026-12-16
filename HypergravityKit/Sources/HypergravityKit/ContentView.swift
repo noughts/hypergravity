@@ -115,6 +115,18 @@ struct ContentView: View {
                 .navigationTitle(title)
                 .toolbar {
                     if let summary = activeSummary {
+                        if store.supportsForkSession {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button {
+                                    Task { await store.forkSession(summary) }
+                                } label: {
+                                    Image(systemName: "arrow.triangle.branch")
+                                }
+                                .disabled(store.isCreatingSession)
+                                .help(LocalizedStringKey("Fork Conversation"))
+                                .accessibilityLabel(Text("Fork Conversation"))
+                            }
+                        }
                         let isArchived = isSessionArchived(summary)
                         ToolbarItem(placement: .primaryAction) {
                             Button {

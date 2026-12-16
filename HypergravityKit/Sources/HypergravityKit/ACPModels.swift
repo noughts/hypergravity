@@ -406,9 +406,11 @@ nonisolated struct ACPPromptCapabilities: Equatable, Sendable {
 
 nonisolated struct ACPSessionCapabilities: Equatable, Sendable {
     let close: Bool
+    let fork: Bool
 
-    init(close: Bool = false) {
+    init(close: Bool = false, fork: Bool = false) {
         self.close = close
+        self.fork = fork
     }
 }
 
@@ -522,7 +524,8 @@ nonisolated func parsePromptCapabilities(from value: JSONValue?) -> ACPPromptCap
 nonisolated func parseSessionCapabilities(from value: JSONValue?) -> ACPSessionCapabilities {
     let obj = value?.objectValue
     let supportsClose = obj?["close"].map { $0 != .null } ?? false
-    return ACPSessionCapabilities(close: supportsClose)
+    let supportsFork = obj?["fork"].map { $0 != .null } ?? false
+    return ACPSessionCapabilities(close: supportsClose, fork: supportsFork)
 }
 
 nonisolated func parsePromptResponse(from value: JSONValue?) -> ACPPromptResponse {

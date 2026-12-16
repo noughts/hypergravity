@@ -300,6 +300,21 @@ actor ACPProcessClient {
         return ACPSessionCreatedResult(sessionId: resolvedId, configOptions: configOptions)
     }
 
+    func forkSession(sessionId: String, cwd: String) async throws -> ACPSessionCreatedResult {
+        let params: JSONValue = .object([
+            "sessionId": .string(sessionId),
+            "cwd": .string(cwd),
+            "mcpServers": .array([])
+        ])
+        let result = try await sendRequest(method: "session/fork", params: params)
+        guard let obj = result?.objectValue,
+              let forkedSessionId = obj["sessionId"]?.stringValue else {
+            throw ACPClientError.invalidResponse("session/fork missing sessionId")
+        }
+        let configOptions = parseConfigOptions(from: obj["configOptions"])
+        return ACPSessionCreatedResult(sessionId: forkedSessionId, configOptions: configOptions)
+    }
+
     @discardableResult
     func sendPrompt(sessionId: String, text: String, images: [ACPImageContent] = []) async throws -> ACPPromptResponse {
         let contentBlocks = buildPromptContentBlocks(text: text, images: images)

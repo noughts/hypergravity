@@ -719,4 +719,81 @@ struct HypergravityKitTests {
         #expect(store.isLoadingSession == false)
         #expect(store.loadedSessions[summary.sessionId] == nil)
     }
+
+    @Test func parseSessionCapabilitiesParsesForkAndClose() {
+        let both = parseSessionCapabilities(from: .object(["close": .object([:]), "fork": .object([:])]))
+        #expect(both == ACPSessionCapabilities(close: true, fork: true))
+
+        let forkOnly = parseSessionCapabilities(from: .object(["fork": .object([:])]))
+        #expect(forkOnly == ACPSessionCapabilities(close: false, fork: true))
+
+        let nullFork = parseSessionCapabilities(from: .object(["close": .object([:]), "fork": .null]))
+        #expect(nullFork == ACPSessionCapabilities(close: true, fork: false))
+
+        let empty = parseSessionCapabilities(from: nil)
+        #expect(empty == ACPSessionCapabilities(close: false, fork: false))
+    }
+
+    @Test @MainActor func supportsForkSessionReflectsSessionCapabilities() {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        #expect(store.supportsForkSession == false)
+
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.31",
+            promptCapabilities: ACPPromptCapabilities(),
+            sessionCapabilities: ACPSessionCapabilities(close: true, fork: true)
+        )
+        #expect(store.supportsForkSession == true)
+
+        store.connectionState = .ready(
+            serverName: "Antigravity ACP Server",
+            serverVersion: "1.5.31",
+            promptCapabilities: ACPPromptCapabilities(),
+            sessionCapabilities: ACPSessionCapabilities(close: true, fork: false)
+        )
+        #expect(store.supportsForkSession == false)
+    }
+
+    @Test(.enabled(if: liveAgyTestsEnabled))
+    func forkSessionIntegrationWithAgyACP() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard let agyPath = resolveAgyExecutablePath(
+            environment: env,
+            homeDirectory: home,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ) else {
+            return
+        }
+
+        let client = ACPProcessClient(executablePath: agyPath, arguments: agyACPArguments(skipPermissions: false))
+        try await client.start()
+        defer {
+            Task { await client.stop() }
+        }
+
+        let initResult = try await client.initialize()
+        guard initResult.sessionCapabilities.fork else {
+            return
+        }
+
+        let cwd = FileManager.default.currentDirectoryPath
+        let original = try await client.newSession(cwd: cwd)
+        let forked = try await client.forkSession(sessionId: original.sessionId, cwd: cwd)
+
+        #expect(!forked.sessionId.isEmpty)
+        #expect(forked.sessionId != original.sessionId)
+
+        if initResult.sessionCapabilities.close {
+            try? await client.closeSession(sessionId: forked.sessionId)
+            try? await client.closeSession(sessionId: original.sessionId)
+        }
+        try? await client.deleteConversation(sessionId: forked.sessionId)
+        try? await client.deleteConversation(sessionId: original.sessionId)
+    }
 }
