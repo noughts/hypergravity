@@ -216,6 +216,7 @@ struct ComposerAreaView: View {
                                 minLines: 1,
                                 maxLines: 8,
                                 sendKeyBehavior: store.sendKeyBehavior,
+                                pasteboard: pasteboard,
                                 canPasteImages: { store.canPasteImagesFromPasteboard(pasteboard) },
                                 onPasteImages: { store.pasteImagesFromPasteboard(pasteboard) },
                                 onWindowChange: { hostWindowBox.window = $0 },
@@ -631,6 +632,7 @@ struct ComposerTextView: NSViewRepresentable {
     let minLines: Int
     let maxLines: Int
     let sendKeyBehavior: SendKeyBehavior
+    var pasteboard: NSPasteboard = .general
     let canPasteImages: () -> Bool
     let onPasteImages: () -> Bool
     let onWindowChange: (NSWindow?) -> Void
@@ -682,6 +684,7 @@ struct ComposerTextView: NSViewRepresentable {
         textView.onCommandReturn = { [weak coordinator = context.coordinator] event in
             coordinator?.handleCommandReturn(event) ?? false
         }
+        textView.pasteboard = pasteboard
         textView.canPasteImages = { [weak coordinator = context.coordinator] in
             coordinator?.parent.canPasteImages() ?? false
         }
@@ -708,6 +711,7 @@ struct ComposerTextView: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let textView = scrollView.documentView as? ComposerNSTextView else { return }
+        textView.pasteboard = pasteboard
 
         if textView.accessibilityLabel() != accessibilityLabel {
             textView.setAccessibilityLabel(accessibilityLabel)
@@ -900,6 +904,7 @@ final class ComposerNSTextView: NSTextView {
     var canPasteImages: (() -> Bool)?
     var onPasteImages: (() -> Bool)?
     var onWindowChange: ((NSWindow?) -> Void)?
+    var pasteboard: NSPasteboard = .general
 
     /// 入力欄にフォーカスがある状態でツールコールサムネイル等の Quick Look を開いた際に、
     /// `NSTextView` の既定実装が `QLPreviewPanel` のデータソースを乗っ取るのを防ぐ。
@@ -913,23 +918,28 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if super.validateUserInterfaceItem(item) {
-            return true
+        if item.action == #selector(NSText.paste(_:)) {
+            guard isEditable, !hasMarkedText() else { return false }
+            if canPasteImages?() == true {
+                return true
+            }
+            if pasteboard === NSPasteboard.general {
+                return super.validateUserInterfaceItem(item)
+            }
+            return pasteboard.availableType(from: readablePasteboardTypes) != nil
         }
-        if item.action == #selector(NSText.paste(_:)),
-           isEditable,
-           !hasMarkedText(),
-           canPasteImages?() == true {
-            return true
-        }
-        return false
+        return super.validateUserInterfaceItem(item)
     }
 
     override func paste(_ sender: Any?) {
         if !hasMarkedText(), onPasteImages?() == true {
             return
         }
-        super.paste(sender)
+        if pasteboard === NSPasteboard.general {
+            super.paste(sender)
+            return
+        }
+        _ = readSelection(from: pasteboard)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

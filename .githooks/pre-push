@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+has_any_ref=false
+has_non_delete_ref=false
+
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+    [[ -z "${local_sha:-}" ]] && continue
+    has_any_ref=true
+    if [[ "$local_sha" != "$ZERO_SHA" ]]; then
+        has_non_delete_ref=true
+        break
+    fi
+done
+
+if [[ "$has_any_ref" == true && "$has_non_delete_ref" == false ]]; then
+    exit 0
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Git がフックに注入する GIT_DIR 等の環境変数が、テスト内の一時 git リポジトリ操作へ干渉するのを防ぐ
+while IFS= read -r git_var; do
+    [[ -n "$git_var" ]] && unset "$git_var"
+done < <(git rev-parse --local-env-vars)
+
+echo "[pre-push] Running tests via scripts/test.sh..."
+exec "$REPO_ROOT/scripts/test.sh"
