@@ -120,14 +120,14 @@ struct ContentView: View {
                                 Button {
                                     Task { await store.forkSession(summary) }
                                 } label: {
-                                    Image(systemName: "arrow.triangle.branch")
+                                    Label("Fork Conversation", systemImage: "arrow.triangle.branch")
                                 }
                                 .disabled(store.isCreatingSession)
                                 .help(LocalizedStringKey("Fork Conversation"))
-                                .accessibilityLabel(Text("Fork Conversation"))
                             }
                         }
                         let isArchived = isSessionArchived(summary)
+                        let archiveTitle: LocalizedStringKey = isArchived ? "Unarchive Conversation" : "Archive Conversation"
                         ToolbarItem(placement: .primaryAction) {
                             Button {
                                 if isArchived {
@@ -136,10 +136,12 @@ struct ContentView: View {
                                     Task { await store.archiveSession(summary) }
                                 }
                             } label: {
-                                Image(systemName: isArchived ? "tray.and.arrow.up" : "archivebox")
+                                Label(
+                                    archiveTitle,
+                                    systemImage: isArchived ? "tray.and.arrow.up" : "archivebox"
+                                )
                             }
-                            .help(isArchived ? LocalizedStringKey("Unarchive Conversation") : LocalizedStringKey("Archive Conversation"))
-                            .accessibilityLabel(isArchived ? Text("Unarchive Conversation") : Text("Archive Conversation"))
+                            .help(archiveTitle)
                         }
                     }
                 }
@@ -198,13 +200,13 @@ struct ContentView: View {
             .inspectorColumnWidth(min: 240, ideal: 320, max: 720)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
+                    let railTitle: LocalizedStringKey = store.showSessionRail ? "Hide Session Rail" : "Show Session Rail"
                     Button {
                         store.showSessionRail.toggle()
                     } label: {
-                        Image(systemName: "sidebar.right")
+                        Label(railTitle, systemImage: "sidebar.right")
                     }
-                    .help(store.showSessionRail ? LocalizedStringKey("Hide Session Rail") : LocalizedStringKey("Show Session Rail"))
-                    .accessibilityLabel(store.showSessionRail ? Text("Hide Session Rail") : Text("Show Session Rail"))
+                    .help(railTitle)
                     .disabled(!canShowRail)
                 }
             }

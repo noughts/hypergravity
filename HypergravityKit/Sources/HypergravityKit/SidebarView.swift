@@ -361,7 +361,7 @@ struct SidebarView: View {
                         await store.refreshQuotaUsage()
                     }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label("Refresh Conversations", systemImage: "arrow.clockwise")
                 }
                 .help("Refresh Conversations")
                 .disabled(!store.isConnected)
