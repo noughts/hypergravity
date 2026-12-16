@@ -14,6 +14,7 @@ struct SessionRailView: View {
     var previewContextBreakdown: SessionContextBreakdown? = nil
     var previewDuration: SessionDurationSummary? = nil
     var previewBackgroundTasks: [BackgroundTaskInfo]? = nil
+    var previewSubagentLastUpdatedAt: [String: Date]? = nil
     let onSelectConfigOption: (String, String) -> Void
 
     @Environment(\.appearsActive) private var appearsActive
@@ -148,7 +149,8 @@ struct SessionRailView: View {
 
                     SessionSubagentsSection(
                         sessionId: session.sessionId,
-                        subagents: activeSubagents
+                        subagents: activeSubagents,
+                        previewLastUpdatedAt: previewSubagentLastUpdatedAt
                     )
                 }
 
@@ -1822,9 +1824,26 @@ func copyToPasteboard(_ text: String) {
 
 // MARK: - Subagents Section
 
+private struct SubagentPollingTaskID: Equatable {
+    let sessionId: String
+    let subagents: [AgySubagentInvocation]
+}
+
 private struct SessionSubagentsSection: View {
     let sessionId: String
     let subagents: [AgySubagentInvocation]
+    var previewLastUpdatedAt: [String: Date]? = nil
+
+    @State private var fetchedLastUpdatedAt: [String: Date] = [:]
+    @State private var cachedURLs: (sessionId: String, urls: [String: URL])?
+
+    private var displayedLastUpdatedAt: [String: Date] {
+        previewLastUpdatedAt ?? fetchedLastUpdatedAt
+    }
+
+    private var pollingTaskID: SubagentPollingTaskID {
+        SubagentPollingTaskID(sessionId: sessionId, subagents: subagents)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1846,9 +1865,37 @@ private struct SessionSubagentsSection: View {
                     SessionSubagentRow(
                         sessionId: sessionId,
                         subagent: subagent,
-                        allSubagents: subagents
+                        allSubagents: subagents,
+                        lastUpdatedAt: displayedLastUpdatedAt[subagent.id]
                     )
                 }
+            }
+        }
+        .task(id: pollingTaskID) {
+            guard previewLastUpdatedAt == nil else { return }
+            var knownURLs = cachedURLs?.sessionId == sessionId ? cachedURLs?.urls ?? [:] : [:]
+            var parentStamp: SubagentTranscriptFileStamp?
+            while !Task.isCancelled {
+                let currentURLs = knownURLs
+                let currentParentStamp = parentStamp
+                let currentSubagents = subagents
+                let currentSessionId = sessionId
+                let result = await Task.detached(priority: .utility) {
+                    loadSubagentLastUpdatedDatesFromDisk(
+                        for: currentSubagents,
+                        parentSessionId: currentSessionId,
+                        knownURLs: currentURLs,
+                        previousParentStamp: currentParentStamp
+                    )
+                }.value
+
+                knownURLs = result.urls
+                parentStamp = result.parentStamp
+                cachedURLs = (sessionId: sessionId, urls: result.urls)
+                if fetchedLastUpdatedAt != result.lastUpdatedAt {
+                    fetchedLastUpdatedAt = result.lastUpdatedAt
+                }
+                try? await Task.sleep(for: .seconds(1.5))
             }
         }
     }
@@ -1858,6 +1905,7 @@ private struct SessionSubagentRow: View {
     let sessionId: String
     let subagent: AgySubagentInvocation
     let allSubagents: [AgySubagentInvocation]
+    let lastUpdatedAt: Date?
 
     @State private var isShowingPopover = false
     @State private var isHovering = false
@@ -1890,10 +1938,13 @@ private struct SessionSubagentRow: View {
 
                 Spacer(minLength: 4)
 
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 5)
+                HStack(spacing: 6) {
+                    SubagentActivityDot(lastUpdatedAt: lastUpdatedAt)
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.top, 5)
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
@@ -1914,6 +1965,45 @@ private struct SessionSubagentRow: View {
                 subagent: subagent,
                 allSubagents: allSubagents
             )
+        }
+    }
+}
+
+private struct SubagentActivityDot: View {
+    let lastUpdatedAt: Date?
+
+    var body: some View {
+        if let lastUpdatedAt {
+            let staleAt = lastUpdatedAt.addingTimeInterval(subagentActivityStaleThreshold)
+            TimelineView(.explicit([staleAt])) { context in
+                SubagentActivityCircle(
+                    freshness: subagentActivityFreshness(lastUpdatedAt: lastUpdatedAt, now: context.date)
+                )
+            }
+        } else {
+            SubagentActivityCircle(freshness: .unknown)
+        }
+    }
+}
+
+private struct SubagentActivityCircle: View {
+    let freshness: SubagentActivityFreshness
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
+    }
+
+    private var color: Color {
+        switch freshness {
+        case .active:
+            return .green
+        case .stale:
+            return .orange
+        case .unknown:
+            return .secondary.opacity(0.35)
         }
     }
 }
@@ -2093,15 +2183,12 @@ private struct LastUpdatedStatusLabel: View {
     let locale: Locale
 
     var body: some View {
-        let isStale = now.timeIntervalSince(lastUpdatedAt) >= 60
-        Circle()
-            .fill(isStale ? Color.orange : Color.green)
-            .frame(width: 7, height: 7)
-            .accessibilityHidden(true)
+        let freshness = subagentActivityFreshness(lastUpdatedAt: lastUpdatedAt, now: now)
+        SubagentActivityCircle(freshness: freshness)
 
         Text("Last updated \(formattedClockTime(lastUpdatedAt, locale: locale)) (\(subagentLastUpdatedRelativeText(since: lastUpdatedAt, now: now, locale: locale)))")
             .font(.caption.monospacedDigit())
-            .foregroundStyle(isStale ? .orange : .secondary)
+            .foregroundStyle(freshness == .stale ? .orange : .secondary)
             .lineLimit(1)
     }
 }
@@ -2571,17 +2658,38 @@ private func backgroundTaskKindBadge(
                     ]),
                     outputText: nil
                 )
+            ),
+            .toolCall(
+                ToolCallState(
+                    toolCallId: "sub-3",
+                    name: "invoke_subagent",
+                    title: "Run invoke_subagent",
+                    kind: "other",
+                    status: .completed,
+                    rawInput: .object([
+                        "TypeName": .string("research"),
+                        "Role": .string("Altitude Reviewer"),
+                        "Model": .string("flash"),
+                        "Prompt": .string("Waiting for transcript log.")
+                    ]),
+                    outputText: nil
+                )
             )
         ],
         usage: ACPUsage(used: 48_000, size: 1_048_576),
         isRunning: true,
         gitBranch: "feat/subagent-rail"
     )
+    let now = Date()
     SessionRailView(
         session: sampleSession,
         repositoryName: "hypergravity",
         skipPermissionPrompts: false,
         previewChanges: SessionChangesSummary(files: []),
+        previewSubagentLastUpdatedAt: [
+            "sub-1": now.addingTimeInterval(-12),
+            "sub-2": now.addingTimeInterval(-125)
+        ],
         onSelectConfigOption: { _, _ in }
     )
     .frame(width: 280, height: 640)

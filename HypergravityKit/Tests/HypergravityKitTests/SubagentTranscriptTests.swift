@@ -134,4 +134,117 @@ struct SubagentTranscriptTests {
         #expect(subagentLastUpdatedRelativeText(since: base, now: base.addingTimeInterval(180), locale: en) == "3m ago")
         #expect(subagentLastUpdatedRelativeText(since: base, now: base.addingTimeInterval(7200), locale: en) == "2h ago")
     }
+
+    @Test("subagentActivityFreshness classifies nil, active, and stale timestamps at 60s boundary")
+    func activityFreshnessClassification() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(subagentActivityFreshness(lastUpdatedAt: nil, now: base) == .unknown)
+        #expect(subagentActivityFreshness(lastUpdatedAt: base, now: base.addingTimeInterval(0)) == .active)
+        #expect(subagentActivityFreshness(lastUpdatedAt: base, now: base.addingTimeInterval(59.9)) == .active)
+        #expect(subagentActivityFreshness(lastUpdatedAt: base, now: base.addingTimeInterval(60)) == .stale)
+        #expect(subagentActivityFreshness(lastUpdatedAt: base, now: base.addingTimeInterval(180)) == .stale)
+    }
+
+    @Test("resolveSubagentTranscriptURLs resolves mixed direct and parent-paired invocations in one pass")
+    func resolveBatchInvocations() {
+        let direct = AgySubagentInvocation(
+            id: "call-direct",
+            role: "Direct",
+            typeName: "research",
+            prompt: "Direct prompt",
+            model: nil,
+            workspace: nil,
+            status: .completed,
+            outputText: #"Created the following subagent: { "conversationId": "dddd0000-0000-0000-0000-000000000001" }"#
+        )
+        let paired = AgySubagentInvocation(
+            id: "call-paired",
+            role: "Paired",
+            typeName: "research",
+            prompt: "Paired prompt",
+            model: nil,
+            workspace: nil,
+            status: .completed
+        )
+
+        let parentTranscript = """
+        {"step_index":0,"type":"USER_INPUT","created_at":"2026-12-10T10:00:00Z","content":"Run"}
+        {"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-10T10:00:01Z","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\\"Direct\\"","TypeName":"\\"research\\""}},{"name":"invoke_subagent","args":{"Role":"\\"Paired\\"","TypeName":"\\"research\\""}}]}
+        {"step_index":2,"type":"GENERIC","created_at":"2026-12-10T10:00:02Z","content":"Created the following subagent: {\\"conversationId\\": \\"dddd0000-0000-0000-0000-000000000001\\"}"}
+        {"step_index":3,"type":"GENERIC","created_at":"2026-12-10T10:00:03Z","content":"Created the following subagent: {\\"conversationId\\": \\"eeee0000-0000-0000-0000-000000000002\\"}"}
+        """
+
+        let urls = resolveSubagentTranscriptURLs(
+            for: [direct, paired],
+            parentTranscriptText: parentTranscript,
+            brainDirectoryURL: brainDir
+        )
+
+        #expect(
+            urls["call-direct"]?.path
+                == "/tmp/test-brain/dddd0000-0000-0000-0000-000000000001/.system_generated/logs/transcript.jsonl"
+        )
+        #expect(
+            urls["call-paired"]?.path
+                == "/tmp/test-brain/eeee0000-0000-0000-0000-000000000002/.system_generated/logs/transcript.jsonl"
+        )
+    }
+
+    @Test("loadSubagentLastUpdatedDatesFromDisk resolves URLs and reads modification dates from disk")
+    func loadLastUpdatedDatesFromDisk() throws {
+        let tempBrain = FileManager.default.temporaryDirectory
+            .appendingPathComponent("subagent-transcript-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempBrain) }
+
+        let parentId = "parent-0000-0000-0000-000000000001"
+        let childId = "11111111-1111-1111-1111-111111111111"
+
+        let parentURL = agyTranscriptFileURL(sessionId: parentId, brainDirectoryURL: tempBrain)
+        let childURL = agyTranscriptFileURL(sessionId: childId, brainDirectoryURL: tempBrain)
+        try FileManager.default.createDirectory(at: parentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: childURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let parentTranscript = """
+        {"step_index":0,"type":"USER_INPUT","created_at":"2026-12-10T10:00:00Z","content":"Start"}
+        {"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-10T10:00:01Z","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\\"Reviewer\\"","TypeName":"\\"research\\""}}]}
+        {"step_index":2,"type":"GENERIC","created_at":"2026-12-10T10:00:02Z","content":"Created the following subagent: {\\"conversationId\\": \\"\(childId)\\"}"}
+        """
+        try parentTranscript.write(to: parentURL, atomically: true, encoding: .utf8)
+        try "{}\n".write(to: childURL, atomically: true, encoding: .utf8)
+
+        let expectedDate = Date(timeIntervalSince1970: 1_700_000_500)
+        try FileManager.default.setAttributes([.modificationDate: expectedDate], ofItemAtPath: childURL.path)
+
+        let invocation = AgySubagentInvocation(
+            id: "call-1",
+            role: "Reviewer",
+            typeName: "research",
+            prompt: "Review",
+            model: nil,
+            workspace: nil,
+            status: .completed
+        )
+
+        let firstPoll = loadSubagentLastUpdatedDatesFromDisk(
+            for: [invocation],
+            parentSessionId: parentId,
+            knownURLs: [:],
+            brainDirectoryURL: tempBrain
+        )
+        #expect(firstPoll.urls["call-1"] == childURL)
+        #expect(firstPoll.lastUpdatedAt["call-1"] == expectedDate)
+
+        // 2回目は親ファイルを消しても knownURLs から直接 stat できることを確認
+        try FileManager.default.removeItem(at: parentURL)
+        let updatedDate = Date(timeIntervalSince1970: 1_700_000_900)
+        try FileManager.default.setAttributes([.modificationDate: updatedDate], ofItemAtPath: childURL.path)
+
+        let secondPoll = loadSubagentLastUpdatedDatesFromDisk(
+            for: [invocation],
+            parentSessionId: parentId,
+            knownURLs: firstPoll.urls,
+            brainDirectoryURL: tempBrain
+        )
+        #expect(secondPoll.lastUpdatedAt["call-1"] == updatedDate)
+    }
 }
