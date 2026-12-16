@@ -1496,16 +1496,16 @@ struct ToolCallGroupView: View {
                         ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
                             if index > 0 {
                                 Text(", ")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.tertiary)
                             }
                             if segment.category == .other {
                                 Image(systemName: "wrench.and.screwdriver")
                                     .font(.callout)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.tertiary)
                                     .padding(.trailing, 4)
                             }
                             Text(segment.text)
-                                .foregroundStyle(segment.isActive ? Color.primary.opacity(0.85) : Color.secondary)
+                                .foregroundStyle(segment.isActive ? HierarchicalShapeStyle.secondary : .tertiary)
                         }
                     }
                     .font(.title3)
