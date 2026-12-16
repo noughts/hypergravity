@@ -301,7 +301,10 @@ struct ContentView: View {
                 case .plugins:
                     PluginsView()
                 case .storage:
-                    ConversationStorageView { deletedIds in
+                    ConversationStorageView(
+                        activeSessions: store.activeSessions,
+                        archivedSessions: store.archivedSessions
+                    ) { deletedIds in
                         await store.syncAfterConversationStorageChange(deletedIds: deletedIds)
                     }
                 }

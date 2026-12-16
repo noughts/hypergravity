@@ -46,21 +46,14 @@ struct ConversationStorageTests {
     }
 
     @Test func buildsCleanActionArguments() {
-        let filter = ConversationCleanFilter(
-            olderThan: " 30d ",
-            minSize: " 50MB ",
-            keepRecent: 5
-        )
-        #expect(filter.hasAnyCriteria)
         #expect(
-            agyConversationsActionArguments(for: .clean(filter: filter, ids: []), dryRun: true)
-                == ["conversations", "clean", "--dry-run", "--older-than", "30d", "--min-size", "50MB", "--keep-recent", "5"]
+            agyConversationsActionArguments(for: .clean(ids: ["id-1", "id-2"]), dryRun: true)
+                == ["conversations", "clean", "--dry-run", "id-1", "id-2"]
         )
         #expect(
-            agyConversationsActionArguments(for: .clean(filter: ConversationCleanFilter(), ids: ["id-1"]), dryRun: false)
+            agyConversationsActionArguments(for: .clean(ids: ["id-1"]), dryRun: false)
                 == ["conversations", "clean", "--yes", "id-1"]
         )
-        #expect(!ConversationCleanFilter(olderThan: "  ", minSize: "", keepRecent: 0).hasAnyCriteria)
     }
 
     @Test func parsesAgyConversationsListOutput() {
@@ -140,10 +133,7 @@ struct ConversationStorageTests {
         Dry run only; no changes made.
         """
 
-        let action = ConversationStorageAction.clean(
-            filter: ConversationCleanFilter(minSize: "10MB", keepRecent: 5),
-            ids: []
-        )
+        let action = ConversationStorageAction.clean(ids: ["e3c4578c-bc03-4b0d-b790-bcaee1a2c1f6"])
         let preview = parseConversationActionPreview(from: stdout, action: action)
         #expect(preview.hasMatches)
         #expect(preview.matchedCount == 2)
@@ -158,7 +148,7 @@ struct ConversationStorageTests {
     @Test func parsesNoMatchDryRunPreviews() {
         let cleanPreview = parseConversationActionPreview(
             from: "No conversations matched.\n",
-            action: .clean(filter: ConversationCleanFilter(olderThan: "365d"), ids: [])
+            action: .clean(ids: [])
         )
         #expect(!cleanPreview.hasMatches)
         #expect(cleanPreview.matchedCount == 0)
@@ -307,5 +297,72 @@ struct ConversationStorageTests {
                 activeSessionTitle: "Session"
             ) == String(localized: "Storage")
         )
+    }
+
+    @Test func buildsUnusedSessionCleanupItemsAndPlan() {
+        let snapshot = ConversationStorageSnapshot(
+            totalCount: 2,
+            totalSizeText: "20.0 MB",
+            conversations: [
+                SavedConversationItem(
+                    id: "AAA-111",
+                    sizeText: "12.5 MB",
+                    modifiedText: "2026-12-10 05:40",
+                    status: "idle",
+                    title: "Fallback Title From Disk"
+                )
+            ]
+        )
+        let archived = [
+            ACPSessionSummary(sessionId: "aaa-111", cwd: "/tmp/wt1", title: "  ", updatedAt: nil),
+            ACPSessionSummary(sessionId: "AAA-111", cwd: "/tmp/wt1", title: "Duplicate", updatedAt: nil),
+            ACPSessionSummary(sessionId: "bbb-222", cwd: "/tmp/wt2", title: "Archived Without Disk File", updatedAt: nil)
+        ]
+
+        let items = buildUnusedSessionCleanupItems(archivedSessions: archived, snapshot: snapshot)
+        #expect(items.count == 2)
+        #expect(items[0].id == "aaa-111")
+        #expect(items[0].title == "Fallback Title From Disk")
+        #expect(items[0].sizeText == "12.5 MB")
+        #expect(items[0].existsOnDisk)
+        #expect(items[1].id == "bbb-222")
+        #expect(items[1].title == "Archived Without Disk File")
+        #expect(items[1].sizeText == nil)
+        #expect(!items[1].existsOnDisk)
+
+        let dirtyWorktree = ManagedWorktreeCandidate(
+            path: "/Users/example/.hypergravity/worktrees/repo/dirty-wt",
+            repositorySlug: "repo",
+            worktreeName: "dirty-wt",
+            branchName: "hypergravity/dirty-wt",
+            mainRepositoryRoot: "/Users/example/repo",
+            status: .dirty,
+            reason: .orphaned
+        )
+        let dirtyOnlyPlan = UnusedCleanupPlan(archivedSessions: [], worktrees: [dirtyWorktree])
+        #expect(!dirtyOnlyPlan.isEmpty)
+        #expect(dirtyOnlyPlan.cleanWorktrees.isEmpty)
+        #expect(dirtyOnlyPlan.dirtyWorktrees.count == 1)
+        #expect(!dirtyOnlyPlan.hasDeletableTargets(includeDirty: false))
+        #expect(dirtyOnlyPlan.hasDeletableTargets(includeDirty: true))
+    }
+
+    @Test func formatsUnusedCleanupSummaryForVariousOutcomes() {
+        let combined = formatUnusedCleanupSummary(
+            deletedSessionCount: 2,
+            reclaimedSizeText: "22.5 MB",
+            worktreeSummary: WorktreeRemovalSummary(removedCount: 3, skippedDirtyCount: 1, failedCount: 0)
+        )
+        #expect(combined.contains("2"))
+        #expect(combined.contains("22.5 MB"))
+        #expect(combined.contains("3"))
+        #expect(combined.contains("1"))
+
+        let nothing = formatUnusedCleanupSummary(
+            deletedSessionCount: 0,
+            reclaimedSizeText: nil,
+            worktreeSummary: WorktreeRemovalSummary(removedCount: 0, skippedDirtyCount: 0, failedCount: 0)
+        )
+        #expect(!nothing.isEmpty)
     }
 }

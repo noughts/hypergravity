@@ -1251,6 +1251,85 @@ struct GitWorktreeTests {
         return (tempRoot, originBareDir, localCloneDir, worktreesBase)
     }
 
+    @Test func filtersUnusedManagedWorktreePaths() {
+        let base = "/Users/example/.hypergravity/worktrees"
+        let activeWt = "\(base)/repo/active-wt"
+        let activeSubdirWt = "\(base)/repo/active-subdir-wt"
+        let archivedWt = "\(base)/repo/archived-wt"
+        let orphanWt = "\(base)/repo/orphan-wt"
+        let unmanagedPath = "/Users/example/other/repo"
+
+        let result = filterUnusedManagedWorktreePaths(
+            managedPaths: [orphanWt, activeWt, activeSubdirWt, archivedWt, unmanagedPath, orphanWt],
+            activeSessionCwds: [activeWt, "\(activeSubdirWt)/Sources"],
+            archivedSessionCwds: [archivedWt],
+            baseDirectory: base
+        )
+
+        #expect(result.count == 2)
+        #expect(result[0].path == archivedWt)
+        #expect(result[0].reason == .archivedSession)
+        #expect(result[1].path == orphanWt)
+        #expect(result[1].reason == .orphaned)
+    }
+
+    @Test func inspectsAndRemovesUnusedManagedWorktreesWithCleanAndForceModes() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-unused-wt-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tempRoot.appendingPathComponent("sample-repo", isDirectory: true)
+        let worktreesBase = tempRoot.appendingPathComponent("worktrees", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        try runTestGit(["init"], in: repoDir)
+        try runTestGit(["config", "user.email", "test@example.com"], in: repoDir)
+        try runTestGit(["config", "user.name", "Test User"], in: repoDir)
+        try writeTestFile("README.md", content: "hello\n", in: repoDir)
+        try runTestGit(["add", "README.md"], in: repoDir)
+        try runTestGit(["commit", "-m", "Initial commit"], in: repoDir)
+
+        let activeWt = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        let archivedCleanWt = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+        let orphanDirtyWt = try await createGitWorktree(for: repoDir.path, baseDirectory: worktreesBase.path)
+
+        try writeTestFile("uncommitted.txt", content: "dirty\n", in: URL(fileURLWithPath: orphanDirtyWt.worktreePath))
+
+        let candidates = await inspectUnusedManagedWorktrees(
+            activeSessionCwds: [activeWt.worktreePath],
+            archivedSessionCwds: [archivedCleanWt.worktreePath],
+            baseDirectory: worktreesBase.path
+        )
+
+        let archivedCleanCanonical = URL(fileURLWithPath: archivedCleanWt.worktreePath).resolvingSymlinksInPath().standardizedFileURL.path
+        let orphanDirtyCanonical = URL(fileURLWithPath: orphanDirtyWt.worktreePath).resolvingSymlinksInPath().standardizedFileURL.path
+        #expect(candidates.count == 2)
+        let cleanCandidate = try #require(candidates.first(where: { $0.path == archivedCleanCanonical }))
+        let dirtyCandidate = try #require(candidates.first(where: { $0.path == orphanDirtyCanonical }))
+        #expect(cleanCandidate.status == .clean)
+        #expect(cleanCandidate.reason == .archivedSession)
+        #expect(dirtyCandidate.status == .dirty)
+        #expect(dirtyCandidate.reason == .orphaned)
+
+        let safeSummary = await removeManagedWorktrees(
+            candidates,
+            includeDirty: false,
+            baseDirectory: worktreesBase.path
+        )
+        #expect(safeSummary == WorktreeRemovalSummary(removedCount: 1, skippedDirtyCount: 1, failedCount: 0))
+        #expect(!FileManager.default.fileExists(atPath: archivedCleanWt.worktreePath))
+        #expect(FileManager.default.fileExists(atPath: orphanDirtyWt.worktreePath))
+        #expect(FileManager.default.fileExists(atPath: activeWt.worktreePath))
+
+        let forceSummary = await removeManagedWorktrees(
+            [dirtyCandidate],
+            includeDirty: true,
+            baseDirectory: worktreesBase.path
+        )
+        #expect(forceSummary == WorktreeRemovalSummary(removedCount: 1, skippedDirtyCount: 0, failedCount: 0))
+        #expect(!FileManager.default.fileExists(atPath: orphanDirtyWt.worktreePath))
+        #expect(FileManager.default.fileExists(atPath: activeWt.worktreePath))
+    }
+
     private func writeTestFile(_ relativePath: String, content: String, in dir: URL) throws {
         let url = dir.appendingPathComponent(relativePath)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
