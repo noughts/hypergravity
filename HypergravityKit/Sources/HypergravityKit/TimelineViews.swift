@@ -449,7 +449,7 @@ private struct InlineMarkdownText: View {
     }
 }
 
-private enum InlineCodeStyle {
+enum InlineCodeStyle {
     static let horizontalPadding: CGFloat = 4
     static let verticalPadding: CGFloat = 1
     static let outerSpacing: CGFloat = 1.5
@@ -623,7 +623,7 @@ private struct MarkdownTextView: View {
     }
 }
 
-private struct MarkdownTextViewRepresentable: NSViewRepresentable {
+struct MarkdownTextViewRepresentable: NSViewRepresentable {
     enum Content: Hashable {
         case inline(
             attributed: AttributedString,
@@ -658,6 +658,10 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSTextView {
+        makeTextView(coordinator: context.coordinator)
+    }
+
+    func makeTextView(coordinator: Coordinator) -> NSTextView {
         let textStorage = NSTextStorage()
         let layoutManager = MarkdownLayoutManager()
         let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
@@ -667,7 +671,7 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
         textStorage.addLayoutManager(layoutManager)
 
         let textView = InlineCodeNSTextView(frame: .zero, textContainer: textContainer)
-        textView.delegate = context.coordinator
+        textView.delegate = coordinator
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
@@ -693,7 +697,7 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
             .foregroundColor: NSColor.linkColor,
             .cursor: NSCursor.pointingHand,
         ]
-        applyContent(to: textView, coordinator: context.coordinator)
+        applyContent(to: textView, coordinator: coordinator)
         return textView
     }
 
@@ -703,11 +707,14 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView textView: NSTextView, context: Context) -> CGSize? {
+        measureSize(proposal: proposal, in: textView, coordinator: context.coordinator)
+    }
+
+    func measureSize(proposal: ProposedViewSize, in textView: NSTextView, coordinator: Coordinator) -> CGSize? {
         guard let layoutManager = textView.layoutManager,
               let textContainer = textView.textContainer else {
             return nil
         }
-        let coordinator = context.coordinator
         let entry = coordinator.renderedEntry
         let verticalInset = textView.textContainerInset.height * 2
 
@@ -989,7 +996,7 @@ nonisolated func localImagePixelSize(at url: URL) -> CGSize? {
 
 /// ローカル画像のデコード結果と表示サイズを保持する揮発性メモリキャッシュ。
 @MainActor
-private final class LocalImageCache {
+final class LocalImageCache {
     static let markdown = LocalImageCache(countLimit: 64, maxDisplayWidth: 480, maxDisplayHeight: 480, maxDecodePixelSize: 960)
     static let toolCallThumbnail = LocalImageCache(countLimit: 128, maxDisplayWidth: 200, maxDisplayHeight: 120, maxDecodePixelSize: 400)
 
