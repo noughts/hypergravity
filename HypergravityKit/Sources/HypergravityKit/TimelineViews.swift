@@ -59,6 +59,24 @@ struct TimelineTimestampText: View {
     }
 }
 
+@MainActor
+private let inlineImageCache: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
+    cache.countLimit = 64
+    return cache
+}()
+
+@MainActor
+func cachedInlineImage(for image: ACPImageContent) -> NSImage? {
+    let key = image.id as NSString
+    if let cached = inlineImageCache.object(forKey: key) {
+        return cached
+    }
+    guard let decoded = NSImage(data: image.data) else { return nil }
+    inlineImageCache.setObject(decoded, forKey: key)
+    return decoded
+}
+
 private struct UserMessageBubble: View {
     let text: String
     let images: [ACPImageContent]
@@ -76,7 +94,7 @@ private struct UserMessageBubble: View {
                 if !images.isEmpty {
                     HStack(spacing: 8) {
                         ForEach(images) { image in
-                            if let nsImage = NSImage(data: image.data) {
+                            if let nsImage = cachedInlineImage(for: image) {
                                 let label = image.filename ?? String(localized: "Image")
                                 Button {
                                     openQuickLook(for: image)
@@ -747,6 +765,16 @@ private struct MarkdownTextViewRepresentable: NSViewRepresentable {
             return measured.size
         }
 
+        // NSHostingView.minSize() や HStack の最小幅プローブ（width == 0）は、
+        // 外側の `.padding(.horizontal, -InlineCodeStyle.horizontalInset)` を通じて
+        // `rawWidth == InlineCodeStyle.horizontalInset * 2`（実質テキスト幅 0）として届く。
+        // ここで NSLayoutManager.ensureLayout を走らせると 1文字1行の極細レイアウトでメインスレッドをブロックし、
+        // 直後の実幅レイアウトで textContainer.containerSize が再無効化されて二重レイアウトになる。
+        let minimumUsableWidth = InlineCodeStyle.horizontalInset * 2
+        if rawWidth <= minimumUsableWidth {
+            return CGSize(width: minimumUsableWidth, height: coordinator.lastMeasurement?.size.height ?? 1)
+        }
+
         let targetWidth = max(rawWidth, 1)
         if let last = coordinator.lastMeasurement {
             if abs(last.size.width - targetWidth) < 0.01 {
@@ -1024,6 +1052,10 @@ private final class LocalImageCache {
 
     func cachedImage(for url: URL) -> NSImage? {
         imageCache.object(forKey: url as NSURL)
+    }
+
+    func cachedDisplaySize(for url: URL) -> CGSize? {
+        displaySizeCache[url]
     }
 
     /// 副作用: 未キャッシュのローカル画像についてヘッダのみ読み取り、表示サイズまたは失敗状態を記録する。
@@ -1831,7 +1863,7 @@ struct ToolCallThumbnailView: View {
         self.onPreview = onPreview
         switch thumbnail {
         case .inline(let image):
-            _loadedImage = State(initialValue: NSImage(data: image.data))
+            _loadedImage = State(initialValue: cachedInlineImage(for: image))
         case .file(let url):
             _loadedImage = State(initialValue: LocalImageCache.toolCallThumbnail.cachedImage(for: url))
         }
@@ -1842,7 +1874,9 @@ struct ToolCallThumbnailView: View {
             if let nsImage = loadedImage {
                 thumbnailContainer(nsImage)
             } else if case .file(let url) = thumbnail,
-                      let placeholderSize = LocalImageCache.toolCallThumbnail.displaySize(for: url) {
+                      !LocalImageCache.toolCallThumbnail.isKnownFailure(for: url) {
+                let placeholderSize = LocalImageCache.toolCallThumbnail.cachedDisplaySize(for: url)
+                    ?? CGSize(width: 120, height: 80)
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.primary.opacity(0.05))
                     .frame(width: placeholderSize.width, height: placeholderSize.height)
@@ -1862,7 +1896,7 @@ struct ToolCallThumbnailView: View {
         switch thumbnail {
         case .inline(let image):
             if loadedImage == nil {
-                loadedImage = NSImage(data: image.data)
+                loadedImage = cachedInlineImage(for: image)
             }
         case .file(let url):
             let cache = LocalImageCache.toolCallThumbnail
