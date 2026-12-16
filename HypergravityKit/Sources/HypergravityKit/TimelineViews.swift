@@ -150,6 +150,7 @@ private struct AgentMessageView: View {
     let timestamp: Date?
 
     @Environment(\.openSession) private var openSession
+    @Environment(\.openMarkdownPreview) private var openMarkdownPreview
     /// 開く前に確認を求めているリンク
     @State private var pendingLinkURL: URL?
     /// Quick Look でプレビュー表示中のローカルファイル
@@ -183,12 +184,20 @@ private struct AgentMessageView: View {
         }
         .onHover { isHovering = $0 }
         // http(s) はそのまま開き、conversation:// は対象セッションへ移動し、
-        // 読み取り可能なローカルファイルは Quick Look でプレビューする。
+        // 読み取り可能な Markdown ファイルはアプリ内プレビューシートで表示し、
+        // その他のローカルファイルは Quick Look でプレビューする。
         // それ以外のスキームや開けないファイルは ACP の "Rendering Agent Content" に従い確認する。
         .environment(\.openURL, OpenURLAction { url in
             switch timelineLinkAction(for: url) {
             case .system:
                 return .systemAction
+            case .markdownPreview(let fileURL):
+                if let openMarkdownPreview {
+                    openMarkdownPreview(fileURL)
+                } else {
+                    previewURL = fileURL
+                }
+                return .handled
             case .quickLook(let fileURL):
                 previewURL = fileURL
                 return .handled
@@ -237,7 +246,7 @@ private struct AgentMessageContentView: View {
     }
 }
 
-private struct MarkdownSegmentsView: View {
+struct MarkdownSegmentsView: View {
     let segments: [MarkdownSegment]
     var foregroundColor: NSColor = .labelColor
 
@@ -533,7 +542,7 @@ final class ValueCache<Key: Hashable, Value> {
 
 /// セル再利用時の再パース・再レイアウトを避けるための揮発性インメモリ描画キャッシュ。
 @MainActor
-private final class MarkdownRenderCache {
+final class MarkdownRenderCache {
     static let shared = MarkdownRenderCache()
 
     struct MeasuredEntry {
@@ -585,7 +594,7 @@ private final class MarkdownRenderCache {
         }
     }
 
-    func renderedEntry(for content: MarkdownTextViewRepresentable.Content) -> RenderedEntry {
+    fileprivate func renderedEntry(for content: MarkdownTextViewRepresentable.Content) -> RenderedEntry {
         renderedCache.getOrInsert(content) {
             let rendered: NSAttributedString
             let hasInlineCode: Bool
@@ -1214,7 +1223,7 @@ private func markdownImageFailurePlaceholder(url: URL) -> some View {
 }
 
 /// 表示用の行き先。ファイルはホームを `~` に縮めたパス、それ以外は URL 全体
-private func displayLocation(of url: URL) -> String {
+func displayLocation(of url: URL) -> String {
     url.isFileURL ? abbreviateHomePath(url.path) : url.absoluteString
 }
 
@@ -3638,20 +3647,51 @@ struct OpenSessionAction: Equatable {
     }
 }
 
+struct OpenMarkdownPreviewAction: Equatable {
+    private let ownerId: ObjectIdentifier
+    private let handler: @MainActor (URL) -> Void
+
+    init(owner: AnyObject, handler: @escaping @MainActor (URL) -> Void) {
+        self.ownerId = ObjectIdentifier(owner)
+        self.handler = handler
+    }
+
+    @MainActor
+    func callAsFunction(_ fileURL: URL) {
+        handler(fileURL)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.ownerId == rhs.ownerId
+    }
+}
+
 extension EnvironmentValues {
     @Entry var openSession: OpenSessionAction? = nil
+    @Entry var openMarkdownPreview: OpenMarkdownPreviewAction? = nil
 }
 
 nonisolated enum TimelineLinkAction: Equatable, Sendable {
     case system
+    case markdownPreview(URL)
     case quickLook(URL)
     case session(String)
     case confirm(URL)
 }
 
+private nonisolated let markdownFileExtensions: Set<String> = [
+    "md", "markdown", "mdown", "mkd",
+]
+
+/// ファイル URL が Markdown ドキュメントかどうかを拡張子から判定する。
+nonisolated func isMarkdownFileURL(_ url: URL) -> Bool {
+    guard url.isFileURL else { return false }
+    return markdownFileExtensions.contains(url.pathExtension.lowercased())
+}
+
 /// タイムライン上のリンクをクリックしたときの処理を決める。
 /// http(s) はシステムに任せ、conversation:// は対象セッションへ移動し、
-/// 読み取り可能なローカルファイルはフラグメント等を除いたパスで Quick Look 表示する。
+/// 読み取り可能なローカル Markdown ファイルはアプリ内プレビュー、その他は Quick Look 表示する。
 /// それ以外は ACP の "Rendering Agent Content" に従い開く前にユーザーの確認を求める。
 nonisolated func timelineLinkAction(
     for url: URL,
@@ -3664,6 +3704,9 @@ nonisolated func timelineLinkAction(
         return .session(sessionId)
     }
     if let fileURL = normalizedLocalFileURL(for: url), isReadableFile(fileURL) {
+        if isMarkdownFileURL(fileURL) {
+            return .markdownPreview(fileURL)
+        }
         return .quickLook(fileURL)
     }
     return .confirm(url)

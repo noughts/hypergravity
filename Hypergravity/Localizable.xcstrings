@@ -756,6 +756,23 @@
         }
       }
     },
+    "Back" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "戻る"
+          }
+        }
+      }
+    },
     "Background Tasks" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1539,6 +1556,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "画像を読み込めませんでした"
+          }
+        }
+      }
+    },
+    "Could Not Load Markdown File" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could Not Load Markdown File"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown ファイルを読み込めませんでした"
           }
         }
       }
@@ -3243,6 +3277,23 @@
         }
       }
     },
+    "Loading..." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み込み中..."
+          }
+        }
+      }
+    },
     "Local" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3468,6 +3519,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最小サイズ"
+          }
+        }
+      }
+    },
+    "More Actions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More Actions"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その他のアクション"
           }
         }
       }
@@ -3875,6 +3943,23 @@
         }
       }
     },
+    "Open in Default App" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in Default App"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトアプリで開く"
+          }
+        }
+      }
+    },
     "Open Settings to change permission prompt behavior" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4277,6 +4362,23 @@
         }
       }
     },
+    "Preview" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビュー"
+          }
+        }
+      }
+    },
     "Preview Clean..." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4551,6 +4653,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "会話一覧を更新"
+          }
+        }
+      }
+    },
+    "Reload" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再読み込み"
           }
         }
       }
@@ -5537,6 +5656,23 @@
         }
       }
     },
+    "Source" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Source"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ソース"
+          }
+        }
+      }
+    },
     "Specify one or more conditions. A dry-run preview is always shown before deleting." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5742,6 +5878,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "システム・ツール"
+          }
+        }
+      }
+    },
+    "The file is not valid UTF-8 text." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file is not valid UTF-8 text."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有効な UTF-8 テキストファイルではありません。"
           }
         }
       }

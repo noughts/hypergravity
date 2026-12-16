@@ -22,6 +22,7 @@ struct ContentView: View {
     @State private var prRefreshTrigger = 0
     @State private var inspectorTab: SessionInspectorTab = .info
     @State private var terminalManager = SessionTerminalManager()
+    @State private var previewMarkdownFile: MarkdownPreviewFile?
 
     init(
         store: HypergravityStore,
@@ -244,6 +245,16 @@ struct ContentView: View {
         }
         .environment(\.thoughtTranslationCache, store.thoughtTranslation.cache)
         .environment(\.sessionTerminalManager, terminalManager)
+        .environment(\.openSession, OpenSessionAction(owner: store) { sessionId in
+            Task { await store.selectSession(id: sessionId) }
+        })
+        .environment(\.openMarkdownPreview, OpenMarkdownPreviewAction(owner: store) { fileURL in
+            previewMarkdownFile = MarkdownPreviewFile(url: fileURL)
+        })
+        .sheet(item: $previewMarkdownFile) { file in
+            MarkdownPreviewSheetView(url: file.url)
+                .font(.title2)
+        }
         .background(ThoughtTranslationHostView(coordinator: store.thoughtTranslation))
         .onAppear {
             terminalManager.onRunRequest = { command in
@@ -293,9 +304,6 @@ struct ContentView: View {
                         thoughtTranslationStrategy: store.thoughtTranslationStrategy
                     )
                     .id(session.sessionId)
-                    .environment(\.openSession, OpenSessionAction(owner: store) { sessionId in
-                        Task { await store.selectSession(id: sessionId) }
-                    })
                 }
                 if !session.pendingPermissions.isEmpty || !session.pendingElicitations.isEmpty {
                     VStack(spacing: 8) {

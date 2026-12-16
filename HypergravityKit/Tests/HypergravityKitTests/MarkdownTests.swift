@@ -712,4 +712,88 @@ struct MarkdownTests {
         #expect(ns.attribute(.foregroundColor, at: linkLoc, effectiveRange: nil) as? NSColor == .linkColor)
         #expect(ns.attribute(.foregroundColor, at: listLoc, effectiveRange: nil) as? NSColor == .secondaryLabelColor)
     }
+
+    @Test func isMarkdownFileURLRecognizesMarkdownExtensions() {
+        #expect(isMarkdownFileURL(URL(filePath: "/tmp/design.md")))
+        #expect(isMarkdownFileURL(URL(filePath: "/tmp/README.MD")))
+        #expect(isMarkdownFileURL(URL(filePath: "/tmp/spec.markdown")))
+        #expect(isMarkdownFileURL(URL(filePath: "/tmp/notes.mdown")))
+        #expect(isMarkdownFileURL(URL(filePath: "/tmp/guide.mkd")))
+
+        #expect(!isMarkdownFileURL(URL(filePath: "/tmp/main.swift")))
+        #expect(!isMarkdownFileURL(URL(filePath: "/tmp/plain.txt")))
+        #expect(!isMarkdownFileURL(URL(filePath: "/tmp/README")))
+        #expect(!isMarkdownFileURL(URL(string: "https://example.com/readme.md")!))
+    }
+
+    @Test func timelineLinkActionOpensReadableMarkdownFilesInPreviewSheet() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-md-link-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mdFile = tempDir.appending(path: "design doc.md")
+        try Data("# Title\n".utf8).write(to: mdFile)
+        let upperFile = tempDir.appending(path: "README.MARKDOWN")
+        try Data("# README\n".utf8).write(to: upperFile)
+
+        let expectedMD = URL(filePath: mdFile.path(percentEncoded: false))
+        #expect(timelineLinkAction(for: mdFile) == .markdownPreview(expectedMD))
+
+        let fragmentURL = URL(string: "\(mdFile.absoluteString)#L10-L20")!
+        #expect(timelineLinkAction(for: fragmentURL) == .markdownPreview(expectedMD))
+
+        let expectedUpper = URL(filePath: upperFile.path(percentEncoded: false))
+        #expect(timelineLinkAction(for: upperFile) == .markdownPreview(expectedUpper))
+
+        let missingMD = tempDir.appending(path: "missing.md")
+        #expect(timelineLinkAction(for: missingMD) == .confirm(missingMD))
+    }
+
+    @Test func resolveMarkdownLinkURLResolvesRelativePathsAndPreservesOthers() {
+        let docURL = URL(filePath: "/workspace/docs/design.md")
+
+        #expect(
+            resolveMarkdownLinkURL(URL(string: "./other.md")!, relativeTo: docURL)
+                == URL(filePath: "/workspace/docs/other.md")
+        )
+        #expect(
+            resolveMarkdownLinkURL(URL(string: "../README.md#section")!, relativeTo: docURL)
+                == URL(filePath: "/workspace/README.md")
+        )
+        #expect(
+            resolveMarkdownLinkURL(URL(string: "https://example.com/a.md")!, relativeTo: docURL)
+                == URL(string: "https://example.com/a.md")
+        )
+        #expect(
+            resolveMarkdownLinkURL(URL(string: "conversation://abc-123")!, relativeTo: docURL)
+                == URL(string: "conversation://abc-123")
+        )
+        #expect(
+            resolveMarkdownLinkURL(URL(string: "#heading")!, relativeTo: docURL)
+                == docURL
+        )
+    }
+
+    @Test func loadMarkdownFileContentHandlesValidMissingAndInvalidUTF8Files() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-md-load-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let validFile = tempDir.appending(path: "valid.md")
+        try Data("# こんにちは\n\n本文".utf8).write(to: validFile)
+        #expect(loadMarkdownFileContent(at: validFile) == .success("# こんにちは\n\n本文"))
+
+        let invalidUTF8File = tempDir.appending(path: "binary.md")
+        try Data([0xFF, 0xFE, 0x00, 0x01]).write(to: invalidUTF8File)
+        #expect(loadMarkdownFileContent(at: invalidUTF8File) == .failure(.invalidUTF8))
+
+        let missingFile = tempDir.appending(path: "missing.md")
+        if case .failure(.unreadable) = loadMarkdownFileContent(at: missingFile) {
+            // expected
+        } else {
+            Issue.record("Expected unreadable error for missing file")
+        }
+    }
 }
