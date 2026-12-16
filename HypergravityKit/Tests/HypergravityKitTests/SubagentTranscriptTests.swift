@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import HypergravityKit
 
@@ -143,6 +144,28 @@ struct SubagentTranscriptTests {
         #expect(subagentActivityFreshness(lastUpdatedAt: base, now: base.addingTimeInterval(59.9)) == .active)
         #expect(subagentActivityFreshness(lastUpdatedAt: base, now: base.addingTimeInterval(60)) == .stale)
         #expect(subagentActivityFreshness(lastUpdatedAt: base, now: base.addingTimeInterval(180)) == .stale)
+    }
+
+    @Test("SubagentActivityTimelineSchedule starts with startDate and transitions at staleAt only when in the future")
+    func activityTimelineScheduleEntries() {
+        let lastUpdatedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let staleAt = lastUpdatedAt.addingTimeInterval(subagentActivityStaleThreshold)
+        let schedule = SubagentActivityTimelineSchedule(staleAt: staleAt)
+
+        let activeNow = lastUpdatedAt.addingTimeInterval(12)
+        let activeEntries = schedule.entries(from: activeNow, mode: .normal)
+        #expect(activeEntries == [activeNow, staleAt])
+        #expect(subagentActivityFreshness(lastUpdatedAt: lastUpdatedAt, now: activeEntries[0]) == .active)
+        #expect(subagentActivityFreshness(lastUpdatedAt: lastUpdatedAt, now: activeEntries[1]) == .stale)
+
+        let boundaryEntries = schedule.entries(from: staleAt, mode: .normal)
+        #expect(boundaryEntries == [staleAt])
+        #expect(subagentActivityFreshness(lastUpdatedAt: lastUpdatedAt, now: boundaryEntries[0]) == .stale)
+
+        let staleNow = lastUpdatedAt.addingTimeInterval(125)
+        let staleEntries = schedule.entries(from: staleNow, mode: .normal)
+        #expect(staleEntries == [staleNow])
+        #expect(subagentActivityFreshness(lastUpdatedAt: lastUpdatedAt, now: staleEntries[0]) == .stale)
     }
 
     @Test("resolveSubagentTranscriptURLs resolves mixed direct and parent-paired invocations in one pass")

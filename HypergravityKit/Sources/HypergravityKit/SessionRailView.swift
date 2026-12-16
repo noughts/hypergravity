@@ -1969,13 +1969,21 @@ private struct SessionSubagentRow: View {
     }
 }
 
+nonisolated struct SubagentActivityTimelineSchedule: TimelineSchedule, Equatable {
+    let staleAt: Date
+
+    func entries(from startDate: Date, mode: Mode) -> [Date] {
+        staleAt > startDate ? [startDate, staleAt] : [startDate]
+    }
+}
+
 private struct SubagentActivityDot: View {
     let lastUpdatedAt: Date?
 
     var body: some View {
         if let lastUpdatedAt {
             let staleAt = lastUpdatedAt.addingTimeInterval(subagentActivityStaleThreshold)
-            TimelineView(.explicit([staleAt])) { context in
+            TimelineView(SubagentActivityTimelineSchedule(staleAt: staleAt)) { context in
                 SubagentActivityCircle(
                     freshness: subagentActivityFreshness(lastUpdatedAt: lastUpdatedAt, now: context.date)
                 )
