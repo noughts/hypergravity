@@ -102,6 +102,14 @@ nonisolated struct TimelineScrollState: Equatable, Sendable {
         )
     }
 
+    func unpinningForScrollJump() -> TimelineScrollState {
+        TimelineScrollState(
+            isPinnedToBottom: false,
+            hasUnreadMessages: hasUnreadMessages,
+            scrollAnchorMinY: nil
+        )
+    }
+
     func resettingForSessionChange() -> TimelineScrollState {
         TimelineScrollState()
     }
@@ -134,6 +142,93 @@ nonisolated func visibleTimelineTail(for entries: [TimelineDisplayEntry]) -> Vis
         lastItemID: lastItemID,
         isUserMessage: isUserMessage
     )
+}
+
+nonisolated struct StickyUserMessage: Equatable, Sendable {
+    let id: String
+    let text: String
+    let images: [ACPImageContent]
+    let timestamp: Date?
+}
+
+/// 指定 ID に一致するユーザーメッセージを返す。
+nonisolated func stickyUserMessage(
+    withID id: String,
+    in entries: [TimelineDisplayEntry]
+) -> StickyUserMessage? {
+    for entry in entries {
+        if case .item(.userMessage(let entryID, let text, let images, let timestamp)) = entry,
+           entryID == id {
+            return StickyUserMessage(id: entryID, text: text, images: images, timestamp: timestamp)
+        }
+    }
+    return nil
+}
+
+nonisolated struct StickyUserMessageCandidate: Equatable, Sendable {
+    let id: String
+    let contentMinY: Double
+}
+
+nonisolated struct StickyUserMessagePlacement: Equatable, Sendable {
+    let messageID: String
+    /// 次のユーザーメッセージが下から近づいたときの押し上げオフセット（0 以下）
+    let pushUpOffset: Double
+}
+
+/// Sticky ヘッダー内バブルの上端余白（pt）。この位置で元のバブルと 0px シフトで切り替える。
+nonisolated let stickyUserMessageTopPadding: Double = 8
+
+/// 現在のスクロール位置に対して、最上部に stick 表示すべきユーザーメッセージと押し上げ量を返す。
+/// UITableView のセクションヘッダーと同様に、バブル上端が `topPadding` に到達した時点で固定表示へ切り替え、
+/// 次のユーザーメッセージが近づくと `topPadding` 分の余白を保ったまま押し上げる。
+/// `sortedCandidates` は `contentMinY` 昇順に並んでいることを前提とする。
+nonisolated func stickyUserMessagePlacement(
+    sortedCandidates: [StickyUserMessageCandidate],
+    visibleMinY: Double,
+    topInset: Double = 0,
+    headerHeight: Double = 60,
+    topPadding: Double = stickyUserMessageTopPadding
+) -> StickyUserMessagePlacement? {
+    let viewportTopY = visibleMinY + topInset
+
+    var activeIndex: Int?
+    for (index, candidate) in sortedCandidates.enumerated() {
+        if candidate.contentMinY - viewportTopY < topPadding {
+            activeIndex = index
+        } else {
+            break
+        }
+    }
+    guard let activeIndex else { return nil }
+
+    let active = sortedCandidates[activeIndex]
+    if activeIndex + 1 < sortedCandidates.count {
+        let nextMinYInViewport = sortedCandidates[activeIndex + 1].contentMinY - viewportTopY
+        let availableHeaderHeight = nextMinYInViewport - topPadding
+        if availableHeaderHeight == 0 {
+            return nil
+        }
+        if headerHeight > 0, availableHeaderHeight < headerHeight {
+            let offset = ((availableHeaderHeight - headerHeight) * 2).rounded() / 2
+            return StickyUserMessagePlacement(
+                messageID: active.id,
+                pushUpOffset: offset
+            )
+        }
+    }
+
+    return StickyUserMessagePlacement(messageID: active.id, pushUpOffset: 0)
+}
+
+private nonisolated struct TimelineScrollEdgeFlags: Equatable, Sendable {
+    let isAtBottom: Bool
+    let stickyPlacement: StickyUserMessagePlacement?
+}
+
+@Observable
+private final class StickyHeaderState {
+    var placement: StickyUserMessagePlacement?
 }
 
 nonisolated func visibleTimelineWindow(
@@ -281,6 +376,11 @@ struct TimelineScrollView: View {
         var followScrollTask: Task<Void, Never>?
         var pendingAnimationDuration: Double?
         var pendingForce = false
+        private var userMessageMinYByID: [String: Double] = [:]
+        private(set) var sortedUserMessageCandidates: [StickyUserMessageCandidate] = []
+        var lastVisibleMinY: Double = 0
+        var lastTopInset: Double = 0
+        var stickyHeaderHeight: Double = 60
         let prependAnchor = ScrollViewPrependAnchorController()
 
         init(state: TimelineScrollState, showThoughts: Bool) {
@@ -294,6 +394,35 @@ struct TimelineScrollView: View {
             pendingAnimationDuration = nil
             pendingForce = false
         }
+
+        func setUserMessageMinY(_ minY: Double, for id: String) {
+            guard userMessageMinYByID[id] != minY else { return }
+            userMessageMinYByID[id] = minY
+            rebuildSortedCandidates()
+        }
+
+        func removeUserMessage(id: String) {
+            guard userMessageMinYByID.removeValue(forKey: id) != nil else { return }
+            rebuildSortedCandidates()
+        }
+
+        func currentStickyPlacement(
+            visibleMinY: Double? = nil,
+            topInset: Double? = nil
+        ) -> StickyUserMessagePlacement? {
+            stickyUserMessagePlacement(
+                sortedCandidates: sortedUserMessageCandidates,
+                visibleMinY: visibleMinY ?? lastVisibleMinY,
+                topInset: topInset ?? lastTopInset,
+                headerHeight: stickyHeaderHeight
+            )
+        }
+
+        private func rebuildSortedCandidates() {
+            sortedUserMessageCandidates = userMessageMinYByID
+                .map { StickyUserMessageCandidate(id: $0.key, contentMinY: $0.value) }
+                .sorted { $0.contentMinY < $1.contentMinY }
+        }
     }
 
     let session: SessionState
@@ -303,6 +432,7 @@ struct TimelineScrollView: View {
 
     @State private var tracker: ScrollTracker
     @State private var hasUnreadMessages: Bool
+    @State private var stickyState = StickyHeaderState()
     @State private var visibleEntryLimit: Int = TimelineScrollView.initialVisibleEntryCount
 
     init(
@@ -324,6 +454,13 @@ struct TimelineScrollView: View {
         tracker.state = next
         if hasUnreadMessages != next.hasUnreadMessages {
             hasUnreadMessages = next.hasUnreadMessages
+        }
+    }
+
+    private func syncStickyUserMessageState() {
+        let next = tracker.currentStickyPlacement()
+        if stickyState.placement != next {
+            stickyState.placement = next
         }
     }
 
@@ -380,6 +517,7 @@ struct TimelineScrollView: View {
                         let lastId = entries.last?.id
                         ForEach(entries) { entry in
                             let isLast = entry.id == lastId
+                            let isUserMessage: Bool = if case .item(.userMessage) = entry { true } else { false }
                             Group {
                                 switch entry {
                                 case .item(let item):
@@ -414,6 +552,19 @@ struct TimelineScrollView: View {
                                             {
                                                 scheduleFollowScrollToBottom(using: proxy)
                                             }
+                                        }
+                                }
+                                if isUserMessage {
+                                    Color.clear
+                                        .onGeometryChange(for: Double.self) { geometry in
+                                            Double(geometry.frame(in: .named("timeline-content")).minY)
+                                        } action: { _, newMinY in
+                                            tracker.setUserMessageMinY(newMinY, for: entry.id)
+                                            syncStickyUserMessageState()
+                                        }
+                                        .onDisappear {
+                                            tracker.removeUserMessage(id: entry.id)
+                                            syncStickyUserMessageState()
                                         }
                                 }
                             }
@@ -453,6 +604,7 @@ struct TimelineScrollView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .padding(.bottom, 10)
+                .coordinateSpace(.named("timeline-content"))
             }
             .defaultScrollAnchor(.bottom)
             .onScrollPhaseChange { oldPhase, newPhase, context in
@@ -467,11 +619,25 @@ struct TimelineScrollView: View {
                     )
                 )
             }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                TimelineScrollMetrics.from(geometry).isAtBottom()
-            } action: { _, isAtBottom in
-                if isAtBottom && !tracker.state.isPinnedToBottom {
+            .onScrollGeometryChange(for: TimelineScrollEdgeFlags.self) { [tracker] geometry in
+                let metrics = TimelineScrollMetrics.from(geometry)
+                let visibleMinY = Double(geometry.visibleRect.minY)
+                let topInset = Double(geometry.contentInsets.top)
+                tracker.lastVisibleMinY = visibleMinY
+                tracker.lastTopInset = topInset
+                return TimelineScrollEdgeFlags(
+                    isAtBottom: metrics.isAtBottom(),
+                    stickyPlacement: tracker.currentStickyPlacement(
+                        visibleMinY: visibleMinY,
+                        topInset: topInset
+                    )
+                )
+            } action: { [tracker, stickyState] _, flags in
+                if flags.isAtBottom && !tracker.state.isPinnedToBottom {
                     updateScrollState(tracker.state.jumpingToBottom())
+                }
+                if stickyState.placement != flags.stickyPlacement {
+                    stickyState.placement = flags.stickyPlacement
                 }
             }
             .onScrollGeometryChange(for: TopPrependState.self) { geometry in
@@ -531,6 +697,25 @@ struct TimelineScrollView: View {
                 tracker.cancelPendingFollowScroll()
                 tracker.prependAnchor.detach()
             }
+            .overlay(alignment: .top) {
+                StickyUserMessageOverlay(
+                    stickyState: stickyState,
+                    entries: entries,
+                    onHeaderHeightChange: { [tracker] newHeight in
+                        if newHeight > 0, abs(tracker.stickyHeaderHeight - newHeight) > 0.5 {
+                            tracker.stickyHeaderHeight = newHeight
+                            syncStickyUserMessageState()
+                        }
+                    },
+                    onSelectMessage: { messageID in
+                        tracker.cancelPendingFollowScroll()
+                        updateScrollState(tracker.state.unpinningForScrollJump())
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            proxy.scrollTo(messageID, anchor: UnitPoint(x: 0.5, y: 0.12))
+                        }
+                    }
+                )
+            }
             .overlay(alignment: .bottom) {
                 if hasUnreadMessages {
                     newMessagesPillButton {
@@ -579,6 +764,128 @@ struct TimelineScrollView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 80)
     }
+}
+
+/// スクロール中の `stickyState.placement` 変化を `TimelineScrollView` 全体へ波及させないための分離オーバーレイ。
+private struct StickyUserMessageOverlay: View {
+    let stickyState: StickyHeaderState
+    let entries: [TimelineDisplayEntry]
+    let onHeaderHeightChange: (Double) -> Void
+    let onSelectMessage: (String) -> Void
+
+    var body: some View {
+        Group {
+            if let placement = stickyState.placement,
+               let message = stickyUserMessage(withID: placement.messageID, in: entries) {
+                StickyUserMessageHeaderView(message: message) {
+                    onSelectMessage(message.id)
+                }
+                .onGeometryChange(for: Double.self) { geometry in
+                    Double(geometry.size.height)
+                } action: { _, newHeight in
+                    onHeaderHeightChange(newHeight)
+                }
+                .offset(y: placement.pushUpOffset)
+            }
+        }
+        .clipped()
+    }
+}
+
+private struct StickyUserMessageHeaderView: View {
+    let message: StickyUserMessage
+    let onTap: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: onTap) {
+                HStack(alignment: .bottom, spacing: 6) {
+                    Spacer(minLength: 60)
+                    TimelineTimestampText(timestamp: message.timestamp)
+                    HStack(alignment: .center, spacing: 8) {
+                        if !message.images.isEmpty {
+                            HStack(spacing: 4) {
+                                ForEach(message.images.prefix(3)) { image in
+                                    if let nsImage = NSImage(data: image.data) {
+                                        Image(nsImage: nsImage)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fill)
+                                            .frame(width: 28, height: 28)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                            )
+                                    }
+                                }
+                                if message.images.count > 3 {
+                                    Text(verbatim: "+\(message.images.count - 3)")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+
+                        if !message.text.isEmpty {
+                            Text(message.text)
+                                .font(.title3)
+                                .lineLimit(2)
+                                .truncationMode(.tail)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
+                    )
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, CGFloat(stickyUserMessageTopPadding))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .help(LocalizedStringKey("Scroll to message"))
+            .accessibilityIdentifier("timeline-sticky-user-message")
+
+            Divider()
+        }
+        .background(.bar)
+    }
+}
+
+#Preview("Sticky Last User Message") {
+    let now = Date()
+    let longAgentReplies: [TimelineItem] = (1...10).map { index in
+        .agentMessage(
+            id: "a-\(index)",
+            text: "Step \(index): Detailed analysis and verification output for the long running session.\nSecond line of output to push the last user message past the top edge.",
+            timestamp: now.addingTimeInterval(Double(-100 + index * 8))
+        )
+    }
+    let session = SessionState(
+        sessionId: "preview-sticky-user",
+        cwd: "/Users/example/project",
+        title: "Preview Sticky User Message",
+        timeline: [
+            .userMessage(id: "u-1", text: "最初の質問です", timestamp: now.addingTimeInterval(-200)),
+            .agentMessage(id: "a-0", text: "最初の回答です。", timestamp: now.addingTimeInterval(-190)),
+            .userMessage(
+                id: "u-2",
+                text: "長いセッションで最後に自分が送信したメッセージがなんだったかよく忘れてしまうので、最上部にstickするようにして欲しいです",
+                timestamp: now.addingTimeInterval(-120)
+            ),
+        ] + longAgentReplies,
+        isRunning: false
+    )
+    TimelineScrollView(
+        session: session,
+        thoughtTranslationStrategy: .highFidelity
+    )
+    .frame(width: 640, height: 420)
 }
 
 #Preview("Thinking Elapsed Duration") {
