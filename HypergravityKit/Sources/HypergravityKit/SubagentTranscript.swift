@@ -32,6 +32,24 @@ nonisolated struct SubagentTranscriptFileStamp: Equatable, Sendable {
     let fileSize: Int64?
 }
 
+/// サブエージェントの最終更新からこの秒数以上経過したら停滞（オレンジ）とみなす。
+nonisolated let subagentActivityStaleThreshold: TimeInterval = 60
+
+nonisolated enum SubagentActivityFreshness: Equatable, Sendable {
+    case active
+    case stale
+    case unknown
+}
+
+/// サブエージェントの最終更新時刻からアクティビティの鮮度を判定する。
+nonisolated func subagentActivityFreshness(
+    lastUpdatedAt: Date?,
+    now: Date
+) -> SubagentActivityFreshness {
+    guard let lastUpdatedAt else { return .unknown }
+    return now.timeIntervalSince(lastUpdatedAt) >= subagentActivityStaleThreshold ? .stale : .active
+}
+
 // MARK: - Private Decodable Records
 
 private nonisolated struct SubagentTranscriptToolCallRecord: Decodable {
@@ -80,11 +98,7 @@ nonisolated func resolveSubagentTranscriptURL(
     parentTranscriptText: String?,
     brainDirectoryURL: URL
 ) -> URL? {
-    if let outputText = invocation.outputText,
-       let direct = extractChildTranscriptURLs(
-           from: outputText,
-           brainDirectoryURL: brainDirectoryURL
-       ).first {
+    if let direct = directSubagentTranscriptURL(for: invocation, brainDirectoryURL: brainDirectoryURL) {
         return direct
     }
 
@@ -96,6 +110,69 @@ nonisolated func resolveSubagentTranscriptURL(
         fromParentTranscript: parentTranscriptText,
         brainDirectoryURL: brainDirectoryURL
     )
+    return resolveSubagentTranscriptURL(
+        for: invocation,
+        among: invocations,
+        paired: paired
+    )
+}
+
+/// 複数の `AgySubagentInvocation` に対応する `transcript.jsonl` URL をまとめて解決する。
+nonisolated func resolveSubagentTranscriptURLs(
+    for invocations: [AgySubagentInvocation],
+    parentTranscriptText: String?,
+    brainDirectoryURL: URL
+) -> [String: URL] {
+    var result: [String: URL] = [:]
+    var unresolved: [AgySubagentInvocation] = []
+
+    for invocation in invocations {
+        if let direct = directSubagentTranscriptURL(for: invocation, brainDirectoryURL: brainDirectoryURL) {
+            result[invocation.id] = direct
+        } else {
+            unresolved.append(invocation)
+        }
+    }
+
+    guard !unresolved.isEmpty,
+          let parentTranscriptText,
+          !parentTranscriptText.isEmpty else {
+        return result
+    }
+
+    let paired = extractCurrentTurnSubagentURLs(
+        fromParentTranscript: parentTranscriptText,
+        brainDirectoryURL: brainDirectoryURL
+    )
+    guard !paired.isEmpty else {
+        return result
+    }
+
+    for invocation in unresolved {
+        if let url = resolveSubagentTranscriptURL(for: invocation, among: invocations, paired: paired) {
+            result[invocation.id] = url
+        }
+    }
+
+    return result
+}
+
+private nonisolated func directSubagentTranscriptURL(
+    for invocation: AgySubagentInvocation,
+    brainDirectoryURL: URL
+) -> URL? {
+    guard let outputText = invocation.outputText else { return nil }
+    return extractChildTranscriptURLs(
+        from: outputText,
+        brainDirectoryURL: brainDirectoryURL
+    ).first
+}
+
+private nonisolated func resolveSubagentTranscriptURL(
+    for invocation: AgySubagentInvocation,
+    among invocations: [AgySubagentInvocation],
+    paired: [ParentSubagentPairing]
+) -> URL? {
     guard !paired.isEmpty else {
         return nil
     }
@@ -446,4 +523,65 @@ nonisolated func loadSubagentTranscriptSnapshotIfChanged(
         fileModificationDate: modDate
     )
     return (snapshot: snapshot, stamp: stamp)
+}
+
+/// 対象サブエージェント群の `transcript.jsonl` URL を必要に応じて解決し、各ファイルの最終更新時刻を返す。
+/// すでに URL が判明しているサブエージェントについては親トランスクリプトの再読込を行わず、`stat` のみで更新時刻を取得する。
+/// 親トランスクリプトのファイルスタンプが前回から変化していない場合も再読込をスキップする。
+nonisolated func loadSubagentLastUpdatedDatesFromDisk(
+    for invocations: [AgySubagentInvocation],
+    parentSessionId: String,
+    knownURLs: [String: URL],
+    previousParentStamp: SubagentTranscriptFileStamp? = nil,
+    brainDirectoryURL: URL = defaultAgyBrainDirectoryURL()
+) -> (urls: [String: URL], lastUpdatedAt: [String: Date], parentStamp: SubagentTranscriptFileStamp?) {
+    var urls = knownURLs
+    var parentStamp = previousParentStamp
+    let fileManager = FileManager.default
+
+    for invocation in invocations where urls[invocation.id] == nil {
+        if let direct = directSubagentTranscriptURL(for: invocation, brainDirectoryURL: brainDirectoryURL) {
+            urls[invocation.id] = direct
+        }
+    }
+
+    let hasUnresolved = invocations.contains { urls[$0.id] == nil }
+    if hasUnresolved {
+        let parentURL = agyTranscriptFileURL(
+            sessionId: parentSessionId,
+            brainDirectoryURL: brainDirectoryURL
+        )
+        let parentAttributes = try? fileManager.attributesOfItem(atPath: parentURL.path)
+        let currentParentStamp = SubagentTranscriptFileStamp(
+            modificationDate: parentAttributes?[.modificationDate] as? Date,
+            fileSize: (parentAttributes?[.size] as? NSNumber)?.int64Value
+        )
+
+        if previousParentStamp == nil || previousParentStamp != currentParentStamp {
+            parentStamp = currentParentStamp
+            if let parentText = try? String(contentsOf: parentURL, encoding: .utf8), !parentText.isEmpty {
+                let paired = extractCurrentTurnSubagentURLs(
+                    fromParentTranscript: parentText,
+                    brainDirectoryURL: brainDirectoryURL
+                )
+                for invocation in invocations where urls[invocation.id] == nil {
+                    if let url = resolveSubagentTranscriptURL(for: invocation, among: invocations, paired: paired) {
+                        urls[invocation.id] = url
+                    }
+                }
+            }
+        }
+    }
+
+    var lastUpdatedAt: [String: Date] = [:]
+    for invocation in invocations {
+        guard let url = urls[invocation.id],
+              let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+              let modDate = attributes[.modificationDate] as? Date else {
+            continue
+        }
+        lastUpdatedAt[invocation.id] = modDate
+    }
+
+    return (urls: urls, lastUpdatedAt: lastUpdatedAt, parentStamp: parentStamp)
 }
