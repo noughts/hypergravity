@@ -1027,6 +1027,26 @@ struct GitHubPullRequestTests {
             .agentThought(id: "th1", text: "Maybe look at https://github.com/noughts/hypergravity/pull/999"),
             .toolCall(
                 ToolCallState(
+                    toolCallId: "t0",
+                    name: "read_file",
+                    title: "Read terminology.md",
+                    kind: "read",
+                    status: .completed,
+                    outputText: "- 用語整合 PR 例: [wanderland#1390](https://github.com/smartnews/wanderland/pull/1390)\n"
+                )
+            ),
+            .toolCall(
+                ToolCallState(
+                    toolCallId: "t0b",
+                    name: "grep_search",
+                    title: "Search docs",
+                    kind: "search",
+                    status: .completed,
+                    outputText: "docs/guide.md:10: https://github.com/smartnews/wanderland/pull/1391\n"
+                )
+            ),
+            .toolCall(
+                ToolCallState(
                     toolCallId: "t1",
                     name: "run_command",
                     title: "gh pr create",

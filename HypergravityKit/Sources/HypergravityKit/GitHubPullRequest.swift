@@ -215,7 +215,8 @@ nonisolated func extractGitHubPullRequestRefs(from text: String) -> [GitHubPullR
     return refs
 }
 
-/// セッションのタイムライン（ユーザー発話・エージェント応答・ツール入出力）から GitHub PR 参照を出現順に重複排除して抽出する。
+/// セッションのタイムライン（ユーザー発話・エージェント応答・コマンド実行ツール入出力）から GitHub PR 参照を出現順に重複排除して抽出する。
+/// ファイル読み取りや検索など非実行系ツールの出力に含まれる過去の参考リンクを誤検出しないよう、ツール呼び出しは `kind == "execute"` のみを対象にする。
 nonisolated func extractGitHubPullRequestRefs(from timeline: [TimelineItem]) -> [GitHubPullRequestRef] {
     var refs: [GitHubPullRequestRef] = []
     var seen = Set<GitHubPullRequestRef>()
@@ -234,6 +235,7 @@ nonisolated func extractGitHubPullRequestRefs(from timeline: [TimelineItem]) -> 
         case .agentMessage(_, let text, _):
             append(from: text)
         case .toolCall(let state, _):
+            guard state.kind == "execute" else { continue }
             append(from: state.title)
             append(from: state.inputText)
             append(from: state.outputText)
