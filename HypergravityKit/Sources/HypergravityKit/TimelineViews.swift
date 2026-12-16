@@ -164,34 +164,14 @@ private struct AgentMessageView: View {
     @State private var pendingLinkURL: URL?
     /// Quick Look でプレビュー表示中のローカルファイル
     @State private var previewURL: URL?
-    @State private var isHovering = false
-    @State private var didCopy = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            AgentMessageContentView(text: text)
+            MarkdownSegmentsView(segments: MarkdownRenderCache.shared.segments(for: text))
             Spacer(minLength: 16)
-            HStack(alignment: .center, spacing: 6) {
-                Button {
-                    copyMessageToPasteboard()
-                } label: {
-                    Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                        .font(.callout)
-                        .foregroundStyle(didCopy ? .green : .secondary)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(LocalizedStringKey("Copy Message"))
-                .accessibilityLabel(Text("Copy Message"))
-                .opacity(isHovering || didCopy ? 1 : 0)
-                .allowsHitTesting(isHovering || didCopy)
-
-                TimelineTimestampText(timestamp: timestamp)
-            }
-            .padding(.top, 2)
+            TimelineTimestampText(timestamp: timestamp)
+                .padding(.top, 2)
         }
-        .onHover { isHovering = $0 }
         // http(s) はそのまま開き、conversation:// は対象セッションへ移動し、
         // 読み取り可能な Markdown ファイルはアプリ内プレビューシートで表示し、
         // その他のローカルファイルは Quick Look でプレビューする。
@@ -232,26 +212,6 @@ private struct AgentMessageView: View {
         } message: { url in
             Text(displayLocation(of: url))
         }
-    }
-
-    /// メッセージ全文をクリップボードにコピーする（副作用: NSPasteboard 書き込み）。
-    private func copyMessageToPasteboard() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        didCopy = true
-        Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            didCopy = false
-        }
-    }
-}
-
-/// ホバーやコピー状態の変化で Markdown パースや `NSAttributedString` 構築が再実行されないよう分離した本文ビュー。
-private struct AgentMessageContentView: View {
-    let text: String
-
-    var body: some View {
-        MarkdownSegmentsView(segments: MarkdownRenderCache.shared.segments(for: text))
     }
 }
 
