@@ -758,6 +758,110 @@ struct TimelineScrollTests {
 
         window.contentView = nil
     }
+
+    @Test func visibleTimelineWindowSlicesTrailingEntriesAndCountsHiddenLeading() {
+        let entries: [TimelineDisplayEntry] = (0..<50).map { i in
+            .item(.userMessage(id: "u-\(i)", text: "msg \(i)"))
+        }
+
+        let sliced = visibleTimelineWindow(entries: entries, visibleLimit: 20)
+        #expect(sliced.entries.count == 20)
+        #expect(sliced.hiddenLeadingCount == 30)
+        #expect(sliced.entries.first?.id == "u-30")
+        #expect(sliced.entries.last?.id == "u-49")
+
+        let full = visibleTimelineWindow(entries: entries, visibleLimit: 50)
+        #expect(full.entries.count == 50)
+        #expect(full.hiddenLeadingCount == 0)
+
+        let over = visibleTimelineWindow(entries: entries, visibleLimit: 100)
+        #expect(over.entries.count == 50)
+        #expect(over.hiddenLeadingCount == 0)
+    }
+
+    @Test func nextVisibleEntryLimitGrowsWhenAppendingToWindowedTimeline() {
+        #expect(
+            nextVisibleEntryLimitAfterCountChange(currentLimit: 26, oldTotalCount: 100, newTotalCount: 102) == 28
+        )
+        #expect(
+            nextVisibleEntryLimitAfterCountChange(currentLimit: 26, oldTotalCount: 10, newTotalCount: 12) == 26
+        )
+        #expect(
+            nextVisibleEntryLimitAfterCountChange(currentLimit: 50, oldTotalCount: 100, newTotalCount: 95) == 50
+        )
+    }
+
+    @Test @MainActor func upwardScrollInLargeWindowedSessionPrependsWithoutJumping() async throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        var timeline: [TimelineItem] = []
+        for index in 0..<45 {
+            timeline.append(.userMessage(id: "u-\(index)", text: "Question \(index)"))
+            timeline.append(
+                .agentMessage(
+                    id: "a-\(index)",
+                    text: "Answer \(index) with enough text to span a couple of lines in the timeline view.\nSecond line for item \(index)."
+                )
+            )
+        }
+
+        let session = SessionState(
+            sessionId: "large-windowed-scroll",
+            cwd: "/tmp",
+            title: "Large Windowed Scroll",
+            timeline: timeline,
+            isRunning: false
+        )
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 600),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let hostingView = NSHostingView(
+            rootView: TimelineScrollView(
+                session: session,
+                thoughtTranslationStrategy: .highFidelity
+            )
+        )
+        hostingView.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+
+        let scrollView = try #require(findAllScrollViews(in: hostingView).max(by: { $0.frame.height < $1.frame.height }))
+        let initial = TimelineScrollMetrics.from(scrollView)
+        #expect(initial.isAtBottom())
+        let initialHeight = initial.contentHeight
+
+        var maxStepDistanceDelta: Double = 0
+        var prevDist = initial.distanceFromBottom
+        var reachedTopWithFullContent = false
+
+        for _ in 1...250 {
+            sendScrollWheelEvent(to: scrollView, delta: 120, phase: .began)
+            try await Task.sleep(for: .milliseconds(16))
+            sendScrollWheelEvent(to: scrollView, delta: 0, phase: .ended)
+            try await Task.sleep(for: .milliseconds(16))
+            let metrics = TimelineScrollMetrics.from(scrollView)
+            maxStepDistanceDelta = max(maxStepDistanceDelta, abs(metrics.distanceFromBottom - prevDist))
+            prevDist = metrics.distanceFromBottom
+            if metrics.visibleMinY <= 1 && metrics.contentHeight > initialHeight * 2.5 {
+                reachedTopWithFullContent = true
+                break
+            }
+        }
+
+        let finalMetrics = TimelineScrollMetrics.from(scrollView)
+        #expect(finalMetrics.contentHeight > initialHeight * 2.5, "Expected earlier chunks to be prepended, height stayed \(finalMetrics.contentHeight) vs initial \(initialHeight)")
+        #expect(reachedTopWithFullContent, "Expected to reach the top of all 90 entries, final minY=\(finalMetrics.visibleMinY), height=\(finalMetrics.contentHeight)")
+        #expect(maxStepDistanceDelta <= 180, "Upward scroll across chunk boundaries should not jump, but saw delta of \(maxStepDistanceDelta)pt")
+
+        window.contentView = nil
+    }
 }
 
 @MainActor

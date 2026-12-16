@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 nonisolated struct TimelineScrollMetrics: Equatable, Sendable {
@@ -135,15 +136,152 @@ nonisolated func visibleTimelineTail(for entries: [TimelineDisplayEntry]) -> Vis
     )
 }
 
+nonisolated func visibleTimelineWindow(
+    entries: [TimelineDisplayEntry],
+    visibleLimit: Int
+) -> (entries: [TimelineDisplayEntry], hiddenLeadingCount: Int) {
+    let clampedLimit = max(1, visibleLimit)
+    guard entries.count > clampedLimit else {
+        return (entries, 0)
+    }
+    let startIndex = entries.count - clampedLimit
+    return (Array(entries[startIndex...]), startIndex)
+}
+
+nonisolated func nextVisibleEntryLimitAfterCountChange(
+    currentLimit: Int,
+    oldTotalCount: Int,
+    newTotalCount: Int
+) -> Int {
+    guard newTotalCount > oldTotalCount, currentLimit < oldTotalCount else {
+        return currentLimit
+    }
+    return currentLimit + (newTotalCount - oldTotalCount)
+}
+
+/// 先頭へ古いエントリを追加した際に、追加された高さ分だけ `NSScrollView` の表示原点を同期補正して
+/// 視覚的なジャンプを防ぐヘルパー。
+@MainActor
+private final class ScrollViewPrependAnchorController {
+    private weak var scrollView: NSScrollView?
+    private var frameObserver: NSObjectProtocol?
+    private var pendingPrepend: (oldHeight: CGFloat, oldMinY: CGFloat)?
+
+    deinit {
+        if let frameObserver {
+            NotificationCenter.default.removeObserver(frameObserver)
+        }
+    }
+
+    func attach(to scrollView: NSScrollView?) {
+        guard self.scrollView !== scrollView else { return }
+        detach()
+        self.scrollView = scrollView
+    }
+
+    func detach() {
+        stopObservingFrameChanges()
+        scrollView = nil
+        pendingPrepend = nil
+    }
+
+    func beginPrepend() {
+        stopObservingFrameChanges()
+        guard let scrollView, let documentView = scrollView.documentView else { return }
+        pendingPrepend = (
+            oldHeight: documentView.frame.height,
+            oldMinY: scrollView.contentView.bounds.minY
+        )
+        documentView.postsFrameChangedNotifications = true
+        frameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: documentView,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleDocumentFrameChange()
+            }
+        }
+    }
+
+    private func stopObservingFrameChanges() {
+        if let frameObserver {
+            NotificationCenter.default.removeObserver(frameObserver)
+            self.frameObserver = nil
+        }
+    }
+
+    private func handleDocumentFrameChange() {
+        guard let pending = pendingPrepend,
+              let scrollView,
+              let documentView = scrollView.documentView else {
+            stopObservingFrameChanges()
+            return
+        }
+        let deltaHeight = documentView.frame.height - pending.oldHeight
+        guard deltaHeight > 0.5 else { return }
+        pendingPrepend = nil
+        stopObservingFrameChanges()
+        let clipView = scrollView.contentView
+        let targetOrigin = NSPoint(
+            x: clipView.bounds.origin.x,
+            y: max(0, pending.oldMinY + deltaHeight)
+        )
+        clipView.setBoundsOrigin(targetOrigin)
+        scrollView.reflectScrolledClipView(clipView)
+    }
+}
+
+private struct ScrollViewPrependAnchorRepresentable: NSViewRepresentable {
+    let controller: ScrollViewPrependAnchorController
+
+    func makeNSView(context: Context) -> AnchorProbeView {
+        let view = AnchorProbeView()
+        view.controller = controller
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorProbeView, context: Context) {
+        nsView.controller = controller
+        controller.attach(to: nsView.enclosingScrollView)
+    }
+
+    final class AnchorProbeView: NSView {
+        weak var controller: ScrollViewPrependAnchorController?
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            controller?.attach(to: enclosingScrollView)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            controller?.attach(to: enclosingScrollView)
+        }
+    }
+}
+
+private nonisolated struct TopPrependState: Equatable, Sendable {
+    let hasNonZeroOffset: Bool
+    let isNearTop: Bool
+    let fitsInViewport: Bool
+}
+
 struct TimelineScrollView: View {
+    static let initialVisibleEntryCount = 26
+    static let prependChunkSize = 30
+    private static let prependTriggerTopDistance: Double = 450
+
     /// UI 再描画を伴わないスクロール追跡状態（`body` の再評価トリガーから分離する）
     private final class ScrollTracker {
         var state: TimelineScrollState
         var isUserScrolling = false
         var lastShowThoughts: Bool
+        var hasObservedNonZeroOffset = false
         var followScrollTask: Task<Void, Never>?
         var pendingAnimationDuration: Double?
         var pendingForce = false
+        let prependAnchor = ScrollViewPrependAnchorController()
 
         init(state: TimelineScrollState, showThoughts: Bool) {
             self.state = state
@@ -165,6 +303,7 @@ struct TimelineScrollView: View {
 
     @State private var tracker: ScrollTracker
     @State private var hasUnreadMessages: Bool
+    @State private var visibleEntryLimit: Int = TimelineScrollView.initialVisibleEntryCount
 
     init(
         session: SessionState,
@@ -216,13 +355,22 @@ struct TimelineScrollView: View {
         }
     }
 
+    private func prependEarlierEntriesIfNeeded(totalEntryCount: Int) {
+        guard visibleEntryLimit < totalEntryCount else { return }
+        tracker.prependAnchor.beginPrepend()
+        visibleEntryLimit = min(totalEntryCount, visibleEntryLimit + Self.prependChunkSize)
+    }
+
     var body: some View {
-        let entries = groupTimelineItems(
+        let allEntries = groupTimelineItems(
             session.timeline,
             showThoughts: showThoughts,
             hideStreamingTrailingAgentMessage: session.isActivelyRunning
         )
-        let visibleTail = visibleTimelineTail(for: entries)
+        let window = visibleTimelineWindow(entries: allEntries, visibleLimit: visibleEntryLimit)
+        let entries = window.entries
+        let hasHiddenLeadingEntries = window.hiddenLeadingCount > 0
+        let visibleTail = visibleTimelineTail(for: allEntries)
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -299,6 +447,7 @@ struct TimelineScrollView: View {
 
                     Color.clear
                         .frame(height: 1)
+                        .background(ScrollViewPrependAnchorRepresentable(controller: tracker.prependAnchor))
                         .id("bottom-anchor")
                 }
                 .padding(.horizontal, 16)
@@ -323,6 +472,35 @@ struct TimelineScrollView: View {
             } action: { _, isAtBottom in
                 if isAtBottom && !tracker.state.isPinnedToBottom {
                     updateScrollState(tracker.state.jumpingToBottom())
+                }
+            }
+            .onScrollGeometryChange(for: TopPrependState.self) { geometry in
+                let minY = Double(geometry.visibleRect.minY)
+                let contentHeight = Double(geometry.contentSize.height)
+                let containerHeight = Double(geometry.containerSize.height)
+                let fitsInViewport = containerHeight > 0 && contentHeight <= containerHeight + 1
+                return TopPrependState(
+                    hasNonZeroOffset: minY > 1,
+                    isNearTop: minY < Self.prependTriggerTopDistance,
+                    fitsInViewport: fitsInViewport
+                )
+            } action: { _, topState in
+                if topState.hasNonZeroOffset {
+                    tracker.hasObservedNonZeroOffset = true
+                }
+                guard hasHiddenLeadingEntries else { return }
+                if topState.fitsInViewport || (tracker.hasObservedNonZeroOffset && topState.isNearTop) {
+                    prependEarlierEntriesIfNeeded(totalEntryCount: allEntries.count)
+                }
+            }
+            .onChange(of: allEntries.count) { oldCount, newCount in
+                let nextLimit = nextVisibleEntryLimitAfterCountChange(
+                    currentLimit: visibleEntryLimit,
+                    oldTotalCount: oldCount,
+                    newTotalCount: newCount
+                )
+                if nextLimit != visibleEntryLimit {
+                    visibleEntryLimit = nextLimit
                 }
             }
             .onChange(of: visibleTail) { _, newTail in
@@ -351,6 +529,7 @@ struct TimelineScrollView: View {
             }
             .onDisappear {
                 tracker.cancelPendingFollowScroll()
+                tracker.prependAnchor.detach()
             }
             .overlay(alignment: .bottom) {
                 if hasUnreadMessages {
