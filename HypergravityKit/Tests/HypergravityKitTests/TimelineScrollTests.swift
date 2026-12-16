@@ -1046,7 +1046,7 @@ private func hasTopOverlayHeader(in hostingView: NSView, excluding scrollView: N
 }
 
 @MainActor
-private func writeSolidTestPNG(to url: URL, width: Int, height: Int) throws -> URL {
+func makeSolidTestPNGData(width: Int, height: Int) throws -> Data {
     let rep = try #require(
         NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -1066,7 +1066,12 @@ private func writeSolidTestPNG(to url: URL, width: Int, height: Int) throws -> U
     NSColor.systemBlue.setFill()
     NSRect(x: 0, y: 0, width: width, height: height).fill()
     NSGraphicsContext.restoreGraphicsState()
-    let data = try #require(rep.representation(using: .png, properties: [:]))
+    return try #require(rep.representation(using: .png, properties: [:]))
+}
+
+@MainActor
+func writeSolidTestPNG(to url: URL, width: Int, height: Int) throws -> URL {
+    let data = try makeSolidTestPNGData(width: width, height: height)
     try data.write(to: url)
     return url
 }
@@ -1113,7 +1118,7 @@ private extension TimelineScrollMetrics {
 }
 
 @MainActor
-private func findAllScrollViews(in view: NSView) -> [NSScrollView] {
+func findAllScrollViews(in view: NSView) -> [NSScrollView] {
     var result: [NSScrollView] = []
     if let scrollView = view as? NSScrollView {
         result.append(scrollView)
@@ -1143,7 +1148,7 @@ private func simulateLiveScroll(_ scrollView: NSScrollView, toY: CGFloat) async 
 }
 
 @MainActor
-private func sendScrollWheelEvent(to scrollView: NSScrollView, delta: Double, phase: NSEvent.Phase) {
+func sendScrollWheelEvent(to scrollView: NSScrollView, delta: Double, phase: NSEvent.Phase) {
     guard let cg = CGEvent(
         scrollWheelEvent2Source: nil,
         units: .pixel,
