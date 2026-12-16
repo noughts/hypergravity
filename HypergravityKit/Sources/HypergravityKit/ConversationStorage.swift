@@ -8,6 +8,11 @@ nonisolated enum ConversationSortOrder: String, CaseIterable, Identifiable, Send
     var id: String { rawValue }
 }
 
+private nonisolated func isUntitledConversationTitle(_ title: String) -> Bool {
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty || trimmed == "(untitled)"
+}
+
 /// `agy conversations list` の 1 行に対応する保存済み会話。
 nonisolated struct SavedConversationItem: Identifiable, Equatable, Sendable {
     let id: String
@@ -17,7 +22,7 @@ nonisolated struct SavedConversationItem: Identifiable, Equatable, Sendable {
     let title: String
 
     var isUntitled: Bool {
-        title.isEmpty || title == "(untitled)"
+        isUntitledConversationTitle(title)
     }
 
     var isRunning: Bool {
@@ -32,29 +37,6 @@ nonisolated struct ConversationStorageSnapshot: Equatable, Sendable {
     let conversations: [SavedConversationItem]
 }
 
-/// `agy conversations clean` の条件フィルタ。
-nonisolated struct ConversationCleanFilter: Equatable, Sendable {
-    var olderThan: String = ""
-    var minSize: String = ""
-    var keepRecent: Int = 0
-
-    var trimmedOlderThan: String {
-        olderThan.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var trimmedMinSize: String {
-        minSize.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var normalizedKeepRecent: Int {
-        max(keepRecent, 0)
-    }
-
-    var hasAnyCriteria: Bool {
-        !trimmedOlderThan.isEmpty || !trimmedMinSize.isEmpty || normalizedKeepRecent > 0
-    }
-}
-
 /// `agy conversations` に対する変更系アクション。
 nonisolated enum ConversationStorageAction: Equatable, Sendable {
     /// `agy conversations compact [id...]`（`ids` が空なら対象全体）
@@ -63,8 +45,8 @@ nonisolated enum ConversationStorageAction: Equatable, Sendable {
     case undoCompact(ids: [String])
     /// `agy conversations compact --delete-backups [id...]`（`ids` が空なら全バックアップ）
     case deleteBackups(ids: [String])
-    /// `agy conversations clean [flags] [id...]`
-    case clean(filter: ConversationCleanFilter, ids: [String])
+    /// `agy conversations clean [id...]`
+    case clean(ids: [String])
 
     var isDestructive: Bool {
         switch self {
@@ -73,6 +55,54 @@ nonisolated enum ConversationStorageAction: Equatable, Sendable {
         case .compact, .undoCompact:
             return false
         }
+    }
+}
+
+/// 使わなくなったセッション整理のプレビュー対象となるアーカイブ済みセッション。
+nonisolated struct UnusedSessionCleanupItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let sizeText: String?
+    let modifiedText: String?
+    let existsOnDisk: Bool
+
+    var isUntitled: Bool {
+        isUntitledConversationTitle(title)
+    }
+}
+
+/// アーカイブ済みセッションと未使用ワークツリーの一括整理プラン。
+nonisolated struct UnusedCleanupPlan: Identifiable, Equatable, Sendable {
+    let id = UUID()
+    let archivedSessions: [UnusedSessionCleanupItem]
+    let worktrees: [ManagedWorktreeCandidate]
+
+    var cleanWorktrees: [ManagedWorktreeCandidate] {
+        worktrees.filter { !$0.status.requiresForceRemoval }
+    }
+
+    var dirtyWorktrees: [ManagedWorktreeCandidate] {
+        worktrees.filter { $0.status.requiresForceRemoval }
+    }
+
+    var dirtyWorktreeCount: Int {
+        worktrees.count(where: { $0.status.requiresForceRemoval })
+    }
+
+    var isEmpty: Bool {
+        archivedSessions.isEmpty && worktrees.isEmpty
+    }
+
+    func selectedWorktreeCount(includeDirty: Bool) -> Int {
+        includeDirty ? worktrees.count : worktrees.count(where: { !$0.status.requiresForceRemoval })
+    }
+
+    func hasDeletableTargets(includeDirty: Bool) -> Bool {
+        !archivedSessions.isEmpty || selectedWorktreeCount(includeDirty: includeDirty) > 0
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.archivedSessions == rhs.archivedSessions && lhs.worktrees == rhs.worktrees
     }
 }
 
@@ -85,8 +115,7 @@ nonisolated struct ConversationActionPreviewItem: Identifiable, Equatable, Senda
     let title: String
 
     var isUntitled: Bool {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty || trimmed == "(untitled)"
+        isUntitledConversationTitle(title)
     }
 }
 
@@ -144,20 +173,95 @@ nonisolated func agyConversationsActionArguments(
         return ["conversations", "compact", "--undo", modeFlag] + ids
     case .deleteBackups(let ids):
         return ["conversations", "compact", "--delete-backups", modeFlag] + ids
-    case .clean(let filter, let ids):
-        var args = ["conversations", "clean", modeFlag]
-        if !filter.trimmedOlderThan.isEmpty {
-            args += ["--older-than", filter.trimmedOlderThan]
-        }
-        if !filter.trimmedMinSize.isEmpty {
-            args += ["--min-size", filter.trimmedMinSize]
-        }
-        if filter.normalizedKeepRecent > 0 {
-            args += ["--keep-recent", String(filter.normalizedKeepRecent)]
-        }
-        args += ids
-        return args
+    case .clean(let ids):
+        return ["conversations", "clean", modeFlag] + ids
     }
+}
+
+/// アーカイブ済みセッション一覧とストレージスナップショットから、削除確認用の項目リストを組み立てる。
+nonisolated func buildUnusedSessionCleanupItems(
+    archivedSessions: [ACPSessionSummary],
+    snapshot: ConversationStorageSnapshot?
+) -> [UnusedSessionCleanupItem] {
+    var savedById: [String: SavedConversationItem] = [:]
+    if let snapshot {
+        for item in snapshot.conversations {
+            savedById[item.id.lowercased()] = item
+        }
+    }
+
+    var seen: Set<String> = []
+    var items: [UnusedSessionCleanupItem] = []
+    for session in archivedSessions {
+        let key = session.sessionId.lowercased()
+        guard seen.insert(key).inserted else { continue }
+        let saved = savedById[key]
+        let summaryTitle = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = summaryTitle.isEmpty ? (saved?.title ?? "") : summaryTitle
+        items.append(
+            UnusedSessionCleanupItem(
+                id: session.sessionId,
+                title: resolvedTitle,
+                sizeText: saved?.sizeText,
+                modifiedText: saved?.modifiedText,
+                existsOnDisk: saved != nil
+            )
+        )
+    }
+    return items
+}
+
+/// 使わなくなったセッション・ワークツリーの一括整理結果をユーザー向けメッセージに整形する。
+nonisolated func formatUnusedCleanupSummary(
+    deletedSessionCount: Int,
+    reclaimedSizeText: String?,
+    worktreeSummary: WorktreeRemovalSummary
+) -> String {
+    var parts: [String] = []
+    if deletedSessionCount == 1 {
+        if let reclaimedSizeText, !reclaimedSizeText.isEmpty {
+            parts.append(String(localized: "Deleted 1 archived session (\(reclaimedSizeText) reclaimed)"))
+        } else {
+            parts.append(String(localized: "Deleted 1 archived session"))
+        }
+    } else if deletedSessionCount > 1 {
+        if let reclaimedSizeText, !reclaimedSizeText.isEmpty {
+            parts.append(String(localized: "Deleted \(deletedSessionCount) archived sessions (\(reclaimedSizeText) reclaimed)"))
+        } else {
+            parts.append(String(localized: "Deleted \(deletedSessionCount) archived sessions"))
+        }
+    }
+
+    if worktreeSummary.removedCount == 1 {
+        parts.append(String(localized: "Removed 1 unused worktree"))
+    } else if worktreeSummary.removedCount > 1 {
+        parts.append(String(localized: "Removed \(worktreeSummary.removedCount) unused worktrees"))
+    }
+
+    var notes: [String] = []
+    if worktreeSummary.skippedDirtyCount == 1 {
+        notes.append(String(localized: "Skipped 1 worktree with uncommitted changes."))
+    } else if worktreeSummary.skippedDirtyCount > 1 {
+        notes.append(String(localized: "Skipped \(worktreeSummary.skippedDirtyCount) worktrees with uncommitted changes."))
+    }
+
+    if worktreeSummary.failedCount == 1 {
+        notes.append(String(localized: "Failed to remove 1 worktree."))
+    } else if worktreeSummary.failedCount > 1 {
+        notes.append(String(localized: "Failed to remove \(worktreeSummary.failedCount) worktrees."))
+    }
+
+    let headline: String
+    if parts.isEmpty {
+        headline = String(localized: "Nothing was deleted.")
+    } else {
+        headline = parts.joined(separator: " · ") + "."
+    }
+
+    if notes.isEmpty {
+        return headline
+    }
+    return ([headline] + notes).joined(separator: "\n")
 }
 
 // MARK: - Pure Parsers & Filters

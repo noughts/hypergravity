@@ -2,18 +2,19 @@ import AppKit
 import SwiftUI
 
 struct ConversationStorageView: View {
+    let activeSessions: [ACPSessionSummary]
+    let archivedSessions: [ACPSessionSummary]
     let onStorageDidChange: @Sendable (Set<String>) async -> Void
 
     @State private var snapshot: ConversationStorageSnapshot?
     @State private var backupInfo: ConversationActionPreview?
     @State private var sortOrder: ConversationSortOrder = .size
     @State private var searchText = ""
-    @State private var cleanFilter = ConversationCleanFilter()
-    @State private var isCleanSectionExpanded = false
     @State private var isLoading = false
     @State private var isPreparingAction = false
     @State private var isExecutingAction = false
     @State private var pendingPreview: ConversationActionPreview?
+    @State private var pendingUnusedCleanup: UnusedCleanupPlan?
     @State private var isShowingRestoreByIDSheet = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
@@ -21,12 +22,16 @@ struct ConversationStorageView: View {
     private let autoLoad: Bool
 
     init(
+        activeSessions: [ACPSessionSummary] = [],
+        archivedSessions: [ACPSessionSummary] = [],
         onStorageDidChange: @escaping @Sendable (Set<String>) async -> Void = { _ in },
         initialSnapshot: ConversationStorageSnapshot? = nil,
         initialBackupInfo: ConversationActionPreview? = nil,
         initialStatusMessage: String? = nil,
         autoLoad: Bool = true
     ) {
+        self.activeSessions = activeSessions
+        self.archivedSessions = archivedSessions
         self.onStorageDidChange = onStorageDidChange
         _snapshot = State(initialValue: initialSnapshot)
         _backupInfo = State(initialValue: initialBackupInfo)
@@ -74,7 +79,7 @@ struct ConversationStorageView: View {
                     if let backupInfo, backupInfo.hasMatches {
                         backupBanner(backupInfo)
                     }
-                    cleanCriteriaCard
+                    unusedCleanupCard
                     searchAndSortBar
                     listContent
                 }
@@ -98,6 +103,22 @@ struct ConversationStorageView: View {
                 },
                 onConfirm: {
                     Task { await executeConfirmedPreview(preview) }
+                }
+            )
+            .interactiveDismissDisabled(isExecutingAction)
+        }
+        .sheet(item: $pendingUnusedCleanup) { plan in
+            UnusedCleanupPreviewSheet(
+                plan: plan,
+                isExecuting: isExecutingAction,
+                onCancel: {
+                    guard !isExecutingAction else { return }
+                    pendingUnusedCleanup = nil
+                },
+                onConfirm: { includeDirtyWorktrees in
+                    Task {
+                        await executeUnusedCleanup(plan, includeDirtyWorktrees: includeDirtyWorktrees)
+                    }
                 }
             )
             .interactiveDismissDisabled(isExecutingAction)
@@ -246,92 +267,31 @@ struct ConversationStorageView: View {
         )
     }
 
-    // MARK: - Bulk Clean Criteria
+    // MARK: - Unused Sessions & Worktrees Cleanup
 
-    private var cleanCriteriaCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var unusedCleanupCard: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: "trash")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Clean Up Unused Sessions & Worktrees")
+                    .font(.headline)
+                Text("Delete archived sessions and worktrees no longer used by any active session.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 12)
+
             Button {
-                isCleanSectionExpanded.toggle()
+                Task { await prepareUnusedCleanup() }
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isCleanSectionExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Label("Clean by Criteria", systemImage: "trash")
-                        .font(.headline)
-                    Spacer()
-                    if cleanFilter.hasAnyCriteria {
-                        Text("Filter Active")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .contentShape(Rectangle())
+                Text("Review & Clean Up...")
             }
-            .buttonStyle(.plain)
-
-            if isCleanSectionExpanded {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Specify one or more conditions. A dry-run preview is always shown before deleting.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                        criteriaRow(
-                            title: "Older than",
-                            placeholder: "e.g. 30d, 2w, 24h",
-                            text: $cleanFilter.olderThan,
-                            presets: ["7d", "30d", "90d"]
-                        )
-
-                        criteriaRow(
-                            title: "Min size",
-                            placeholder: "e.g. 50MB, 1GB",
-                            text: $cleanFilter.minSize,
-                            presets: ["10MB", "50MB", "100MB"]
-                        )
-
-                        GridRow {
-                            Text("Keep recent")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                Stepper(
-                                    value: $cleanFilter.keepRecent,
-                                    in: 0...500
-                                ) {
-                                    Text("\(cleanFilter.keepRecent)")
-                                        .font(.body)
-                                        .monospacedDigit()
-                                }
-                                .fixedSize()
-                                Text("Always keep the most recently modified conversations")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-
-                    HStack {
-                        if cleanFilter.hasAnyCriteria {
-                            Button("Reset") {
-                                cleanFilter = ConversationCleanFilter()
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(isBusy)
-                        }
-                        Spacer()
-                        Button {
-                            Task { await requestPreview(.clean(filter: cleanFilter, ids: [])) }
-                        } label: {
-                            Label("Preview Clean...", systemImage: "eye")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!cleanFilter.hasAnyCriteria || isBusy)
-                    }
-                }
-                .padding(.top, 4)
-            }
+            .buttonStyle(.bordered)
+            .disabled(isBusy)
         }
         .padding(14)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -428,31 +388,6 @@ struct ConversationStorageView: View {
         }
     }
 
-    private func criteriaRow(
-        title: LocalizedStringKey,
-        placeholder: LocalizedStringKey,
-        text: Binding<String>,
-        presets: [String]
-    ) -> some View {
-        GridRow {
-            Text(title)
-                .font(.body)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                TextField(placeholder, text: text)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 180)
-                ForEach(presets, id: \.self) { preset in
-                    Button(preset) {
-                        text.wrappedValue = preset
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-            }
-        }
-    }
-
     private func conversationRow(_ item: SavedConversationItem, hasBackup: Bool) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -530,7 +465,7 @@ struct ConversationStorageView: View {
 
                 Button(role: .destructive) {
                     Task {
-                        await requestPreview(.clean(filter: ConversationCleanFilter(), ids: [item.id]))
+                        await requestPreview(.clean(ids: [item.id]))
                     }
                 } label: {
                     Image(systemName: "trash")
@@ -571,7 +506,7 @@ struct ConversationStorageView: View {
 
                     Button(role: .destructive) {
                         Task {
-                            await requestPreview(.clean(filter: ConversationCleanFilter(), ids: [item.id]))
+                            await requestPreview(.clean(ids: [item.id]))
                         }
                     } label: {
                         Label("Delete Conversation", systemImage: "trash")
@@ -655,7 +590,7 @@ struct ConversationStorageView: View {
             errorMessage = nil
 
             let deletedIds: Set<String>
-            if case .clean(_, let explicitIds) = preview.action {
+            if case .clean(let explicitIds) = preview.action {
                 deletedIds = Set(preview.items.map(\.id)).union(explicitIds)
             } else {
                 deletedIds = []
@@ -666,6 +601,87 @@ struct ConversationStorageView: View {
             _ = await (reloadTask, syncTask)
         } catch {
             pendingPreview = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func prepareUnusedCleanup() async {
+        isPreparingAction = true
+        errorMessage = nil
+        defer { isPreparingAction = false }
+
+        do {
+            async let worktreesTask = inspectUnusedManagedWorktrees(
+                activeSessionCwds: activeSessions.map(\.cwd),
+                archivedSessionCwds: archivedSessions.map(\.cwd)
+            )
+
+            let currentSnapshot: ConversationStorageSnapshot?
+            if let snapshot {
+                currentSnapshot = snapshot
+            } else {
+                let agyPath = try resolveDefaultAgyExecutablePath()
+                let fetched = try await fetchConversationStorage(executablePath: agyPath, sort: sortOrder)
+                self.snapshot = fetched
+                currentSnapshot = fetched
+            }
+
+            let sessionItems = buildUnusedSessionCleanupItems(
+                archivedSessions: archivedSessions,
+                snapshot: currentSnapshot
+            )
+            let worktrees = await worktreesTask
+
+            pendingUnusedCleanup = UnusedCleanupPlan(
+                archivedSessions: sessionItems,
+                worktrees: worktrees
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func executeUnusedCleanup(
+        _ plan: UnusedCleanupPlan,
+        includeDirtyWorktrees: Bool
+    ) async {
+        isExecutingAction = true
+        defer { isExecutingAction = false }
+
+        do {
+            let agyPath = try resolveDefaultAgyExecutablePath()
+            let diskSessionIds = plan.archivedSessions.filter(\.existsOnDisk).map(\.id)
+            var reclaimedSizeText: String?
+
+            if !diskSessionIds.isEmpty {
+                let result = try await executeConversationStorageAction(
+                    .clean(ids: diskSessionIds),
+                    executablePath: agyPath
+                )
+                if case .deletedConversations(_, let sizeText, _, _) = result {
+                    reclaimedSizeText = sizeText
+                }
+            }
+
+            let worktreeSummary = await removeManagedWorktrees(
+                plan.worktrees,
+                includeDirty: includeDirtyWorktrees
+            )
+
+            pendingUnusedCleanup = nil
+            statusMessage = formatUnusedCleanupSummary(
+                deletedSessionCount: plan.archivedSessions.count,
+                reclaimedSizeText: reclaimedSizeText,
+                worktreeSummary: worktreeSummary
+            )
+            errorMessage = nil
+
+            let deletedIds = Set(plan.archivedSessions.map(\.id))
+            async let reloadTask: Void = reload(agyPath: agyPath)
+            async let syncTask: Void = onStorageDidChange(deletedIds)
+            _ = await (reloadTask, syncTask)
+        } catch {
+            pendingUnusedCleanup = nil
             errorMessage = error.localizedDescription
         }
     }
@@ -874,6 +890,238 @@ private struct RestoreBackupByIDSheet: View {
     }
 }
 
+// MARK: - Unused Cleanup Confirmation Sheet
+
+struct UnusedCleanupPreviewSheet: View {
+    let plan: UnusedCleanupPlan
+    let isExecuting: Bool
+    let onCancel: () -> Void
+    let onConfirm: (Bool) -> Void
+
+    @State private var includeDirtyWorktrees = false
+
+    private var selectedWorktreeCount: Int {
+        plan.selectedWorktreeCount(includeDirty: includeDirtyWorktrees)
+    }
+
+    private var canDelete: Bool {
+        plan.hasDeletableTargets(includeDirty: includeDirtyWorktrees)
+    }
+
+    var body: some View {
+        let dirtyCount = plan.dirtyWorktreeCount
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: plan.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.title2)
+                    .foregroundStyle(plan.isEmpty ? .green : .red)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Clean Up Unused Sessions & Worktrees")
+                        .font(.title2.weight(.semibold))
+                    if plan.isEmpty {
+                        Text("No archived sessions or unused worktrees were found.")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("\(plan.archivedSessions.count) archived sessions · \(selectedWorktreeCount) of \(plan.worktrees.count) unused worktrees will be deleted")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+            }
+
+            if !plan.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !plan.archivedSessions.isEmpty {
+                            archivedSessionsSection
+                        }
+                        if !plan.worktrees.isEmpty {
+                            worktreesSection
+                        }
+                    }
+                }
+                .frame(minHeight: 280, idealHeight: 360, maxHeight: 440)
+            }
+
+            if dirtyCount > 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: $includeDirtyWorktrees) {
+                        Text("Force delete worktrees with uncommitted changes (\(dirtyCount))")
+                            .font(.body)
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(isExecuting)
+
+                    if includeDirtyWorktrees {
+                        Text("Uncommitted changes and untracked files in those worktrees will be permanently lost.")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+
+            if canDelete {
+                Text("This can't be undone.")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                if isExecuting {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Cleaning up...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if plan.isEmpty {
+                    Button("Close", role: .cancel, action: onCancel)
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Cancel", role: .cancel, action: onCancel)
+                        .disabled(isExecuting)
+                    Button("Delete", role: .destructive) {
+                        onConfirm(includeDirtyWorktrees)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(!canDelete || isExecuting)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 580)
+    }
+
+    private func cleanupSection<Item: Identifiable, Row: View>(
+        title: LocalizedStringKey,
+        items: [Item],
+        @ViewBuilder row: @escaping (Item) -> Row
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.headline)
+                .monospacedDigit()
+
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    row(item)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    if index < items.count - 1 {
+                        Divider()
+                    }
+                }
+            }
+            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+            )
+        }
+    }
+
+    private var archivedSessionsSection: some View {
+        cleanupSection(
+            title: "Archived Sessions (\(plan.archivedSessions.count))",
+            items: plan.archivedSessions
+        ) { item in
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if item.isUntitled {
+                        Text("Untitled")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(item.title)
+                            .font(.body.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    HStack(spacing: 6) {
+                        Text(item.id)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let modified = item.modifiedText, !modified.isEmpty {
+                            Text("·")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                            Text(modified)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                if let size = item.sizeText {
+                    Text(size)
+                        .font(.body.weight(.medium))
+                        .monospacedDigit()
+                }
+            }
+        }
+    }
+
+    private var worktreesSection: some View {
+        cleanupSection(
+            title: "Unused Worktrees (\(plan.worktrees.count))",
+            items: plan.worktrees
+        ) { worktree in
+            let willSkip = worktree.status.requiresForceRemoval && !includeDirtyWorktrees
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(worktree.repositorySlug.isEmpty ? worktree.worktreeName : "\(worktree.repositorySlug)/\(worktree.worktreeName)")
+                            .font(.body.weight(.medium))
+                            .lineLimit(1)
+
+                        worktreeBadge(worktree.reason == .archivedSession ? "Archived" : "Unused")
+
+                        if worktree.status == .dirty {
+                            worktreeBadge("Uncommitted changes", tint: .orange)
+                        } else if worktree.status == .invalid {
+                            worktreeBadge("Invalid", tint: .orange)
+                        }
+                    }
+
+                    if let branch = worktree.branchName, !branch.isEmpty {
+                        Text(branch)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if willSkip {
+                    Text("Skip")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .opacity(willSkip ? 0.55 : 1)
+        }
+    }
+
+    private func worktreeBadge(_ label: LocalizedStringKey, tint: Color? = nil) -> some View {
+        Text(label)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(tint ?? .secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(
+                (tint.map { $0.opacity(0.14) } ?? Color.primary.opacity(0.08)),
+                in: Capsule()
+            )
+    }
+}
+
 // MARK: - Previews
 
 #Preview("Conversation Storage") {
@@ -928,35 +1176,48 @@ private struct RestoreBackupByIDSheet: View {
     .frame(width: 860, height: 640)
 }
 
-#Preview("Clean Dry-Run Confirmation") {
-    ConversationActionPreviewSheet(
-        preview: ConversationActionPreview(
-            action: .clean(filter: ConversationCleanFilter(olderThan: "30d", minSize: "10MB", keepRecent: 5), ids: []),
-            summaryLine: "Matched 2 conversation(s) to delete (22.5 MB on disk):",
-            matchedCount: 2,
-            matchedSizeText: "22.5 MB",
-            items: [
-                ConversationActionPreviewItem(
+#Preview("Unused Cleanup Confirmation") {
+    UnusedCleanupPreviewSheet(
+        plan: UnusedCleanupPlan(
+            archivedSessions: [
+                UnusedSessionCleanupItem(
                     id: "e3c4578c-bc03-4b0d-b790-bcaee1a2c1f6",
+                    title: "ACPとagyのセッションアーカイブ",
                     sizeText: "12.5 MB",
-                    modifiedText: "2026-12-10",
-                    role: "main",
-                    title: "ACPとagyのセッションアーカイブ"
+                    modifiedText: "2026-12-10 05:40",
+                    existsOnDisk: true
                 ),
-                ConversationActionPreviewItem(
+                UnusedSessionCleanupItem(
                     id: "f6865158-a9c9-4797-9b47-32cd0b22fa4e",
+                    title: "SwiftUI OnScrollGeometryChange Warning Fix",
                     sizeText: "10.0 MB",
-                    modifiedText: "2026-12-10",
-                    role: "main",
-                    title: "SwiftUI OnScrollGeometryChange Warning Fix"
+                    modifiedText: "2026-12-10 01:20",
+                    existsOnDisk: true
                 )
             ],
-            notes: [],
-            rawOutput: "",
-            hasMatches: true
+            worktrees: [
+                ManagedWorktreeCandidate(
+                    path: "/Users/example/.hypergravity/worktrees/hypergravity/calm-cedar-1234",
+                    repositorySlug: "hypergravity",
+                    worktreeName: "calm-cedar-1234",
+                    branchName: "hypergravity/calm-cedar-1234",
+                    mainRepositoryRoot: "/Users/example/hypergravity",
+                    status: .clean,
+                    reason: .archivedSession
+                ),
+                ManagedWorktreeCandidate(
+                    path: "/Users/example/.hypergravity/worktrees/hypergravity/misty-ridge-5678",
+                    repositorySlug: "hypergravity",
+                    worktreeName: "misty-ridge-5678",
+                    branchName: "hypergravity/misty-ridge-5678",
+                    mainRepositoryRoot: "/Users/example/hypergravity",
+                    status: .dirty,
+                    reason: .orphaned
+                )
+            ]
         ),
         isExecuting: false,
         onCancel: {},
-        onConfirm: {}
+        onConfirm: { _ in }
     )
 }

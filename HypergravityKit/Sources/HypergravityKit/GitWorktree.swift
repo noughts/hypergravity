@@ -900,18 +900,308 @@ nonisolated func removeGitWorktreeIfClean(
         return
     }
 
-    let removeResult = try? await runGitCommand(
-        arguments: ["worktree", "remove", worktreePath],
-        workingDirectory: mainRepoRoot
+    _ = await removeLinkedWorktree(
+        at: worktreePath,
+        mainRepositoryRoot: mainRepoRoot,
+        branchName: inspection.currentBranch,
+        force: false
     )
-    guard removeResult?.status == 0 else {
-        return
-    }
+}
 
-    if let branch = inspection.currentBranch, branch.hasPrefix("hypergravity/") {
-        _ = try? await runGitCommand(
-            arguments: ["branch", "-d", branch],
-            workingDirectory: mainRepoRoot
+private nonisolated func removeLinkedWorktree(
+    at worktreePath: String,
+    mainRepositoryRoot: String,
+    branchName: String?,
+    force: Bool
+) async -> Bool {
+    let primaryArgs = force
+        ? ["worktree", "remove", "--force", worktreePath]
+        : ["worktree", "remove", worktreePath]
+    var removeResult = try? await runGitCommand(arguments: primaryArgs, workingDirectory: mainRepositoryRoot)
+    if removeResult?.status != 0 && force {
+        removeResult = try? await runGitCommand(
+            arguments: ["worktree", "remove", "--force", "--force", worktreePath],
+            workingDirectory: mainRepositoryRoot
         )
     }
+    guard removeResult?.status == 0 else {
+        return false
+    }
+
+    if let branchName, branchName.hasPrefix("hypergravity/") {
+        _ = try? await runGitCommand(
+            arguments: ["branch", force ? "-D" : "-d", branchName],
+            workingDirectory: mainRepositoryRoot
+        )
+    }
+    return true
+}
+
+// MARK: - Unused Worktree Cleanup
+
+nonisolated enum UnusedWorktreeReason: Equatable, Sendable {
+    case archivedSession
+    case orphaned
+}
+
+nonisolated enum ManagedWorktreeStatus: Equatable, Sendable {
+    case clean
+    case dirty
+    case invalid
+
+    var requiresForceRemoval: Bool {
+        self != .clean
+    }
+}
+
+nonisolated struct ManagedWorktreeCandidate: Identifiable, Equatable, Sendable {
+    let path: String
+    let repositorySlug: String
+    let worktreeName: String
+    let branchName: String?
+    let mainRepositoryRoot: String?
+    let status: ManagedWorktreeStatus
+    let reason: UnusedWorktreeReason
+
+    var id: String { path }
+}
+
+nonisolated struct WorktreeRemovalSummary: Equatable, Sendable {
+    let removedCount: Int
+    let skippedDirtyCount: Int
+    let failedCount: Int
+}
+
+nonisolated func isGitWorktreeStatusOutputDirty(_ statusPorcelainOutput: String) -> Bool {
+    !statusPorcelainOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
+/// 管理対象ワークツリーパスのうち、アクティブなセッションから参照されていないものを抽出し理由を付与する。
+nonisolated func filterUnusedManagedWorktreePaths(
+    managedPaths: [String],
+    activeSessionCwds: [String],
+    archivedSessionCwds: [String],
+    baseDirectory: String
+) -> [(path: String, reason: UnusedWorktreeReason)] {
+    func canonicalizeCwds(_ cwds: [String]) -> [String] {
+        cwds.filter { !$0.isEmpty }
+            .map { canonicalFilePath(for: URL(fileURLWithPath: $0)) }
+    }
+
+    let canonicalBase = canonicalFilePath(for: URL(fileURLWithPath: baseDirectory))
+    let normalizedActiveCwds = canonicalizeCwds(activeSessionCwds)
+    let normalizedArchivedCwds = canonicalizeCwds(archivedSessionCwds)
+
+    var results: [(path: String, reason: UnusedWorktreeReason)] = []
+    var seen: Set<String> = []
+
+    for rawPath in managedPaths {
+        let path = canonicalFilePath(for: URL(fileURLWithPath: rawPath))
+        guard seen.insert(path).inserted,
+              isManagedWorktreePath(path, baseDirectory: canonicalBase) else {
+            continue
+        }
+        let pathPrefix = path == "/" ? "/" : path + "/"
+        let matchesPath: (String) -> Bool = { cwd in
+            cwd == path || cwd.hasPrefix(pathPrefix)
+        }
+        if normalizedActiveCwds.contains(where: matchesPath) {
+            continue
+        }
+        let reason: UnusedWorktreeReason = normalizedArchivedCwds.contains(where: matchesPath)
+            ? .archivedSession
+            : .orphaned
+        results.append((path: path, reason: reason))
+    }
+
+    return results.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+}
+
+private nonisolated func nonSymlinkSubdirectories(in directoryURL: URL) -> [URL] {
+    guard let entries = try? FileManager.default.contentsOfDirectory(
+        at: directoryURL,
+        includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+        options: [.skipsHiddenFiles]
+    ) else {
+        return []
+    }
+    return entries.filter { url in
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+            return false
+        }
+        return values.isDirectory == true && values.isSymbolicLink != true
+    }
+}
+
+/// 副作用: `~/.hypergravity/worktrees/<repoSlug>/<worktreeName>` 配下の実ディレクトリを列挙する。
+nonisolated func listManagedWorktreePaths(
+    baseDirectory: String = defaultWorktreesBaseDirectory()
+) -> [String] {
+    let canonicalBase = canonicalFilePath(for: URL(fileURLWithPath: baseDirectory))
+    let baseURL = URL(fileURLWithPath: canonicalBase, isDirectory: true)
+
+    var paths: [String] = []
+    for repoDir in nonSymlinkSubdirectories(in: baseURL) {
+        for worktreeDir in nonSymlinkSubdirectories(in: repoDir) {
+            let path = canonicalFilePath(for: worktreeDir)
+            if isManagedWorktreePath(path, baseDirectory: canonicalBase) {
+                paths.append(path)
+            }
+        }
+    }
+    return paths.sorted()
+}
+
+private nonisolated func inspectSingleManagedWorktree(
+    at path: String,
+    reason: UnusedWorktreeReason,
+    canonicalBaseDirectory: String
+) async -> ManagedWorktreeCandidate {
+    let repoSlug = managedWorktreeRepositorySlug(for: path, baseDirectory: canonicalBaseDirectory) ?? ""
+    let worktreeName = URL(fileURLWithPath: path).lastPathComponent
+
+    async let inspectionTask = inspectGitWorkspace(at: path)
+    async let statusTask = try? runGitCommand(
+        arguments: ["status", "--porcelain"],
+        workingDirectory: path
+    )
+
+    let inspection = await inspectionTask
+    let statusOutput = await statusTask
+
+    let status: ManagedWorktreeStatus
+    if !inspection.isLinkedWorktree || inspection.mainRepositoryRoot == nil {
+        status = .invalid
+    } else if let statusOutput, statusOutput.status == 0 {
+        status = isGitWorktreeStatusOutputDirty(statusOutput.stdout) ? .dirty : .clean
+    } else {
+        status = .dirty
+    }
+
+    return ManagedWorktreeCandidate(
+        path: path,
+        repositorySlug: repoSlug,
+        worktreeName: worktreeName,
+        branchName: inspection.currentBranch,
+        mainRepositoryRoot: inspection.mainRepositoryRoot,
+        status: status,
+        reason: reason
+    )
+}
+
+/// 副作用: 管理下ワークツリーをスキャンし、アクティブセッションから参照されていない候補とその dirty 状態を返す。
+nonisolated func inspectUnusedManagedWorktrees(
+    activeSessionCwds: [String],
+    archivedSessionCwds: [String],
+    baseDirectory: String = defaultWorktreesBaseDirectory()
+) async -> [ManagedWorktreeCandidate] {
+    let canonicalBase = canonicalFilePath(for: URL(fileURLWithPath: baseDirectory))
+    let managedPaths = listManagedWorktreePaths(baseDirectory: canonicalBase)
+    let unusedEntries = filterUnusedManagedWorktreePaths(
+        managedPaths: managedPaths,
+        activeSessionCwds: activeSessionCwds,
+        archivedSessionCwds: archivedSessionCwds,
+        baseDirectory: canonicalBase
+    )
+    guard !unusedEntries.isEmpty else { return [] }
+
+    let maxConcurrency = 8
+    var results: [ManagedWorktreeCandidate] = []
+    results.reserveCapacity(unusedEntries.count)
+
+    await withTaskGroup(of: ManagedWorktreeCandidate.self) { group in
+        var inFlight = 0
+        for entry in unusedEntries {
+            if inFlight >= maxConcurrency, let candidate = await group.next() {
+                results.append(candidate)
+                inFlight -= 1
+            }
+            group.addTask {
+                await inspectSingleManagedWorktree(
+                    at: entry.path,
+                    reason: entry.reason,
+                    canonicalBaseDirectory: canonicalBase
+                )
+            }
+            inFlight += 1
+        }
+        for await candidate in group {
+            results.append(candidate)
+        }
+    }
+
+    return results.sorted {
+        if $0.repositorySlug != $1.repositorySlug {
+            return $0.repositorySlug.localizedStandardCompare($1.repositorySlug) == .orderedAscending
+        }
+        return $0.worktreeName.localizedStandardCompare($1.worktreeName) == .orderedAscending
+    }
+}
+
+/// 副作用: 指定された管理下ワークツリーを削除する。`includeDirty == false` のときは clean なもののみ削除する。
+nonisolated func removeManagedWorktrees(
+    _ candidates: [ManagedWorktreeCandidate],
+    includeDirty: Bool,
+    baseDirectory: String = defaultWorktreesBaseDirectory()
+) async -> WorktreeRemovalSummary {
+    let canonicalBase = canonicalFilePath(for: URL(fileURLWithPath: baseDirectory))
+    var removedCount = 0
+    var skippedDirtyCount = 0
+    var failedCount = 0
+    var prunedRepoRoots: Set<String> = []
+
+    for candidate in candidates {
+        let canonicalCandidatePath = canonicalFilePath(for: URL(fileURLWithPath: candidate.path))
+        guard isManagedWorktreePath(canonicalCandidatePath, baseDirectory: canonicalBase) else {
+            failedCount += 1
+            continue
+        }
+        if candidate.status.requiresForceRemoval && !includeDirty {
+            skippedDirtyCount += 1
+            continue
+        }
+        guard FileManager.default.fileExists(atPath: candidate.path) else {
+            continue
+        }
+
+        if candidate.status == .invalid {
+            do {
+                try FileManager.default.removeItem(atPath: candidate.path)
+                removedCount += 1
+            } catch {
+                worktreeLogger.warning("Failed to remove invalid worktree \(candidate.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                failedCount += 1
+            }
+            continue
+        }
+
+        guard let mainRepoRoot = candidate.mainRepositoryRoot else {
+            failedCount += 1
+            continue
+        }
+
+        let forceRemove = includeDirty && candidate.status.requiresForceRemoval
+        let removed = await removeLinkedWorktree(
+            at: candidate.path,
+            mainRepositoryRoot: mainRepoRoot,
+            branchName: candidate.branchName,
+            force: forceRemove
+        )
+        if removed {
+            removedCount += 1
+            prunedRepoRoots.insert(mainRepoRoot)
+        } else {
+            failedCount += 1
+        }
+    }
+
+    for repoRoot in prunedRepoRoots {
+        _ = try? await runGitCommand(arguments: ["worktree", "prune"], workingDirectory: repoRoot)
+    }
+
+    return WorktreeRemovalSummary(
+        removedCount: removedCount,
+        skippedDirtyCount: skippedDirtyCount,
+        failedCount: failedCount
+    )
 }
