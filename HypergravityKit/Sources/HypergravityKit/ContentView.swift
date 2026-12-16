@@ -15,6 +15,7 @@ struct ContentView: View {
 
     @Environment(\.appearsActive) private var appearsActive
     @Bindable var store: HypergravityStore
+    let buildWorktreeName: String?
     @State private var isComposerFocused = false
     @State private var selectedUtilityPage: SidebarUtilityPage?
     /// 2 件以上を選んでいるときだけ保持する。1 件以下の選択は selectedUtilityPage と store の activeSession から導出する
@@ -26,9 +27,11 @@ struct ContentView: View {
 
     init(
         store: HypergravityStore,
-        initialMultiSelection: Set<SidebarSelection> = []
+        initialMultiSelection: Set<SidebarSelection> = [],
+        buildWorktreeName: String? = nil
     ) {
         self.store = store
+        self.buildWorktreeName = buildWorktreeName
         self._multiSelection = State(initialValue: initialMultiSelection)
     }
 
@@ -119,6 +122,19 @@ struct ContentView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle(title)
                 .toolbar {
+                    if let worktreeName = buildWorktreeName {
+                        ToolbarItem(placement: .navigation) {
+                            Text(verbatim: "DEV")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.orange, in: Capsule())
+                                .help(worktreeName)
+                                .accessibilityLabel("DEV (\(worktreeName))")
+                        }
+                        .sharedBackgroundVisibility(.hidden)
+                    }
                     if let summary = activeSummary {
                         if store.supportsForkSession {
                             ToolbarItem(placement: .primaryAction) {

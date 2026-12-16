@@ -25,15 +25,24 @@ extension FocusedValues {
 }
 
 public struct HypergravityScene: Scene {
+    private static let buildWorktreeName = detectBuildWorktreeName()
+
     @State private var store = HypergravityStore()
 
     public init() {
         NSWindow.allowsAutomaticWindowTabbing = false
+        if Self.buildWorktreeName != nil {
+            DispatchQueue.main.async {
+                guard NSApplication.shared.dockTile.badgeLabel != "DEV" else { return }
+                NSApplication.shared.dockTile.badgeLabel = "DEV"
+                NSApplication.shared.dockTile.display()
+            }
+        }
     }
 
     public var body: some Scene {
         WindowGroup("Hypergravity") {
-            ContentView(store: store)
+            ContentView(store: store, buildWorktreeName: Self.buildWorktreeName)
                 // macOS では Dynamic Type のサイズ変更が効かないため、
                 // 既定のフォントを一段階大きい title2 にしてカスタムビュー全体をひと回り大きくする
                 .font(.title2)
