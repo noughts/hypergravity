@@ -123,6 +123,26 @@ nonisolated func quickLookPreviewURL(
     }
 }
 
+/// 副作用: 複数の画像に対する Quick Look プレビュー用 URL と、選択対象に対応する URL を解決する。
+nonisolated func quickLookPreviewURLs(
+    for images: [ACPImageContent],
+    selecting selectedId: String,
+    temporaryDirectory: URL = FileManager.default.temporaryDirectory
+) -> (urls: [URL], selectedURL: URL?) {
+    var urls: [URL] = []
+    var selectedURL: URL?
+    for image in images {
+        guard let url = quickLookPreviewURL(for: image, temporaryDirectory: temporaryDirectory) else {
+            continue
+        }
+        urls.append(url)
+        if image.id == selectedId {
+            selectedURL = url
+        }
+    }
+    return (urls, selectedURL)
+}
+
 // MARK: - I/O Boundaries (File, Pasteboard, Drag & Drop)
 
 nonisolated func loadImageAttachment(fromFileURL url: URL) -> ACPImageContent? {

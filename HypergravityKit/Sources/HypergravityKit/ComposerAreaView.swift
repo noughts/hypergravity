@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuickLook
 import QuickLookUI
 import SwiftTerm
 import SwiftUI
@@ -1025,36 +1026,71 @@ private struct ComposerImagesStripView: View {
     let images: [ACPImageContent]
     let onRemove: (String) -> Void
 
+    @State private var previewURL: URL?
+    @State private var previewURLs: [URL] = []
+    @State private var previewTask: Task<Void, Never>?
+
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(images) { image in
-                    ComposerImageThumbnailView(image: image) {
-                        onRemove(image.id)
-                    }
+                    ComposerImageThumbnailView(
+                        image: image,
+                        onPreview: { openQuickLook(for: image) },
+                        onRemove: { onRemove(image.id) }
+                    )
                 }
             }
+        }
+        .quickLookPreview($previewURL, in: previewURLs)
+        .onDisappear {
+            previewTask?.cancel()
+            previewTask = nil
+        }
+    }
+
+    private func openQuickLook(for selectedImage: ACPImageContent) {
+        previewTask?.cancel()
+        let currentImages = images
+        let selectedId = selectedImage.id
+        previewTask = Task {
+            let resolved = await Task.detached(priority: .userInitiated) {
+                quickLookPreviewURLs(for: currentImages, selecting: selectedId)
+            }.value
+            guard !Task.isCancelled, let selectedURL = resolved.selectedURL else { return }
+            previewURLs = resolved.urls
+            previewURL = selectedURL
         }
     }
 }
 
 private struct ComposerImageThumbnailView: View {
     let image: ACPImageContent
+    let onPreview: () -> Void
     let onRemove: () -> Void
     @State private var nsImage: NSImage?
 
     var body: some View {
+        let label = image.filename ?? String(localized: "Attached Image")
+
         ZStack(alignment: .topTrailing) {
             if let nsImage {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 64, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
-                    )
+                Button(action: onPreview) {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .accessibilityLabel(label)
+                .help(label)
             }
 
             Button(action: onRemove) {
@@ -1070,7 +1106,6 @@ private struct ComposerImageThumbnailView: View {
         }
         .padding(.top, 4)
         .padding(.trailing, 4)
-        .help(image.filename ?? String(localized: "Attached Image"))
         .onAppear {
             if nsImage == nil {
                 nsImage = NSImage(data: image.data)
@@ -1175,5 +1210,49 @@ private struct ComposerImageThumbnailView: View {
     }
     .font(.title2)
     .frame(width: 780, height: 180)
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Composer Attached Images") {
+    @Previewable @State var isFocused = false
+    let defaults = UserDefaults(suiteName: "HypergravityPreview.\(UUID().uuidString)")!
+    let store = HypergravityStore(userDefaults: defaults)
+    store.connectionState = .ready(
+        serverName: "Antigravity ACP Server",
+        serverVersion: "1.5.27",
+        promptCapabilities: ACPPromptCapabilities(image: true)
+    )
+    let samplePNG: (NSColor) -> Data = { color in
+        let image = NSImage(size: NSSize(width: 120, height: 120))
+        image.lockFocus()
+        color.setFill()
+        NSRect(x: 0, y: 0, width: 120, height: 120).fill()
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else {
+            return Data()
+        }
+        return png
+    }
+    store.composerImages = [
+        ACPImageContent(id: "preview-img-1", data: samplePNG(.systemIndigo), mimeType: "image/png", filename: "map.png"),
+        ACPImageContent(id: "preview-img-2", data: samplePNG(.systemTeal), mimeType: "image/png", filename: "detail.png")
+    ]
+    store.composerText = "この画面の"
+
+    return VStack(spacing: 0) {
+        Spacer()
+        ComposerAreaView(
+            store: store,
+            workspacePath: "/tmp/demo-workspace",
+            isRunning: false,
+            errorMessage: nil,
+            replySuggestionSource: nil,
+            isFocused: $isFocused
+        )
+    }
+    .font(.title2)
+    .frame(width: 680, height: 220)
     .preferredColorScheme(.dark)
 }
