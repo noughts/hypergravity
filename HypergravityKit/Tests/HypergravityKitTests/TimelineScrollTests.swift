@@ -758,6 +758,187 @@ struct TimelineScrollTests {
 
         window.contentView = nil
     }
+
+    @Test func stickyUserMessageFindsMatchingUserEntryByID() {
+        #expect(stickyUserMessage(withID: "u-1", in: []) == nil)
+
+        let onlyAgent: [TimelineDisplayEntry] = [
+            .item(.agentMessage(id: "a-1", text: "Hello"))
+        ]
+        #expect(stickyUserMessage(withID: "a-1", in: onlyAgent) == nil)
+
+        let t1 = Date(timeIntervalSince1970: 100)
+        let t2 = Date(timeIntervalSince1970: 200)
+        let tool = ToolCallState(toolCallId: "tc-1", name: "read", title: "Read", kind: "read", status: .completed, outputText: nil)
+        let mixed: [TimelineDisplayEntry] = [
+            .item(.userMessage(id: "u-1", text: "First prompt", timestamp: t1)),
+            .item(.agentMessage(id: "a-1", text: "First reply")),
+            .item(.userMessage(id: "u-2", text: "Latest prompt", timestamp: t2)),
+            .toolCallGroup(id: "tg-1", toolCalls: [tool]),
+            .item(.agentMessage(id: "a-2", text: "Final reply")),
+        ]
+        #expect(
+            stickyUserMessage(withID: "u-1", in: mixed)
+                == StickyUserMessage(id: "u-1", text: "First prompt", images: [], timestamp: t1)
+        )
+        #expect(
+            stickyUserMessage(withID: "u-2", in: mixed)
+                == StickyUserMessage(id: "u-2", text: "Latest prompt", images: [], timestamp: t2)
+        )
+        #expect(stickyUserMessage(withID: "missing", in: mixed) == nil)
+    }
+
+    @Test func stickyUserMessagePlacementTracksSectionsAndPushUp() {
+        let candidates = [
+            StickyUserMessageCandidate(id: "u-1", contentMinY: 16),
+            StickyUserMessageCandidate(id: "u-2", contentMinY: 800),
+            StickyUserMessageCandidate(id: "u-3", contentMinY: 1800),
+        ]
+
+        // バブル上端が topPadding(8pt) に到達する前は stick しない
+        #expect(stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 0, headerHeight: 60) == nil)
+        #expect(stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 8, headerHeight: 60) == nil)
+
+        // バブル上端が 8pt を越えた瞬間に 0px シフトで u-1 が stick する
+        #expect(
+            stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 8.5, headerHeight: 60)
+                == StickyUserMessagePlacement(messageID: "u-1", pushUpOffset: 0)
+        )
+
+        // u-1 のセクション内では u-1 が stick する
+        #expect(
+            stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 400, headerHeight: 60)
+                == StickyUserMessagePlacement(messageID: "u-1", pushUpOffset: 0)
+        )
+
+        // u-2 が近づいて availableHeaderHeight = (800 - 760) - 8 = 32 < 60 になると u-1 が -28pt 押し上げられる
+        #expect(
+            stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 760, headerHeight: 60)
+                == StickyUserMessagePlacement(messageID: "u-1", pushUpOffset: -28)
+        )
+
+        // u-2 がちょうど y=8pt（visibleMinY=792）に到達すると u-1 は完全に押し出される
+        #expect(stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 792, headerHeight: 60) == nil)
+
+        // その直後（visibleMinY=792.5）に u-2 が 0px シフトで stick へバトンタッチする
+        #expect(
+            stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 792.5, headerHeight: 60)
+                == StickyUserMessagePlacement(messageID: "u-2", pushUpOffset: 0)
+        )
+
+        // u-2 のセクション内では末尾の u-3 ではなく u-2 が stick する
+        #expect(
+            stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 1200, headerHeight: 60)
+                == StickyUserMessagePlacement(messageID: "u-2", pushUpOffset: 0)
+        )
+
+        // u-3 のセクションに入ると u-3 が stick する
+        #expect(
+            stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: 2200, headerHeight: 60)
+                == StickyUserMessagePlacement(messageID: "u-3", pushUpOffset: 0)
+        )
+
+        // ツールバー等の topInset がある場合も safe area 下端基準で判定する
+        #expect(
+            stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: -52, topInset: 52, headerHeight: 60) == nil
+        )
+        #expect(
+            stickyUserMessagePlacement(sortedCandidates: candidates, visibleMinY: -43, topInset: 52, headerHeight: 60)
+                == StickyUserMessagePlacement(messageID: "u-1", pushUpOffset: 0)
+        )
+    }
+
+    @Test func unpinningForScrollJumpDisablesBottomPinning() {
+        let pinned = TimelineScrollState(isPinnedToBottom: true, hasUnreadMessages: false, scrollAnchorMinY: 500)
+        let unpinned = pinned.unpinningForScrollJump()
+        #expect(!unpinned.isPinnedToBottom)
+        #expect(!unpinned.hasUnreadMessages)
+        #expect(unpinned.scrollAnchorMinY == nil)
+
+        let withUnread = TimelineScrollState(isPinnedToBottom: true, hasUnreadMessages: true, scrollAnchorMinY: 500)
+        #expect(withUnread.unpinningForScrollJump().hasUnreadMessages)
+    }
+
+    @Test @MainActor func stickyUserMessageAppearsWhenScrolledPastTopAndHidesWhenVisible() async throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let longReplies: [TimelineItem] = (1...20).map { index in
+            .agentMessage(
+                id: "a-\(index)",
+                text: "Detailed agent response block \(index).\nSecond line of response \(index) to ensure the timeline overflows well beyond the viewport."
+            )
+        }
+        let session = SessionState(
+            sessionId: "test-sticky-user-message",
+            cwd: "/tmp",
+            title: "Sticky Header Test",
+            timeline: [
+                .userMessage(id: "u-1", text: "Old prompt"),
+                .agentMessage(id: "a-0", text: "Old response"),
+                .userMessage(id: "u-2", text: "Remember this latest user message"),
+            ] + longReplies,
+            isRunning: false
+        )
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let hostingView = NSHostingView(
+            rootView: TimelineScrollView(
+                session: session,
+                thoughtTranslationStrategy: .highFidelity
+            )
+        )
+        hostingView.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+
+        let scrollView = try #require(await waitForValue { findAllScrollViews(in: hostingView).first })
+        await waitUntil {
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            return TimelineScrollMetrics.from(scrollView).isAtBottom()
+                && hasTopOverlayHeader(in: hostingView, excluding: scrollView)
+        }
+        #expect(hasTopOverlayHeader(in: hostingView, excluding: scrollView))
+
+        // 最上部までスクロールすると最後のユーザーメッセージが元の位置で見えるため sticky ヘッダーは消える
+        await simulateLiveScroll(scrollView, toY: 0)
+        await waitUntil {
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            return scrollView.contentView.bounds.minY <= 1
+                && !hasTopOverlayHeader(in: hostingView, excluding: scrollView)
+        }
+        #expect(!hasTopOverlayHeader(in: hostingView, excluding: scrollView))
+
+        // 再び最下部へスクロールすると sticky ヘッダーが再表示される
+        await simulateLiveScrollToBottom(scrollView)
+        await waitUntil {
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            return TimelineScrollMetrics.from(scrollView).isAtBottom()
+                && hasTopOverlayHeader(in: hostingView, excluding: scrollView)
+        }
+        #expect(hasTopOverlayHeader(in: hostingView, excluding: scrollView))
+
+        window.contentView = nil
+    }
+}
+
+@MainActor
+private func hasTopOverlayHeader(in hostingView: NSView, excluding scrollView: NSScrollView) -> Bool {
+    hostingView.subviews.contains { subview in
+        subview !== scrollView
+            && !subview.isHidden
+            && subview.frame.height > 10
+            && subview.frame.height < hostingView.bounds.height * 0.5
+    }
 }
 
 @MainActor
