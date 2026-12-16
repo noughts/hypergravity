@@ -529,4 +529,129 @@ struct PullRequestAutoFixTests {
         """
         #expect(prompt == expected)
     }
+
+    @Test func resolvesAutoFixAcrossMultiplePullRequestsInSingleSession() throws {
+        let cwdPR = makePR(
+            number: 100,
+            status: .open,
+            checks: PullRequestChecksSummary(passed: 10, failed: 0, pending: 0, skipped: 0)
+        )
+        let timelinePR = makePR(
+            number: 200,
+            status: .open,
+            checks: PullRequestChecksSummary(passed: 8, failed: 1, pending: 0, skipped: 0)
+        )
+        let session = SessionState(
+            sessionId: "s1",
+            cwd: "/repo/a",
+            timeline: [
+                .agentMessage(id: "a1", text: "Created \(timelinePR.url.absoluteString)")
+            ]
+        )
+        let summary = ACPSessionSummary(sessionId: "s1", cwd: "/repo/a", title: "Multi PR", updatedAt: nil)
+
+        let resolution = resolvePullRequestAutoFixTargets(
+            pullRequestsByCwd: ["/repo/a": cwdPR],
+            pullRequestsByRef: [timelinePR.ref!: timelinePR],
+            sessions: [summary],
+            archivedSessionIds: [],
+            activeSessionId: "s1",
+            loadedSessions: ["s1": session],
+            loadingSessionIds: [],
+            inFlightAutoFixSessionIds: [],
+            recordsByPullRequestURL: [:]
+        )
+
+        #expect(resolution.triggers.count == 1)
+        let trigger = try #require(resolution.triggers.first)
+        #expect(trigger.sessionId == "s1")
+        #expect(trigger.pullRequest.number == 200)
+        #expect(trigger.ciEvent == .failed(count: 1))
+        #expect(resolution.baselineUpdatesByURL[cwdPR.url]?.lastStatus == .open)
+    }
+
+    @Test func limitsToOneTriggerPerSessionWhenMultiplePullRequestsFailSimultaneously() throws {
+        let firstPR = makePR(
+            number: 100,
+            status: .open,
+            checks: PullRequestChecksSummary(passed: 5, failed: 1, pending: 0, skipped: 0)
+        )
+        let secondPR = makePR(
+            number: 200,
+            status: .open,
+            checks: PullRequestChecksSummary(passed: 5, failed: 2, pending: 0, skipped: 0)
+        )
+        let session = SessionState(
+            sessionId: "s1",
+            cwd: "/repo/a",
+            timeline: [
+                .agentMessage(id: "a1", text: "Created \(secondPR.url.absoluteString)")
+            ]
+        )
+        let summary = ACPSessionSummary(sessionId: "s1", cwd: "/repo/a", title: "Multi PR", updatedAt: nil)
+
+        let firstResolution = resolvePullRequestAutoFixTargets(
+            pullRequestsByCwd: ["/repo/a": firstPR],
+            pullRequestsByRef: [secondPR.ref!: secondPR],
+            sessions: [summary],
+            archivedSessionIds: [],
+            activeSessionId: "s1",
+            loadedSessions: ["s1": session],
+            loadingSessionIds: [],
+            inFlightAutoFixSessionIds: [],
+            recordsByPullRequestURL: [:]
+        )
+        #expect(firstResolution.triggers.count == 1)
+        let firstTrigger = try #require(firstResolution.triggers.first)
+        #expect(firstTrigger.pullRequest.number == 100)
+
+        let updatedRecord = recordingPullRequestAutoFix(PullRequestAutoFixRecord(), trigger: firstTrigger)
+        let secondResolution = resolvePullRequestAutoFixTargets(
+            pullRequestsByCwd: ["/repo/a": firstPR],
+            pullRequestsByRef: [secondPR.ref!: secondPR],
+            sessions: [summary],
+            archivedSessionIds: [],
+            activeSessionId: "s1",
+            loadedSessions: ["s1": session],
+            loadingSessionIds: [],
+            inFlightAutoFixSessionIds: [],
+            recordsByPullRequestURL: [firstPR.url: updatedRecord]
+        )
+        #expect(secondResolution.triggers.count == 1)
+        #expect(secondResolution.triggers.first?.pullRequest.number == 200)
+    }
+
+    @Test func prefersActiveSessionWhenSamePullRequestAppearsInMultipleSessions() throws {
+        let sharedPR = makePR(
+            number: 300,
+            status: .open,
+            checks: PullRequestChecksSummary(passed: 5, failed: 1, pending: 0, skipped: 0)
+        )
+        let s1 = SessionState(
+            sessionId: "s1",
+            cwd: "/repo/a",
+            timeline: [.userMessage(id: "u1", text: sharedPR.url.absoluteString)]
+        )
+        let s2 = SessionState(
+            sessionId: "s2",
+            cwd: "/repo/b",
+            timeline: [.userMessage(id: "u2", text: sharedPR.url.absoluteString)]
+        )
+        let resolution = resolvePullRequestAutoFixTargets(
+            pullRequestsByCwd: [:],
+            pullRequestsByRef: [sharedPR.ref!: sharedPR],
+            sessions: [
+                ACPSessionSummary(sessionId: "s1", cwd: "/repo/a", title: "S1", updatedAt: nil),
+                ACPSessionSummary(sessionId: "s2", cwd: "/repo/b", title: "S2", updatedAt: nil)
+            ],
+            archivedSessionIds: [],
+            activeSessionId: "s2",
+            loadedSessions: ["s1": s1, "s2": s2],
+            loadingSessionIds: [],
+            inFlightAutoFixSessionIds: [],
+            recordsByPullRequestURL: [:]
+        )
+        #expect(resolution.triggers.count == 1)
+        #expect(resolution.triggers.first?.sessionId == "s2")
+    }
 }

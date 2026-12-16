@@ -6,6 +6,24 @@ nonisolated struct GitHubRepositoryRef: Equatable, Hashable, Sendable {
     let name: String
 }
 
+nonisolated struct GitHubPullRequestRef: Equatable, Hashable, Sendable {
+    let repository: GitHubRepositoryRef
+    let number: Int
+
+    init(repository: GitHubRepositoryRef, number: Int) {
+        self.repository = GitHubRepositoryRef(
+            host: repository.host.lowercased(),
+            owner: repository.owner.lowercased(),
+            name: repository.name.lowercased()
+        )
+        self.number = number
+    }
+
+    var identityKey: String {
+        "\(repository.host)/\(repository.owner)/\(repository.name)#\(number)"
+    }
+}
+
 nonisolated struct PullRequestQueryTarget: Equatable, Sendable {
     let cwd: String
     let fallbackBranch: String?
@@ -67,6 +85,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
     let reviews: [PullRequestReviewSummary]
     let unresolvedReviewCommentIds: [String]
     let unaddressedIssueCommentIds: [String]
+    let ref: GitHubPullRequestRef?
 
     init(
         number: Int,
@@ -92,6 +111,7 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
         self.reviews = reviews
         self.unresolvedReviewCommentIds = unresolvedReviewCommentIds
         self.unaddressedIssueCommentIds = unaddressedIssueCommentIds
+        self.ref = parseGitHubPullRequestRef(from: url)
     }
 
     var hasMergeConflict: Bool {
@@ -103,8 +123,12 @@ nonisolated struct GitHubPullRequest: Equatable, Sendable {
     }
 }
 
-nonisolated func pullRequestPollIntervalSeconds(for pullRequests: [String: GitHubPullRequest]) -> Int {
+nonisolated func pullRequestPollIntervalSeconds(
+    for pullRequests: [String: GitHubPullRequest],
+    pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [:]
+) -> Int {
     let hasPendingChecks = pullRequests.values.contains { $0.hasPendingChecks }
+        || pullRequestsByRef.values.contains { $0.hasPendingChecks }
     return hasPendingChecks ? 5 : 15
 }
 
@@ -149,6 +173,75 @@ nonisolated func parseGitHubRepositoryRef(fromRemoteURL rawURL: String) -> GitHu
     guard !owner.isEmpty, !repoName.isEmpty else { return nil }
 
     return GitHubRepositoryRef(host: host, owner: owner, name: repoName)
+}
+
+private nonisolated let githubPullRequestURLRegex = try! NSRegularExpression(
+    pattern: #"https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?=$|[/#?]|[^0-9A-Za-z_-])"#
+)
+
+/// GitHub PR URL（`https://<host>/<owner>/<repo>/pull/<number>`）から PR 参照を抽出する。
+nonisolated func parseGitHubPullRequestRef(from url: URL) -> GitHubPullRequestRef? {
+    extractGitHubPullRequestRefs(from: url.absoluteString).first
+}
+
+/// 任意のテキストから GitHub PR 参照を出現順に重複排除して抽出する。
+nonisolated func extractGitHubPullRequestRefs(from text: String) -> [GitHubPullRequestRef] {
+    guard text.contains("/pull/") else { return [] }
+    let nsText = text as NSString
+    let range = NSRange(location: 0, length: nsText.length)
+    let matches = githubPullRequestURLRegex.matches(in: text, range: range)
+    guard !matches.isEmpty else { return [] }
+
+    var refs: [GitHubPullRequestRef] = []
+    var seen = Set<GitHubPullRequestRef>()
+    for match in matches {
+        guard match.numberOfRanges == 5 else { continue }
+        let host = nsText.substring(with: match.range(at: 1))
+        let owner = nsText.substring(with: match.range(at: 2))
+        let repo = nsText.substring(with: match.range(at: 3))
+        let numberText = nsText.substring(with: match.range(at: 4))
+        guard !host.hasPrefix("."), !host.hasSuffix("."), !host.contains(".."),
+              let number = Int(numberText), number > 0 else {
+            continue
+        }
+        let ref = GitHubPullRequestRef(
+            repository: GitHubRepositoryRef(host: host, owner: owner, name: repo),
+            number: number
+        )
+        if seen.insert(ref).inserted {
+            refs.append(ref)
+        }
+    }
+    return refs
+}
+
+/// セッションのタイムライン（ユーザー発話・エージェント応答・ツール入出力）から GitHub PR 参照を出現順に重複排除して抽出する。
+nonisolated func extractGitHubPullRequestRefs(from timeline: [TimelineItem]) -> [GitHubPullRequestRef] {
+    var refs: [GitHubPullRequestRef] = []
+    var seen = Set<GitHubPullRequestRef>()
+
+    func append(from text: String?) {
+        guard let text, !text.isEmpty else { return }
+        for ref in extractGitHubPullRequestRefs(from: text) where seen.insert(ref).inserted {
+            refs.append(ref)
+        }
+    }
+
+    for item in timeline {
+        switch item {
+        case .userMessage(_, let text, _, _):
+            append(from: text)
+        case .agentMessage(_, let text, _):
+            append(from: text)
+        case .toolCall(let state, _):
+            append(from: state.title)
+            append(from: state.inputText)
+            append(from: state.outputText)
+        case .agentThought, .plan, .error:
+            break
+        }
+    }
+    return refs
 }
 
 nonisolated func resolvePullRequestStatus(
@@ -427,52 +520,62 @@ private nonisolated func parseUnaddressedIssueCommentIds(
     return trailingOtherIds.reversed()
 }
 
+private nonisolated struct BatchGraphQLPullRequestByNumberResponse: Decodable {
+    let data: DataNode?
+
+    struct DataNode: Decodable {
+        let viewer: GraphQLPullRequestResponse.ActorNode?
+        let repository: [String: GraphQLPullRequestResponse.PullRequestNode?]?
+    }
+}
+
+private nonisolated func makeGitHubPullRequest(
+    from node: GraphQLPullRequestResponse.PullRequestNode,
+    viewerLogin: String? = nil
+) -> GitHubPullRequest? {
+    guard let url = URL(string: node.url) else { return nil }
+    let status = resolvePullRequestStatus(
+        state: node.state,
+        isDraft: node.isDraft,
+        hasMergeQueueEntry: node.mergeQueueEntry != nil,
+        mergeQueuePosition: node.mergeQueueEntry?.position
+    )
+    return GitHubPullRequest(
+        number: node.number,
+        title: node.title,
+        url: url,
+        status: status,
+        mergeableState: resolvePullRequestMergeableState(
+            status: status,
+            mergeable: node.mergeable
+        ),
+        headRefName: node.headRefName,
+        headRefOid: node.headRefOid,
+        checks: parseChecksSummary(from: node.commits),
+        reviews: parsePullRequestReviews(
+            from: node.reviews,
+            viewerLogin: viewerLogin
+        ),
+        unresolvedReviewCommentIds: parseUnresolvedReviewCommentIds(
+            from: node.reviewThreads,
+            viewerLogin: viewerLogin
+        ),
+        unaddressedIssueCommentIds: parseUnaddressedIssueCommentIds(
+            from: node.comments,
+            viewerLogin: viewerLogin
+        )
+    )
+}
+
 private nonisolated func selectRepresentativePullRequest(
     from nodes: [GraphQLPullRequestResponse.PullRequestNode],
     viewerLogin: String? = nil
 ) -> GitHubPullRequest? {
-    let candidates: [(node: GraphQLPullRequestResponse.PullRequestNode, url: URL, status: PullRequestStatus)] = nodes.compactMap { node in
-        guard let url = URL(string: node.url) else { return nil }
-        let status = resolvePullRequestStatus(
-            state: node.state,
-            isDraft: node.isDraft,
-            hasMergeQueueEntry: node.mergeQueueEntry != nil,
-            mergeQueuePosition: node.mergeQueueEntry?.position
-        )
-        return (node, url, status)
-    }
+    let candidates = nodes.compactMap { makeGitHubPullRequest(from: $0, viewerLogin: viewerLogin) }
 
-    guard let selected = candidates.first(where: { isOpenPullRequestStatus($0.status) })
+    return candidates.first(where: { isOpenPullRequestStatus($0.status) })
         ?? candidates.first(where: { $0.status == .merged })
-        ?? candidates.first else {
-        return nil
-    }
-
-    return GitHubPullRequest(
-        number: selected.node.number,
-        title: selected.node.title,
-        url: selected.url,
-        status: selected.status,
-        mergeableState: resolvePullRequestMergeableState(
-            status: selected.status,
-            mergeable: selected.node.mergeable
-        ),
-        headRefName: selected.node.headRefName,
-        headRefOid: selected.node.headRefOid,
-        checks: parseChecksSummary(from: selected.node.commits),
-        reviews: parsePullRequestReviews(
-            from: selected.node.reviews,
-            viewerLogin: viewerLogin
-        ),
-        unresolvedReviewCommentIds: parseUnresolvedReviewCommentIds(
-            from: selected.node.reviewThreads,
-            viewerLogin: viewerLogin
-        ),
-        unaddressedIssueCommentIds: parseUnaddressedIssueCommentIds(
-            from: selected.node.comments,
-            viewerLogin: viewerLogin
-        )
-    )
+        ?? candidates.first
 }
 
 /// GraphQL の `pullRequests` 応答を解析し、PR あり・PR なし・取得失敗を区別して返す。
@@ -637,6 +740,87 @@ nonisolated func parseBatchPullRequestGraphQLResponse(
     return results
 }
 
+nonisolated struct BatchPullRequestNumberGraphQLQuery: Equatable, Sendable {
+    nonisolated struct Variable: Equatable, Sendable {
+        let name: String
+        let value: Int
+    }
+
+    let query: String
+    let variables: [Variable]
+    let numberByAlias: [String: Int]
+}
+
+/// 同一リポジトリの複数 PR 番号を 1 回の GraphQL リクエストで取得するクエリと変数マップを生成する。
+nonisolated func buildBatchPullRequestNumberGraphQLQuery(numbers: [Int]) -> BatchPullRequestNumberGraphQLQuery? {
+    var uniqueNumbers: [Int] = []
+    var seen = Set<Int>()
+    for number in numbers where number > 0 && seen.insert(number).inserted {
+        uniqueNumbers.append(number)
+    }
+    guard !uniqueNumbers.isEmpty else { return nil }
+
+    var variableDecls: [String] = ["$owner: String!", "$repo: String!"]
+    var fields: [String] = []
+    var variables: [BatchPullRequestNumberGraphQLQuery.Variable] = []
+    var numberByAlias: [String: Int] = [:]
+
+    for (index, number) in uniqueNumbers.enumerated() {
+        let alias = "p\(index)"
+        variableDecls.append("$\(alias): Int!")
+        variables.append(.init(name: alias, value: number))
+        numberByAlias[alias] = number
+        fields.append("""
+            \(alias): pullRequest(number: $\(alias)) {
+              \(pullRequestNodeGraphQLFields)
+            }
+        """)
+    }
+
+    let query = """
+    query(\(variableDecls.joined(separator: ", "))) {
+      viewer {
+        login
+      }
+      repository(owner: $owner, name: $repo) {
+    \(fields.joined(separator: "\n"))
+      }
+    }
+    """
+
+    return BatchPullRequestNumberGraphQLQuery(
+        query: query,
+        variables: variables,
+        numberByAlias: numberByAlias
+    )
+}
+
+/// PR 番号バッチ GraphQL 応答を解析し、取得に成功した番号ごとの結果を返す。
+/// 応答自体のデコードや `data.repository` の取得に失敗した場合は `nil` を返す。
+nonisolated func parseBatchPullRequestNumberGraphQLResponse(
+    _ data: Data,
+    numberByAlias: [String: Int]
+) -> [Int: PullRequestFetchResult]? {
+    guard let decoded = try? JSONDecoder().decode(BatchGraphQLPullRequestByNumberResponse.self, from: data),
+          let repository = decoded.data?.repository else {
+        return nil
+    }
+
+    var results: [Int: PullRequestFetchResult] = [:]
+    let viewerLogin = decoded.data?.viewer?.login
+    for (alias, number) in numberByAlias {
+        guard let nodeOrNil = repository[alias] else {
+            continue
+        }
+        if let node = nodeOrNil, let pr = makeGitHubPullRequest(from: node, viewerLogin: viewerLogin) {
+            results[number] = .found(pr)
+        } else {
+            results[number] = .notFound
+        }
+    }
+    return results
+}
+
 nonisolated func isOpenPullRequestStatus(_ status: PullRequestStatus) -> Bool {
     switch status {
     case .draft, .open, .inMergeQueue:
@@ -730,6 +914,78 @@ nonisolated func mergePullRequestsByCwd(
         }
     }
     return next
+}
+
+/// 現在のロード済みセッションから参照されなくなった PR 参照のエントリだけを取り除く。
+nonisolated func prunedPullRequestsByRef(
+    _ pullRequests: [GitHubPullRequestRef: GitHubPullRequest],
+    validRefs: Set<GitHubPullRequestRef>
+) -> [GitHubPullRequestRef: GitHubPullRequest] {
+    guard !pullRequests.isEmpty else { return pullRequests }
+    return pullRequests.filter { validRefs.contains($0.key) }
+}
+
+/// 既存の PR 参照マップに対し、今回取得に成功した `fetchedByRef` だけを反映する。
+/// `fetchedByRef` にキーがない、または `.failed` の参照は既存の PR 情報を維持する。
+nonisolated func mergePullRequestsByRef(
+    existing: [GitHubPullRequestRef: GitHubPullRequest],
+    fetchedByRef: [GitHubPullRequestRef: PullRequestFetchResult],
+    validRefs: Set<GitHubPullRequestRef>
+) -> [GitHubPullRequestRef: GitHubPullRequest] {
+    var next = existing.filter { validRefs.contains($0.key) }
+    for (ref, result) in fetchedByRef where validRefs.contains(ref) {
+        switch result {
+        case .found(let pullRequest):
+            next[ref] = pullRequest
+        case .notFound:
+            next.removeValue(forKey: ref)
+        case .failed:
+            break
+        }
+    }
+    return next
+}
+
+/// セッションに紐づく PR 一覧を、現在ブランチの PR とタイムラインに出現した PR 参照から導出する。
+/// 現在ブランチの PR を先頭に置き、残りはオープン系を優先しつつタイムラインで新しく登場した順に並べる。
+nonisolated func resolvedPullRequests(
+    for session: SessionState,
+    pullRequestsByCwd: [String: GitHubPullRequest],
+    pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest]
+) -> [GitHubPullRequest] {
+    var result: [GitHubPullRequest] = []
+    var seenRefs = Set<GitHubPullRequestRef>()
+    var seenURLs = Set<URL>()
+
+    func markSeen(_ pr: GitHubPullRequest) -> Bool {
+        if let ref = pr.ref {
+            guard seenRefs.insert(ref).inserted else { return false }
+            seenURLs.insert(pr.url)
+            return true
+        }
+        return seenURLs.insert(pr.url).inserted
+    }
+
+    let normalizedCwd = normalizeWorkspacePath(session.cwd)
+    if !normalizedCwd.isEmpty, let cwdPR = pullRequestsByCwd[normalizedCwd], markSeen(cwdPR) {
+        result.append(cwdPR)
+    }
+
+    let timelineRefs = extractGitHubPullRequestRefs(from: session.timeline)
+    var openTimelinePRs: [GitHubPullRequest] = []
+    var closedTimelinePRs: [GitHubPullRequest] = []
+    for ref in timelineRefs.reversed() {
+        guard let pr = pullRequestsByRef[ref], markSeen(pr) else { continue }
+        if isOpenPullRequestStatus(pr.status) {
+            openTimelinePRs.append(pr)
+        } else {
+            closedTimelinePRs.append(pr)
+        }
+    }
+
+    result.append(contentsOf: openTimelinePRs)
+    result.append(contentsOf: closedTimelinePRs)
+    return result
 }
 
 // MARK: - Side-Effecting GitHub Queries
@@ -960,6 +1216,70 @@ nonisolated func fetchGitHubPullRequests(
     for target in resolvedTargets {
         if let result = prByRepoAndBranch[target.repo]?[target.branch] {
             results[target.cwd] = result
+        }
+    }
+    return results
+}
+
+/// 副作用: 指定された複数の PR 参照をリポジトリ単位でまとめ、`gh api graphql` で一括取得する。
+nonisolated func fetchGitHubPullRequests(
+    for refs: [GitHubPullRequestRef]
+) async -> [GitHubPullRequestRef: PullRequestFetchResult] {
+    guard let ghPath = findGitHubCLIPath(), !refs.isEmpty else {
+        return [:]
+    }
+
+    var numbersByRepo: [GitHubRepositoryRef: [Int]] = [:]
+    var seenByRepo: [GitHubRepositoryRef: Set<Int>] = [:]
+    for ref in refs {
+        guard ref.number > 0 else { continue }
+        if seenByRepo[ref.repository, default: []].insert(ref.number).inserted {
+            numbersByRepo[ref.repository, default: []].append(ref.number)
+        }
+    }
+    guard !numbersByRepo.isEmpty else { return [:] }
+
+    var results: [GitHubPullRequestRef: PullRequestFetchResult] = [:]
+    await withTaskGroup(of: (GitHubRepositoryRef, [Int: PullRequestFetchResult]?).self) { group in
+        for (repo, numbers) in numbersByRepo {
+            for start in stride(from: 0, to: numbers.count, by: batchPullRequestChunkSize) {
+                let end = min(start + batchPullRequestChunkSize, numbers.count)
+                let chunk = Array(numbers[start..<end])
+                group.addTask {
+                    guard let batch = buildBatchPullRequestNumberGraphQLQuery(numbers: chunk) else {
+                        return (repo, nil)
+                    }
+                    var arguments = [
+                        "api", "graphql",
+                        "--hostname", repo.host,
+                        "-f", "query=\(batch.query)",
+                        "-f", "owner=\(repo.owner)",
+                        "-f", "repo=\(repo.name)"
+                    ]
+                    for variable in batch.variables {
+                        arguments.append(contentsOf: ["-F", "\(variable.name)=\(variable.value)"])
+                    }
+                    guard let output = try? await runProcess(
+                        executablePath: ghPath,
+                        arguments: arguments
+                    ), !output.stdout.isEmpty,
+                          let data = output.stdout.data(using: .utf8) else {
+                        return (repo, nil)
+                    }
+                    let parsed = parseBatchPullRequestNumberGraphQLResponse(
+                        data,
+                        numberByAlias: batch.numberByAlias
+                    )
+                    return (repo, parsed)
+                }
+            }
+        }
+
+        for await (repo, chunkResults) in group {
+            guard let chunkResults else { continue }
+            for (number, result) in chunkResults {
+                results[GitHubPullRequestRef(repository: repo, number: number)] = result
+            }
         }
     }
     return results

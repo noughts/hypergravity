@@ -5,7 +5,7 @@ struct SessionRailView: View {
     let session: SessionState
     let repositoryName: String?
     let skipPermissionPrompts: Bool
-    var pullRequest: GitHubPullRequest? = nil
+    var pullRequests: [GitHubPullRequest] = []
     var onRefreshPullRequest: () -> Void = {}
     var canSendPrompt: Bool = true
     var onCreateAndMergePullRequest: () -> Void = {}
@@ -134,11 +134,11 @@ struct SessionRailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 environmentSection
 
-                if let pullRequest {
+                if !pullRequests.isEmpty {
                     Divider()
 
                     SessionPullRequestSection(
-                        pullRequest: pullRequest,
+                        pullRequests: pullRequests,
                         onRefresh: onRefreshPullRequest
                     )
                 }
@@ -626,20 +626,93 @@ nonisolated func currentConfigOptionLabel(_ option: ACPConfigOption) -> String {
 
 // MARK: - Pull Request Section
 
+private enum PullRequestRepositoryLabelStyle {
+    case none
+    case repoOnly
+    case ownerAndRepo
+}
+
 private struct SessionPullRequestSection: View {
-    let pullRequest: GitHubPullRequest
+    let pullRequests: [GitHubPullRequest]
     let onRefresh: () -> Void
+
+    private var repositoryLabelStyle: PullRequestRepositoryLabelStyle {
+        let refs = pullRequests.compactMap(\.ref)
+        let distinctRepos = Set(refs.map(\.repository))
+        guard distinctRepos.count > 1 else { return .none }
+        let distinctOwners = Set(distinctRepos.map(\.owner))
+        return distinctOwners.count > 1 ? .ownerAndRepo : .repoOnly
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if pullRequests.count == 1, let pullRequest = pullRequests.first {
+                HStack(spacing: 8) {
+                    Text("Pull Request")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    PullRequestStatusBadge(status: pullRequest.status)
+                }
+
+                SessionPullRequestRow(
+                    pullRequest: pullRequest,
+                    showsStatusBadge: false,
+                    repositoryLabelStyle: .none,
+                    onRefresh: onRefresh
+                )
+            } else {
+                let labelStyle = repositoryLabelStyle
+                HStack(spacing: 8) {
+                    Text("Pull Requests")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text("\(pullRequests.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(pullRequests.enumerated()), id: \.element.url) { index, pullRequest in
+                        if index > 0 {
+                            Divider()
+                        }
+                        SessionPullRequestRow(
+                            pullRequest: pullRequest,
+                            showsStatusBadge: true,
+                            repositoryLabelStyle: labelStyle,
+                            onRefresh: onRefresh
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct SessionPullRequestRow: View {
+    let pullRequest: GitHubPullRequest
+    let showsStatusBadge: Bool
+    let repositoryLabelStyle: PullRequestRepositoryLabelStyle
+    let onRefresh: () -> Void
+
+    private var identifierLabel: String {
+        guard let repo = pullRequest.ref?.repository else {
+            return "#\(pullRequest.number)"
+        }
+        switch repositoryLabelStyle {
+        case .none:
+            return "#\(pullRequest.number)"
+        case .repoOnly:
+            return "\(repo.name)#\(pullRequest.number)"
+        case .ownerAndRepo:
+            return "\(repo.owner)/\(repo.name)#\(pullRequest.number)"
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Pull Request")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                PullRequestStatusBadge(status: pullRequest.status)
-            }
-
             Button {
                 NSWorkspace.shared.open(pullRequest.url)
             } label: {
@@ -649,7 +722,7 @@ private struct SessionPullRequestSection: View {
                         .frame(width: 16, alignment: .center)
                         .padding(.top, 2)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(pullRequest.title)
                             .font(.title3)
                             .foregroundStyle(.primary)
@@ -657,9 +730,18 @@ private struct SessionPullRequestSection: View {
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        Text("#\(pullRequest.number)")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Text(identifierLabel)
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+
+                            if showsStatusBadge {
+                                Spacer(minLength: 4)
+                                PullRequestStatusBadge(status: pullRequest.status)
+                            }
+                        }
                     }
 
                     Spacer(minLength: 4)
@@ -2601,14 +2683,16 @@ private func backgroundTaskKindBadge(
         session: sampleSession,
         repositoryName: "hypergravity",
         skipPermissionPrompts: false,
-        pullRequest: GitHubPullRequest(
-            number: 59,
-            title: "Show live GitHub pull request status in session rail",
-            url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
-            status: .inMergeQueue(position: 2),
-            headRefName: "hypergravity/brisk-summit-ab5f",
-            checks: PullRequestChecksSummary(passed: 28, failed: 0, pending: 8, skipped: 1)
-        ),
+        pullRequests: [
+            GitHubPullRequest(
+                number: 59,
+                title: "Show live GitHub pull request status in session rail",
+                url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
+                status: .inMergeQueue(position: 2),
+                headRefName: "hypergravity/brisk-summit-ab5f",
+                checks: PullRequestChecksSummary(passed: 28, failed: 0, pending: 8, skipped: 1)
+            )
+        ],
         previewChanges: SessionChangesSummary(files: [
             FileChangeSummary(
                 path: "/Users/noughts/.hypergravity/worktrees/hypergravity/brisk-summit-ab5f/HypergravityKit/Sources/HypergravityKit/ContentView.swift",
@@ -2652,63 +2736,106 @@ private func backgroundTaskKindBadge(
 #Preview("Pull Request Statuses") {
     VStack(alignment: .leading, spacing: 16) {
         SessionPullRequestSection(
-            pullRequest: GitHubPullRequest(
-                number: 61,
-                title: "WIP: Refactor session rail layout",
-                url: URL(string: "https://github.com/noughts/hypergravity/pull/61")!,
-                status: .draft,
-                headRefName: "hypergravity/draft"
-            ),
+            pullRequests: [
+                GitHubPullRequest(
+                    number: 61,
+                    title: "WIP: Refactor session rail layout",
+                    url: URL(string: "https://github.com/noughts/hypergravity/pull/61")!,
+                    status: .draft,
+                    headRefName: "hypergravity/draft"
+                )
+            ],
             onRefresh: {}
         )
         Divider()
         SessionPullRequestSection(
-            pullRequest: GitHubPullRequest(
-                number: 60,
-                title: "Add live PR status section",
-                url: URL(string: "https://github.com/noughts/hypergravity/pull/60")!,
-                status: .open,
-                mergeableState: .conflicting,
-                headRefName: "hypergravity/open",
-                checks: PullRequestChecksSummary(passed: 24, failed: 2, pending: 10, skipped: 1)
-            ),
+            pullRequests: [
+                GitHubPullRequest(
+                    number: 60,
+                    title: "Add live PR status section",
+                    url: URL(string: "https://github.com/noughts/hypergravity/pull/60")!,
+                    status: .open,
+                    mergeableState: .conflicting,
+                    headRefName: "hypergravity/open",
+                    checks: PullRequestChecksSummary(passed: 24, failed: 2, pending: 10, skipped: 1)
+                )
+            ],
             onRefresh: {}
         )
         Divider()
         SessionPullRequestSection(
-            pullRequest: GitHubPullRequest(
-                number: 59,
-                title: "Queue PR for merge",
-                url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
-                status: .inMergeQueue(position: 1),
-                headRefName: "hypergravity/queue",
-                checks: PullRequestChecksSummary(passed: 36, failed: 0, pending: 0, skipped: 1)
-            ),
+            pullRequests: [
+                GitHubPullRequest(
+                    number: 59,
+                    title: "Queue PR for merge",
+                    url: URL(string: "https://github.com/noughts/hypergravity/pull/59")!,
+                    status: .inMergeQueue(position: 1),
+                    headRefName: "hypergravity/queue",
+                    checks: PullRequestChecksSummary(passed: 36, failed: 0, pending: 0, skipped: 1)
+                )
+            ],
             onRefresh: {}
         )
         Divider()
         SessionPullRequestSection(
-            pullRequest: GitHubPullRequest(
-                number: 58,
-                title: "Enlarge session rail fonts by one step",
-                url: URL(string: "https://github.com/noughts/hypergravity/pull/58")!,
-                status: .merged,
-                headRefName: "hypergravity/merged"
-            ),
+            pullRequests: [
+                GitHubPullRequest(
+                    number: 58,
+                    title: "Enlarge session rail fonts by one step",
+                    url: URL(string: "https://github.com/noughts/hypergravity/pull/58")!,
+                    status: .merged,
+                    headRefName: "hypergravity/merged"
+                )
+            ],
             onRefresh: {}
         )
         Divider()
         SessionPullRequestSection(
-            pullRequest: GitHubPullRequest(
-                number: 57,
-                title: "Closed experiment",
-                url: URL(string: "https://github.com/noughts/hypergravity/pull/57")!,
-                status: .closed,
-                headRefName: "hypergravity/closed"
-            ),
+            pullRequests: [
+                GitHubPullRequest(
+                    number: 57,
+                    title: "Closed experiment",
+                    url: URL(string: "https://github.com/noughts/hypergravity/pull/57")!,
+                    status: .closed,
+                    headRefName: "hypergravity/closed"
+                )
+            ],
             onRefresh: {}
         )
     }
+    .padding(16)
+    .frame(width: 280)
+}
+
+#Preview("Multiple Pull Requests") {
+    SessionPullRequestSection(
+        pullRequests: [
+            GitHubPullRequest(
+                number: 102,
+                title: "Display multiple pull requests in session rail",
+                url: URL(string: "https://github.com/noughts/hypergravity/pull/102")!,
+                status: .open,
+                headRefName: "hypergravity/multi-pr",
+                checks: PullRequestChecksSummary(passed: 18, failed: 0, pending: 4, skipped: 0)
+            ),
+            GitHubPullRequest(
+                number: 415,
+                title: "Support multi-PR API response in companion repo",
+                url: URL(string: "https://github.com/noughts/companion/pull/415")!,
+                status: .draft,
+                mergeableState: .conflicting,
+                headRefName: "feat/multi-pr"
+            ),
+            GitHubPullRequest(
+                number: 99,
+                title: "Prepare PR reference parsing helpers",
+                url: URL(string: "https://github.com/noughts/hypergravity/pull/99")!,
+                status: .merged,
+                headRefName: "hypergravity/pr-refs"
+            )
+        ],
+        onRefresh: {}
+    )
     .padding(16)
     .frame(width: 280)
 }

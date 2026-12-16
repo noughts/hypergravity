@@ -4526,6 +4526,23 @@
         }
       }
     },
+    "Pull Requests" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pull Requests"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プルリクエスト"
+          }
+        }
+      }
+    },
     "Queue Prompt" : {
       "extractionState" : "manual",
       "localizations" : {

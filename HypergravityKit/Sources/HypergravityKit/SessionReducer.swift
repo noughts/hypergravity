@@ -359,16 +359,42 @@ nonisolated func prunedArchivedSessionIds(
     return archivedIds.intersection(validIds)
 }
 
-/// 未アーカイブのセッション一覧から、紐づく PR がマージ済みのセッションを抽出する。
+/// セッションに紐づく PR（現在ブランチ + ロード済みタイムライン上の PR）が 1 件以上あり、
+/// そのすべてがマージ済みかどうかを判定する。
+nonisolated func isSessionAllPullRequestsMerged(
+    _ session: ACPSessionSummary,
+    pullRequestsByCwd: [String: GitHubPullRequest],
+    pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [:],
+    loadedSessions: [String: SessionState] = [:]
+) -> Bool {
+    if let loaded = loadedSessions[session.sessionId] {
+        let prs = resolvedPullRequests(
+            for: loaded,
+            pullRequestsByCwd: pullRequestsByCwd,
+            pullRequestsByRef: pullRequestsByRef
+        )
+        return !prs.isEmpty && prs.allSatisfy { $0.status == .merged }
+    }
+    let normalized = normalizeWorkspacePath(session.cwd)
+    guard !normalized.isEmpty else { return false }
+    return pullRequestsByCwd[normalized]?.status == .merged
+}
+
+/// 未アーカイブのセッション一覧から、紐づくすべての PR がマージ済みのセッションを抽出する。
 nonisolated func mergedActiveSessions(
     from activeSessions: [ACPSessionSummary],
-    pullRequestsByCwd: [String: GitHubPullRequest]
+    pullRequestsByCwd: [String: GitHubPullRequest],
+    pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [:],
+    loadedSessions: [String: SessionState] = [:]
 ) -> [ACPSessionSummary] {
-    guard !pullRequestsByCwd.isEmpty else { return [] }
+    guard !pullRequestsByCwd.isEmpty || !pullRequestsByRef.isEmpty else { return [] }
     return activeSessions.filter { session in
-        let normalized = normalizeWorkspacePath(session.cwd)
-        guard !normalized.isEmpty else { return false }
-        return pullRequestsByCwd[normalized]?.status == .merged
+        isSessionAllPullRequestsMerged(
+            session,
+            pullRequestsByCwd: pullRequestsByCwd,
+            pullRequestsByRef: pullRequestsByRef,
+            loadedSessions: loadedSessions
+        )
     }
 }
 
