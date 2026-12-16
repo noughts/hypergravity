@@ -7,6 +7,9 @@ struct MCPServersView: View {
     /// 読み込み前は nil。グローバル設定のセクションが先頭、続いてプラグインのセクションが並ぶ
     @State private var sections: [MCPConfigSection]?
     @State private var pluginsErrorMessage: String?
+    @State private var actionErrorMessage: String?
+    @State private var busyServerNames: Set<String> = []
+    @State private var serverPendingRemove: MCPServerEntry?
     /// 変えると `.task(id:)` が前回の読み込みを取り消して読み込み直す
     @State private var reloadToken = 0
     @State private var searchText = ""
@@ -35,8 +38,18 @@ struct MCPServersView: View {
         }
         .task(id: reloadToken) { await reload() }
         .onChange(of: appearsActive) { _, isActive in
-            guard isActive else { return }
+            guard isActive, busyServerNames.isEmpty else { return }
             reloadToken += 1
+        }
+        .confirmationDialog(
+            serverPendingRemove.map { Text("Remove \"\($0.name)\"?") } ?? Text(verbatim: ""),
+            item: $serverPendingRemove
+        ) { server in
+            Button("Remove", role: .destructive) {
+                Task { await removeServer(server) }
+            }
+        } message: { _ in
+            Text("Removes the MCP server from \(abbreviateHomePath(configURL.path)).")
         }
     }
 
@@ -135,6 +148,10 @@ struct MCPServersView: View {
         let hasConfiguredServers = sections.contains { !$0.servers.isEmpty || $0.loadError != nil }
         let visibleSections = filterMCPConfigSections(sections, filter: selectedFilter, query: searchText)
 
+        if let actionErrorMessage {
+            MCPErrorBanner(title: "Failed to remove MCP server", message: actionErrorMessage)
+        }
+
         if let pluginsErrorMessage {
             MCPErrorBanner(title: "Failed to load plugins", message: pluginsErrorMessage)
         }
@@ -161,7 +178,9 @@ struct MCPServersView: View {
             ForEach(visibleSections) { section in
                 MCPConfigSectionView(
                     section: section,
-                    onOpenConfig: { openConfigFile(section.configURL) }
+                    busyServerNames: section.plugin == nil ? busyServerNames : [],
+                    onOpenConfig: { openConfigFile(section.configURL) },
+                    onRemoveServer: section.plugin == nil ? { serverPendingRemove = $0 } : nil
                 )
             }
         }
@@ -190,6 +209,21 @@ struct MCPServersView: View {
         }
     }
 
+    /// 副作用: `agy mcp remove <name>` でグローバル設定からサーバーを削除し、一覧を読み直す。
+    private func removeServer(_ server: MCPServerEntry) async {
+        guard !busyServerNames.contains(server.name) else { return }
+        busyServerNames.insert(server.name)
+        defer { busyServerNames.remove(server.name) }
+
+        do {
+            try await removeAgyMCPServer(name: server.name, agyPath: resolveDefaultAgyExecutablePath())
+            actionErrorMessage = nil
+            await reload()
+        } catch {
+            actionErrorMessage = error.localizedDescription
+        }
+    }
+
     private func openConfigFile(_ url: URL) {
         let target = url.resolvingSymlinksInPath()
         if FileManager.default.fileExists(atPath: target.path) {
@@ -211,7 +245,9 @@ struct MCPServersView: View {
 
 private struct MCPConfigSectionView: View {
     let section: MCPConfigSection
+    let busyServerNames: Set<String>
     let onOpenConfig: () -> Void
+    let onRemoveServer: ((MCPServerEntry) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -245,7 +281,9 @@ private struct MCPConfigSectionView: View {
                     MCPServerRowView(
                         server: server,
                         isActive: server.isEnabled && section.isEnabled,
-                        onOpenConfig: onOpenConfig
+                        isBusy: busyServerNames.contains(server.name),
+                        onOpenConfig: onOpenConfig,
+                        onRemove: onRemoveServer.map { handler in { handler(server) } }
                     )
                     if index < section.servers.count - 1 {
                         Divider()
@@ -296,7 +334,9 @@ private struct MCPServerRowView: View {
     let server: MCPServerEntry
     /// サーバー自体とその設定元（プラグイン）がともに有効か
     let isActive: Bool
+    let isBusy: Bool
     let onOpenConfig: () -> Void
+    let onRemove: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -352,6 +392,11 @@ private struct MCPServerRowView: View {
 
             Spacer(minLength: 8)
 
+            if isBusy {
+                ProgressView()
+                    .controlSize(.small)
+            }
+
             Menu {
                 Button {
                     copySummary()
@@ -366,6 +411,17 @@ private struct MCPServerRowView: View {
                     onOpenConfig()
                 } label: {
                     Label("Open mcp_config.json", systemImage: "doc.text")
+                }
+
+                if let onRemove {
+                    Divider()
+
+                    Button(role: .destructive) {
+                        onRemove()
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                    .disabled(isBusy)
                 }
             } label: {
                 Image(systemName: "ellipsis")

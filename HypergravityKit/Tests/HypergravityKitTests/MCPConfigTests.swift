@@ -227,4 +227,27 @@ struct MCPConfigTests {
         #expect(filterMCPServers(servers, filter: .all, query: "context7").map(\.name) == ["context7"])
         #expect(filterMCPServers(servers, filter: .local, query: "context7").isEmpty)
     }
+
+    @Test func removeAgyMCPServerRunsMCPRemoveAndReportsFailures() async throws {
+        let dir = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let script = dir.appendingPathComponent("agy")
+        try """
+        #!/bin/sh
+        [ "$#" -eq 3 ] && [ "$1" = "mcp" ] && [ "$2" = "remove" ] && [ "$3" = "xcode" ] || exit 3
+        echo 'Removed MCP server "xcode"'
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try await removeAgyMCPServer(name: "xcode", agyPath: script.path)
+
+        let failing = dir.appendingPathComponent("agy-failing")
+        try "#!/bin/sh\necho 'Error: MCP server \"missing\" not found' >&2\nexit 1\n"
+            .write(to: failing, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: failing.path)
+        let error = await #expect(throws: ACPClientError.self) {
+            try await removeAgyMCPServer(name: "missing", agyPath: failing.path)
+        }
+        #expect(error?.localizedDescription.contains("not found") == true)
+    }
 }

@@ -165,6 +165,20 @@ nonisolated func filterMCPServers(
     }
 }
 
+/// 副作用: `agy mcp remove <name>` を実行し、グローバル設定から MCP サーバーを削除する。
+nonisolated func removeAgyMCPServer(name: String, agyPath: String) async throws {
+    let output = try await runProcess(
+        executablePath: agyPath,
+        arguments: ["mcp", "remove", name]
+    )
+    guard output.status == 0 else {
+        let stderr = output.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stdout = output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = !stderr.isEmpty ? stderr : stdout
+        throw ACPClientError.processTerminated(code: output.status, stderr: message)
+    }
+}
+
 nonisolated private struct RawMCPConfigFile: Decodable, Sendable {
     let mcpServers: [String: RawMCPServer]?
 }
