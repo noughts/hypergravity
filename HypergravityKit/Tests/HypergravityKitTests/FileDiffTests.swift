@@ -165,4 +165,16 @@ struct FileDiffTests {
         #expect(state.outputText == nil)
         #expect(state.diffs == [ACPFileDiff(path: "/repo/A.swift", oldText: "a\n", newText: "b\n")])
     }
+
+    @Test func buildDiffRenderRowsFlattensHunksWithOptionalHeaders() {
+        let line1 = ComputedFileDiffLine(id: 0, kind: .context, oldLineNumber: 10, newLineNumber: 10, text: "let a = 1")
+        let line2 = ComputedFileDiffLine(id: 1, kind: .added, oldLineNumber: nil, newLineNumber: 11, text: "let b = 2")
+        let hunk = ComputedFileDiffHunk(id: 0, oldStart: 10, oldCount: 1, newStart: 10, newCount: 2, lines: [line1, line2])
+
+        let withHeaders = buildDiffRenderRows(hunks: [hunk], showHunkHeaders: true)
+        #expect(withHeaders == [.hunkHeader("@@ -10,1 +10,2 @@"), .code(line1), .code(line2)])
+
+        let withoutHeaders = buildDiffRenderRows(hunks: [hunk], showHunkHeaders: false)
+        #expect(withoutHeaders == [.code(line1), .code(line2)])
+    }
 }

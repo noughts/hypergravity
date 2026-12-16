@@ -39,7 +39,8 @@ struct ContentView: View {
 
     private var pullRequestPollKey: String {
         let cwds = Set(store.pullRequestQueryTargets.map(\.cwd))
-        return "\(cwds.sorted().joined(separator: "\n"))|\(prRefreshTrigger)"
+        let refs = store.pullRequestRefTargets.map(\.identityKey).sorted()
+        return "\(cwds.sorted().joined(separator: "\n"))|\(refs.joined(separator: ","))|\(prRefreshTrigger)"
     }
 
     private var activeSessionPullRequestRefreshKey: String {
@@ -52,7 +53,10 @@ struct ContentView: View {
             }
             return false
         }
-        return "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")|\(completedToolCallCount)"
+        let refKeys = extractGitHubPullRequestRefs(from: session.timeline)
+            .map(\.identityKey)
+            .joined(separator: ",")
+        return "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")|\(completedToolCallCount)|\(refKeys)"
     }
 
     private var selectedSessionCount: Int? {
@@ -168,12 +172,13 @@ struct ContentView: View {
                                 session: session,
                                 repositoryName: store.repositoryName(for: session.cwd),
                                 skipPermissionPrompts: store.skipPermissionPrompts,
-                                pullRequest: store.pullRequest(forCwd: session.cwd),
+                                pullRequests: store.pullRequests(for: session),
                                 onRefreshPullRequest: {
                                     Task {
                                         await store.refreshPullRequest(
                                             forCwd: session.cwd,
-                                            fallbackBranch: session.gitBranch
+                                            fallbackBranch: session.gitBranch,
+                                            timeline: session.timeline
                                         )
                                     }
                                 },
@@ -224,11 +229,17 @@ struct ContentView: View {
             isComposerFocused = true
         }
         .task(id: pullRequestPollKey) {
-            guard shouldPollPullRequests, !store.pullRequestQueryTargets.isEmpty else { return }
+            guard shouldPollPullRequests,
+                  !store.pullRequestQueryTargets.isEmpty || !store.pullRequestRefTargets.isEmpty else {
+                return
+            }
             while !Task.isCancelled {
                 await store.refreshPullRequests()
                 guard !Task.isCancelled else { return }
-                let interval = pullRequestPollIntervalSeconds(for: store.pullRequestsByCwd)
+                let interval = pullRequestPollIntervalSeconds(
+                    for: store.pullRequestsByCwd,
+                    pullRequestsByRef: store.pullRequestsByRef
+                )
                 try? await Task.sleep(for: .seconds(interval))
             }
         }
@@ -238,7 +249,11 @@ struct ContentView: View {
                   let session = store.activeSession else {
                 return
             }
-            await store.refreshPullRequest(forCwd: session.cwd, fallbackBranch: session.gitBranch)
+            await store.refreshPullRequest(
+                forCwd: session.cwd,
+                fallbackBranch: session.gitBranch,
+                timeline: session.timeline
+            )
         }
         .onChange(of: appearsActive) { _, isActive in
             guard isActive, shouldPollPullRequests else { return }

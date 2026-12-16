@@ -314,6 +314,73 @@ struct SessionMetricsAndArchiveTests {
         #expect(mergedActiveSessions(from: [sMerged1], pullRequestsByCwd: [:]).isEmpty)
     }
 
+    @Test func mergedActiveSessionsRequiresAllPullRequestsMergedWhenMultiplePRsExist() {
+        let prMerged1 = makePR(10, status: .merged)
+        let prMerged2 = makePR(11, status: .merged)
+        let prOpen = makePR(12, status: .open)
+        let prClosed = makePR(13, status: .closed)
+
+        let sAllMerged = ACPSessionSummary(sessionId: "s-all-merged", cwd: "/tmp/all-merged", title: "All Merged", updatedAt: nil)
+        let sPartialOpen = ACPSessionSummary(sessionId: "s-partial-open", cwd: "/tmp/partial-open", title: "Partial Open", updatedAt: nil)
+        let sPartialClosed = ACPSessionSummary(sessionId: "s-partial-closed", cwd: "/tmp/partial-closed", title: "Partial Closed", updatedAt: nil)
+        let sTimelineOnlyMerged = ACPSessionSummary(sessionId: "s-timeline-merged", cwd: "/tmp/timeline-merged", title: "Timeline Merged", updatedAt: nil)
+
+        let loadedSessions: [String: SessionState] = [
+            "s-all-merged": SessionState(
+                sessionId: "s-all-merged",
+                cwd: "/tmp/all-merged",
+                timeline: [
+                    .agentMessage(id: "a1", text: prMerged1.url.absoluteString),
+                    .agentMessage(id: "a2", text: prMerged2.url.absoluteString)
+                ]
+            ),
+            "s-partial-open": SessionState(
+                sessionId: "s-partial-open",
+                cwd: "/tmp/partial-open",
+                timeline: [
+                    .agentMessage(id: "a1", text: prMerged1.url.absoluteString),
+                    .agentMessage(id: "a2", text: prOpen.url.absoluteString)
+                ]
+            ),
+            "s-partial-closed": SessionState(
+                sessionId: "s-partial-closed",
+                cwd: "/tmp/partial-closed",
+                timeline: [
+                    .agentMessage(id: "a1", text: prMerged1.url.absoluteString),
+                    .agentMessage(id: "a2", text: prClosed.url.absoluteString)
+                ]
+            ),
+            "s-timeline-merged": SessionState(
+                sessionId: "s-timeline-merged",
+                cwd: "/tmp/timeline-merged",
+                timeline: [
+                    .agentMessage(id: "a1", text: prMerged1.url.absoluteString),
+                    .agentMessage(id: "a2", text: prMerged2.url.absoluteString)
+                ]
+            )
+        ]
+
+        let pullRequestsByCwd: [String: GitHubPullRequest] = [
+            "/tmp/all-merged": prMerged1,
+            "/tmp/partial-open": prMerged1,
+            "/tmp/partial-closed": prMerged1
+        ]
+        let pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [
+            prMerged1.ref!: prMerged1,
+            prMerged2.ref!: prMerged2,
+            prOpen.ref!: prOpen,
+            prClosed.ref!: prClosed
+        ]
+
+        let result = mergedActiveSessions(
+            from: [sAllMerged, sPartialOpen, sPartialClosed, sTimelineOnlyMerged],
+            pullRequestsByCwd: pullRequestsByCwd,
+            pullRequestsByRef: pullRequestsByRef,
+            loadedSessions: loadedSessions
+        )
+        #expect(result.map(\.sessionId) == ["s-all-merged", "s-timeline-merged"])
+    }
+
     @Test @MainActor func storeMergedActiveSessionsExcludesArchivedSessions() async {
         let suiteName = "HypergravityTests.MergedArchive.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

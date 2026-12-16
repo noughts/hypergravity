@@ -127,19 +127,10 @@ private struct UserMessageBubble: View {
         let selectedId = selectedImage.id
         previewTask = Task {
             let resolved = await Task.detached(priority: .userInitiated) {
-                var urls: [URL] = []
-                var selectedURL: URL?
-                for image in currentImages {
-                    guard let url = quickLookPreviewURL(for: image) else { continue }
-                    urls.append(url)
-                    if image.id == selectedId {
-                        selectedURL = url
-                    }
-                }
-                return (urls, selectedURL)
+                quickLookPreviewURLs(for: currentImages, selecting: selectedId)
             }.value
-            guard !Task.isCancelled, let selectedURL = resolved.1 else { return }
-            previewURLs = resolved.0
+            guard !Task.isCancelled, let selectedURL = resolved.selectedURL else { return }
+            previewURLs = resolved.urls
             previewURL = selectedURL
         }
     }
@@ -1496,16 +1487,16 @@ struct ToolCallGroupView: View {
                         ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
                             if index > 0 {
                                 Text(", ")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.tertiary)
                             }
                             if segment.category == .other {
                                 Image(systemName: "wrench.and.screwdriver")
                                     .font(.callout)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.tertiary)
                                     .padding(.trailing, 4)
                             }
                             Text(segment.text)
-                                .foregroundStyle(segment.isActive ? Color.primary.opacity(0.85) : Color.secondary)
+                                .foregroundStyle(segment.isActive ? HierarchicalShapeStyle.secondary : .tertiary)
                         }
                     }
                     .font(.title3)

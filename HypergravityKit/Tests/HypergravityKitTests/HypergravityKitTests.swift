@@ -556,6 +556,34 @@ struct HypergravityKitTests {
         #expect(quickLookPreviewURL(for: empty, temporaryDirectory: tempRoot) == nil)
     }
 
+    @Test func quickLookPreviewURLsResolvesBatchAndSelectedItem() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-ql-batch-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let first = ACPImageContent(id: "img-1", data: Data([1, 2]), mimeType: "image/png", filename: "first.png")
+        let empty = ACPImageContent(id: "img-empty", data: Data(), mimeType: "image/png", filename: "empty.png")
+        let second = ACPImageContent(id: "img-2", data: Data([3, 4]), mimeType: "image/png", filename: "second.png")
+
+        let resolved = quickLookPreviewURLs(
+            for: [first, empty, second],
+            selecting: "img-2",
+            temporaryDirectory: tempRoot
+        )
+        #expect(resolved.urls.count == 2)
+        #expect(resolved.urls.map(\.lastPathComponent) == ["first.png", "second.png"])
+        #expect(resolved.selectedURL == resolved.urls[1])
+
+        let missingSelection = quickLookPreviewURLs(
+            for: [first, empty, second],
+            selecting: "img-empty",
+            temporaryDirectory: tempRoot
+        )
+        #expect(missingSelection.urls.count == 2)
+        #expect(missingSelection.selectedURL == nil)
+    }
+
     @Test func canSendPromptAllowsImageOnlyWhenReady() {
         let image = ACPImageContent(data: Data([1, 2, 3]), mimeType: "image/png")
         #expect(canSendPrompt(isReady: false, text: "hi", images: []) == false)
