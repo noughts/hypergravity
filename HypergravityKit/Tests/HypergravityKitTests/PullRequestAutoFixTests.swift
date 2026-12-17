@@ -335,6 +335,7 @@ struct PullRequestAutoFixTests {
             ACPSessionSummary(sessionId: "s-shared-latest", cwd: "/repo/shared", title: "Shared Latest", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-shared-active", cwd: "/repo/shared", title: "Shared Active", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-running", cwd: "/repo/running", title: "Running", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s-running-conflict", cwd: "/repo/running-conflict", title: "Running Conflict", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-loading", cwd: "/repo/loading", title: "Loading", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-inflight", cwd: "/repo/inflight", title: "InFlight", updatedAt: nil),
             ACPSessionSummary(sessionId: "s-errored", cwd: "/repo/errored", title: "Errored", updatedAt: nil)
@@ -355,6 +356,12 @@ struct PullRequestAutoFixTests {
             status: .open,
             checks: PullRequestChecksSummary(passed: 10, failed: 0, pending: 0, skipped: 0)
         )
+        let runningConflictPR = makePR(
+            number: 6204,
+            status: .open,
+            mergeableState: .conflicting,
+            headRefOid: "sha-conflict"
+        )
 
         let pullRequestsByCwd: [String: GitHubPullRequest] = [
             "/repo/archived": failingPR,
@@ -362,6 +369,7 @@ struct PullRequestAutoFixTests {
             "/repo/clean": cleanPR,
             "/repo/shared": failingPR,
             "/repo/running": runningCleanPR,
+            "/repo/running-conflict": runningConflictPR,
             "/repo/loading": failingPR,
             "/repo/inflight": failingPR,
             "/repo/errored": failingPR
@@ -369,6 +377,7 @@ struct PullRequestAutoFixTests {
 
         let loadedSessions: [String: SessionState] = [
             "s-running": SessionState(sessionId: "s-running", cwd: "/repo/running", isRunning: true),
+            "s-running-conflict": SessionState(sessionId: "s-running-conflict", cwd: "/repo/running-conflict", isRunning: true),
             "s-shared-active": SessionState(sessionId: "s-shared-active", cwd: "/repo/shared", isRunning: false),
             "s-errored": SessionState(sessionId: "s-errored", cwd: "/repo/errored", errorMessage: "load failed")
         ]
@@ -384,11 +393,12 @@ struct PullRequestAutoFixTests {
             recordsByPullRequestURL: [:]
         )
 
-        #expect(resolution.triggers.map(\.sessionId) == ["s-bg", "s-shared-active"])
+        #expect(resolution.triggers.map(\.sessionId) == ["s-bg", "s-shared-active", "s-running-conflict"])
+        #expect(resolution.triggers.last?.hasMergeConflict == true)
         #expect(resolution.baselineUpdatesByURL[cleanPR.url]?.hasBaseline == true)
         #expect(resolution.baselineUpdatesByURL[cleanPR.url]?.lastStatus == .open)
-        // 実行中セッションの PR はベースラインを進めない
-        #expect(resolution.baselineUpdatesByURL[runningCleanPR.url] == nil)
+        // 実行中セッションの PR も評価対象（通知はキューへ積まれるためベースラインも進める）
+        #expect(resolution.baselineUpdatesByURL[runningCleanPR.url]?.hasBaseline == true)
     }
 
     @Test func triggersOnMergeConflictDeduplicatesAcrossUnknownAndRetriggersAfterResolutionOrNewCommit() throws {

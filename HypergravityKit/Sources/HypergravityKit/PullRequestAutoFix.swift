@@ -329,11 +329,8 @@ nonisolated func resolvePullRequestAutoFixTargets(
 
     for assignment in assignments {
         guard !loadingSessionIds.contains(assignment.sessionId),
-              !inFlightAutoFixSessionIds.contains(assignment.sessionId) else {
-            continue
-        }
-        if let loaded = loadedSessions[assignment.sessionId],
-           loaded.isRunning || loaded.errorMessage != nil {
+              !inFlightAutoFixSessionIds.contains(assignment.sessionId),
+              loadedSessions[assignment.sessionId]?.errorMessage == nil else {
             continue
         }
 

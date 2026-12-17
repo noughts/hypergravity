@@ -64,6 +64,28 @@ struct PromptQueueTests {
         #expect(store.composerText == "Draft message")
     }
 
+    @MainActor
+    @Test
+    func enqueueOrDispatchPromptQueuesWhenSessionIsActivelyRunning() throws {
+        let suiteName = "HypergravityTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        store.loadedSessions["sess-running"] = SessionState(
+            sessionId: "sess-running",
+            cwd: "/tmp/repo",
+            title: "Running",
+            updatedAt: nil,
+            isRunning: true
+        )
+
+        let prompt = "PR #6456 (https://github.com/org/repo/pull/6456) updated:\n- Merge conflicts detected"
+        store.enqueueOrDispatchPrompt(sessionId: "sess-running", text: prompt)
+
+        #expect(store.queuedPromptsBySession["sess-running"]?.map(\.text) == [prompt])
+    }
+
     @Test
     func usageUpdateAfterAgentMessageEntersBackgroundTaskWaitingState() {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
