@@ -1185,7 +1185,6 @@ final class HypergravityStore {
                       !self.archivedSessionIds.contains(resolvedSessionId),
                       !self.deletedSessionIds.contains(resolvedSessionId),
                       let session = self.loadedSessions[resolvedSessionId],
-                      !session.isRunning,
                       session.errorMessage == nil else {
                     return
                 }
@@ -1209,10 +1208,9 @@ final class HypergravityStore {
                     currentRecord,
                     trigger: confirmedTrigger
                 )
-                self.dispatchPrompt(
+                self.enqueueOrDispatchPrompt(
                     sessionId: resolvedSessionId,
-                    text: buildPullRequestAutoFixPrompt(for: confirmedTrigger),
-                    images: []
+                    text: buildPullRequestAutoFixPrompt(for: confirmedTrigger)
                 )
             }
             autoFixTasks[trigger.sessionId] = task
@@ -1354,7 +1352,7 @@ final class HypergravityStore {
         enqueueOrDispatchPrompt(sessionId: sessionId, text: trimmed)
     }
 
-    private func enqueueOrDispatchPrompt(
+    func enqueueOrDispatchPrompt(
         sessionId: String,
         text: String,
         images: [ACPImageContent] = []
