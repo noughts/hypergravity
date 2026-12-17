@@ -238,6 +238,11 @@ final class HypergravityStore {
     private var quotaRefreshGeneration: UInt64 = 0
     private var pullRequestAutoFixRecordsByURL: [URL: PullRequestAutoFixRecord] = [:]
     private var autoFixTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var networkMonitorTask: Task<Void, Never>?
+    @ObservationIgnored private var lastNetworkPathSnapshot: NetworkPathSnapshot?
+    @ObservationIgnored private var networkRecoveryTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var lastLiveUpdateSequence: [String: UInt64] = [:]
+    private static let networkRecoveryGracePeriod: Duration = .seconds(10)
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
@@ -670,6 +675,7 @@ final class HypergravityStore {
                 promptCapabilities: initResult.promptCapabilities,
                 sessionCapabilities: initResult.sessionCapabilities
             )
+            startNetworkPathMonitoring()
             Task { await refreshQuotaUsage() }
             await refreshSessions()
             if case .failed = connectionState {
@@ -691,6 +697,8 @@ final class HypergravityStore {
         }
         activePromptTasks.removeAll()
         activePromptTokens.removeAll()
+        stopNetworkPathMonitoring()
+        lastLiveUpdateSequence.removeAll()
         queuedPromptsBySession.removeAll()
         eventLoopTask?.cancel()
         eventLoopTask = nil
@@ -1034,34 +1042,47 @@ final class HypergravityStore {
         async let gitInspectionTask = inspectGitWorkspace(at: targetCwd)
 
         do {
-            let loaded = try await client.loadSession(sessionId: summary.sessionId, cwd: targetCwd)
-            recordConfigOptions(loaded.configOptions)
-            // Workaround: agy が session/load で設定値を復元しないため、保存済みの値を送り直す
-            // https://github.com/google-antigravity/antigravity-cli/issues/1460
-            let configOptions = await applyConfigOptions(
-                applyConfigOverrides(loaded.configOptions, overrides: savedSessionConfigValues(for: summary.sessionId)),
-                to: loaded.configOptions,
-                sessionId: loaded.sessionId,
+            let (resolvedSessionId, configOptions) = try await loadAndConfigureSession(
+                sessionId: summary.sessionId,
+                cwd: targetCwd,
                 client: client
             )
-            minConfigEventSequence[loaded.sessionId] = await client.currentEventSequence()
             let gitInfo = await gitInspectionTask
             flushPendingEvents()
-            if !configOptions.isEmpty {
-                cachedConfigOptions = configOptions
-                recordConfigOptions(configOptions)
-            }
             commitLoadedSession(
                 summarySessionId: summary.sessionId,
-                resolvedSessionId: loaded.sessionId,
+                resolvedSessionId: resolvedSessionId,
                 configOptions: configOptions,
                 gitInfo: gitInfo
             )
-            return loaded.sessionId
+            return resolvedSessionId
         } catch {
             setSessionError(error.localizedDescription, for: summary.sessionId)
             return nil
         }
+    }
+
+    private func loadAndConfigureSession(
+        sessionId: String,
+        cwd: String,
+        client: ACPProcessClient
+    ) async throws -> (resolvedSessionId: String, configOptions: [ACPConfigOption]) {
+        let loaded = try await client.loadSession(sessionId: sessionId, cwd: cwd)
+        recordConfigOptions(loaded.configOptions)
+        // Workaround: agy が session/load で設定値を復元しないため、保存済みの値を送り直す
+        // https://github.com/google-antigravity/antigravity-cli/issues/1460
+        let configOptions = await applyConfigOptions(
+            applyConfigOverrides(loaded.configOptions, overrides: savedSessionConfigValues(for: sessionId)),
+            to: loaded.configOptions,
+            sessionId: loaded.sessionId,
+            client: client
+        )
+        minConfigEventSequence[loaded.sessionId] = await client.currentEventSequence()
+        if !configOptions.isEmpty {
+            cachedConfigOptions = configOptions
+            recordConfigOptions(configOptions)
+        }
+        return (loaded.sessionId, configOptions)
     }
 
     func beginSessionLoadState(for summary: ACPSessionSummary, targetCwd: String) {
@@ -1224,6 +1245,7 @@ final class HypergravityStore {
         }
         activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
         activePromptTokens.removeValue(forKey: summary.sessionId)
+        networkRecoveryTasks.removeValue(forKey: summary.sessionId)?.cancel()
         autoFixTasks.removeValue(forKey: summary.sessionId)?.cancel()
         queuedPromptsBySession.removeValue(forKey: summary.sessionId)
         composerDrafts.removeValue(forKey: .session(summary.sessionId))
@@ -1285,6 +1307,8 @@ final class HypergravityStore {
             archivedSessionIds.remove(sessionId)
             activePromptTasks.removeValue(forKey: sessionId)?.cancel()
             activePromptTokens.removeValue(forKey: sessionId)
+            networkRecoveryTasks.removeValue(forKey: sessionId)?.cancel()
+            lastLiveUpdateSequence.removeValue(forKey: sessionId)
             autoFixTasks.removeValue(forKey: sessionId)?.cancel()
             queuedPromptsBySession.removeValue(forKey: sessionId)
             composerDrafts.removeValue(forKey: .session(sessionId))
@@ -1499,6 +1523,7 @@ final class HypergravityStore {
 
     func cancelActiveTurn() {
         guard let client, let sessionId = activeSessionId else { return }
+        networkRecoveryTasks.removeValue(forKey: sessionId)?.cancel()
         queuedPromptsBySession.removeValue(forKey: sessionId)
         for request in loadedSessions[sessionId]?.pendingElicitations ?? [] {
             respondToElicitation(request, response: .cancel)
@@ -1881,6 +1906,9 @@ final class HypergravityStore {
         for envelope in batch {
             switch envelope.event {
             case .sessionUpdate(let sessionId, let update, let receivedAt):
+                if receivedAt != nil {
+                    lastLiveUpdateSequence[sessionId] = envelope.sequence
+                }
                 if case .availableCommandsUpdate(let commands) = update, !commands.isEmpty {
                     cachedSlashCommands = commands
                 }
@@ -2057,6 +2085,142 @@ final class HypergravityStore {
             loadedSessions[sessionId] = current.updating(errorMessage: .some(message))
         } else {
             transientErrorMessage = message
+        }
+    }
+
+    // MARK: - Network Recovery (half-open SSE stream workaround)
+
+    private func startNetworkPathMonitoring() {
+        stopNetworkPathMonitoring()
+        let stream = makeNetworkPathStream()
+        networkMonitorTask = Task { [weak self] in
+            for await snapshot in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.handleNetworkPathChange(snapshot)
+            }
+        }
+    }
+
+    private func stopNetworkPathMonitoring() {
+        networkMonitorTask?.cancel()
+        networkMonitorTask = nil
+        lastNetworkPathSnapshot = nil
+        for task in networkRecoveryTasks.values {
+            task.cancel()
+        }
+        networkRecoveryTasks.removeAll()
+    }
+
+    /// ネットワーク経路の復旧・切替を検知したとき、LLM 応答待ちのまま無応答（half-open）で
+    /// 固まっているセッションを猶予時間後に `session/close` → `session/load` でワーカー再起動して再開する。
+    private func handleNetworkPathChange(_ snapshot: NetworkPathSnapshot) {
+        let previous = lastNetworkPathSnapshot
+        lastNetworkPathSnapshot = snapshot
+
+        guard shouldTriggerNetworkRecovery(previous: previous, current: snapshot),
+              client != nil,
+              supportsCloseSession else {
+            return
+        }
+
+        for (sessionId, session) in loadedSessions where isSessionEligibleForNetworkRecovery(session) {
+            let baselineSequence = lastLiveUpdateSequence[sessionId] ?? 0
+            let baselineToken = activePromptTokens[sessionId]
+            networkRecoveryTasks[sessionId]?.cancel()
+            networkRecoveryTasks[sessionId] = Task { [weak self] in
+                defer {
+                    self?.networkRecoveryTasks.removeValue(forKey: sessionId)
+                }
+                try? await Task.sleep(for: Self.networkRecoveryGracePeriod)
+                guard !Task.isCancelled, let self, self.client != nil else { return }
+                guard self.activePromptTokens[sessionId] == baselineToken,
+                      (self.lastLiveUpdateSequence[sessionId] ?? 0) <= baselineSequence,
+                      let current = self.loadedSessions[sessionId],
+                      isSessionEligibleForNetworkRecovery(current) else {
+                    return
+                }
+                await self.recoverStalledSession(sessionId: sessionId)
+            }
+        }
+    }
+
+    private func recoverStalledSession(sessionId: String) async {
+        guard let client,
+              let currentSession = loadedSessions[sessionId],
+              supportsCloseSession else {
+            return
+        }
+
+        // 旧プロンプトの終了エラーがタイムラインへ追記されないよう、トークンを先に差し替える
+        let recoveryToken = UUID()
+        activePromptTokens[sessionId] = recoveryToken
+        activePromptTasks.removeValue(forKey: sessionId)?.cancel()
+
+        try? await client.closeSession(sessionId: sessionId)
+        guard !Task.isCancelled,
+              self.client === client,
+              activePromptTokens[sessionId] == recoveryToken else {
+            return
+        }
+
+        let targetCwd = currentSession.cwd.isEmpty ? selectedWorkspacePath : currentSession.cwd
+        let summary = sessions.first(where: { $0.sessionId == sessionId })
+
+        // 旧 worker からの残りイベントを掃き出してからリプレイ先を用意する
+        flushPendingEvents()
+        // 画面のチラつきを避けるため、loadingSessionStates 側で履歴リプレイを受けてから差し替える
+        loadingSessionStates[sessionId] = SessionState(
+            sessionId: sessionId,
+            cwd: targetCwd,
+            additionalDirectories: summary?.additionalDirectories ?? currentSession.additionalDirectories,
+            title: summary?.displayTitle ?? currentSession.title,
+            updatedAt: summary?.updatedAt ?? currentSession.updatedAt,
+            availableCommands: cachedSlashCommands
+        )
+        defer { loadingSessionStates.removeValue(forKey: sessionId) }
+
+        do {
+            let (resolvedSessionId, configOptions) = try await loadAndConfigureSession(
+                sessionId: sessionId,
+                cwd: targetCwd,
+                client: client
+            )
+            flushPendingEvents()
+
+            guard !Task.isCancelled,
+                  self.client === client,
+                  activePromptTokens[sessionId] == recoveryToken else {
+                return
+            }
+
+            commitLoadedSession(
+                summarySessionId: sessionId,
+                resolvedSessionId: resolvedSessionId,
+                configOptions: configOptions,
+                gitInfo: GitWorkspaceInspection(
+                    isGitRepository: currentSession.gitBranch != nil,
+                    repositoryRoot: nil,
+                    mainRepositoryRoot: nil,
+                    currentBranch: currentSession.gitBranch,
+                    isLinkedWorktree: currentSession.isWorktree
+                )
+            )
+            dispatchPrompt(
+                sessionId: resolvedSessionId,
+                text: networkRecoveryContinuationPrompt,
+                images: []
+            )
+        } catch {
+            guard activePromptTokens[sessionId] == recoveryToken else { return }
+            activePromptTokens.removeValue(forKey: sessionId)
+            if let current = loadedSessions[sessionId] {
+                loadedSessions[sessionId] = cancelPromptMetrics(in: current).updating(
+                    pendingPermissions: [],
+                    pendingElicitations: [],
+                    isRunning: false,
+                    errorMessage: .some(error.localizedDescription)
+                )
+            }
         }
     }
 }
