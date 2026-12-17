@@ -16,7 +16,13 @@
   <img src="https://img.shields.io/badge/UI%20Memory-68%20MB-0A84FF?style=flat-square" alt="68 MB UI Memory" />
 </p>
 
-<br />
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png" />
+    <img src="docs/screenshot-light.png" alt="Hypergravity native macOS app" width="100%" />
+  </picture>
+</p>
 
 Hypergravity is a fast, ultra-thin, 100% SwiftUI client built specifically for Antigravity CLI (`agy`) and the Agent Client Protocol (ACP). It brings near-zero GUI overhead and zero opinionated bloat—no author dogma, no hidden prompt gymnastics—just pure **Gemini 4 Neon** in an app that actually respects your Mac's memory, battery, and native conventions.
 
