@@ -67,7 +67,9 @@ struct SessionMetricsAndArchiveTests {
         #expect(state.responseMetrics.averageTokensPerSecond == 2.0)
         #expect(state.responseMetrics.isTokensPerSecondEstimated == true)
 
-        // ターン完了: 実測 usage が来たら確定値に切り替わる (generationDuration = 5.5 - 1.5 = 4.0s, outputTokens = 400 -> 100 tok/s)
+        // ターン完了: 実測 usage が来たら確定値に切り替わる
+        // アクティブ生成区間 (2.5 - 1.5 = 1.0s) を分母にし、完了までの待ち時間 (5.5 - 2.5 = 3.0s) は含めない
+        // outputTokens = 400 / 1.0s = 400 tok/s
         state = finishPromptMetrics(
             in: state,
             completedAt: t0.addingTimeInterval(5.5),
@@ -75,10 +77,10 @@ struct SessionMetricsAndArchiveTests {
         )
         #expect(state.responseMetrics.responseCount == 1)
         #expect(state.responseMetrics.averageTimeToFirstToken == 1.5)
-        #expect(state.responseMetrics.averageTokensPerSecond == 100.0)
+        #expect(state.responseMetrics.averageTokensPerSecond == 400.0)
         #expect(state.responseMetrics.isTokensPerSecondEstimated == false)
 
-        // 2ターン目: toolCall が最初のトークンになるケース
+        // 2ターン目: toolCall が最初のトークンになるケース（ストリーミング区間がないため completedAt - firstTokenAt にフォールバック）
         let t1 = t0.addingTimeInterval(10.0)
         state = beginPromptMetrics(in: state, sentAt: t1)
         let tool = ToolCallState(
@@ -95,7 +97,7 @@ struct SessionMetricsAndArchiveTests {
         #expect(state.responseMetrics.latestTimeToFirstToken == 0.5)
 
         // ターン完了: generationDuration = 2.5 - 0.5 = 2.0s, outputTokens = 100 -> 50 tok/s
-        // セッション全体の加重平均 TPS = (400 + 100) / (4.0 + 2.0) = 500 / 6.0
+        // セッション全体の加重平均 TPS = (400 + 100) / (1.0 + 2.0) = 500 / 3.0
         state = finishPromptMetrics(
             in: state,
             completedAt: t1.addingTimeInterval(2.5),
@@ -105,7 +107,7 @@ struct SessionMetricsAndArchiveTests {
         #expect(state.responseMetrics.averageTimeToFirstToken == 1.0)
         #expect(state.responseMetrics.latestTokensPerSecond == 50.0)
         if let avgTPS = state.responseMetrics.averageTokensPerSecond {
-            #expect(abs(avgTPS - (500.0 / 6.0)) < 0.001)
+            #expect(abs(avgTPS - (500.0 / 3.0)) < 0.001)
         } else {
             Issue.record("Expected averageTokensPerSecond")
         }
@@ -148,7 +150,7 @@ struct SessionMetricsAndArchiveTests {
         #expect(state.responseMetrics.latestTokensPerSecond == 10.0)
         #expect(state.responseMetrics.isTokensPerSecondEstimated == true)
 
-        // usage なしで完了しても思考チャンク全体の推測トークン数でフォールバック (120 bytes -> 30 tokens / 3.0s = 10.0 tok/s)
+        // usage なしで完了してもアクティブ生成区間 (20 tokens / 2.0s = 10.0 tok/s) を維持し、完了待ち時間は含めない
         state = finishPromptMetrics(in: state, completedAt: t0.addingTimeInterval(5.0), usage: nil)
         #expect(state.responseMetrics.responseCount == 1)
         #expect(state.responseMetrics.averageTokensPerSecond == 10.0)
@@ -164,6 +166,82 @@ struct SessionMetricsAndArchiveTests {
             usage: ACPPromptUsage(inputTokens: 500, outputTokens: 0, thoughtTokens: 60, totalTokens: 560)
         )
         #expect(state.responseMetrics.latestTokensPerSecond == 30.0)
+    }
+
+    @Test func responseMetricsExcludesToolExecutionAndIdleGapsFromGenerationDuration() {
+        var state = SessionState(sessionId: "s-burst", cwd: "/repo")
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let chunk320Bytes = String(repeating: "a", count: 320) // 80 tokens
+
+        // バースト1: 1.0s で 80 tokens (= 80 tok/s)
+        state = beginPromptMetrics(in: state, sentAt: t0)
+        state = applySessionUpdate(.agentThoughtChunk("start"), to: state, receivedAt: t0.addingTimeInterval(1.0))
+        state = applySessionUpdate(.agentThoughtChunk(chunk320Bytes), to: state, receivedAt: t0.addingTimeInterval(2.0))
+        #expect(state.responseMetrics.averageTokensPerSecond == 80.0)
+
+        // ツール呼び出しと 30 秒の実行時間を挟む
+        let tool = ToolCallState(
+            toolCallId: "tool-slow",
+            name: "run_command",
+            title: "Run tests",
+            kind: "execute",
+            status: .inProgress,
+            outputText: nil
+        )
+        state = applySessionUpdate(.toolCall(tool), to: state, receivedAt: t0.addingTimeInterval(2.2))
+        state = applySessionUpdate(
+            .toolCallUpdate(ToolCallState(
+                toolCallId: "tool-slow",
+                name: "run_command",
+                title: "Run tests",
+                kind: "execute",
+                status: .completed,
+                outputText: "ok"
+            )),
+            to: state,
+            receivedAt: t0.addingTimeInterval(32.2)
+        )
+        // ツール実行中もこれまでのバースト速度を維持する
+        #expect(state.responseMetrics.averageTokensPerSecond == 80.0)
+
+        // バースト2: ツール完了後、1.0s でさらに 80 tokens (= 合計 160 tokens / 2.0s = 80 tok/s)
+        state = applySessionUpdate(.agentMessageChunk("done: "), to: state, receivedAt: t0.addingTimeInterval(35.0))
+        state = applySessionUpdate(.agentMessageChunk(chunk320Bytes), to: state, receivedAt: t0.addingTimeInterval(36.0))
+        #expect(state.responseMetrics.averageTokensPerSecond == 80.0)
+
+        // 長い無音ギャップ (10 秒) の後にバースト3: 1.0s で 80 tokens (= 合計 240 tokens / 3.0s = 80 tok/s)
+        state = applySessionUpdate(.agentMessageChunk("more: "), to: state, receivedAt: t0.addingTimeInterval(46.0))
+        state = applySessionUpdate(.agentMessageChunk(chunk320Bytes), to: state, receivedAt: t0.addingTimeInterval(47.0))
+        #expect(state.responseMetrics.averageTokensPerSecond == 80.0)
+
+        // usage なしで完了しても完了待ち時間 (5.0s) は含まれず 80 tok/s を維持
+        state = finishPromptMetrics(in: state, completedAt: t0.addingTimeInterval(52.0), usage: nil)
+        #expect(state.responseMetrics.averageTokensPerSecond == 80.0)
+        #expect(state.responseMetrics.isTokensPerSecondEstimated == true)
+    }
+
+    @Test func responseMetricsDoesNotFabricateEstimatedTPSForToolOnlyTurnWithoutUsage() {
+        var state = SessionState(sessionId: "s-tool-only", cwd: "/repo")
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        state = beginPromptMetrics(in: state, sentAt: t0)
+        state = applySessionUpdate(.agentThoughtChunk("Checking"), to: state, receivedAt: t0.addingTimeInterval(1.0))
+        state = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "tool-1",
+                name: "run_command",
+                title: "Build",
+                kind: "execute",
+                status: .inProgress,
+                outputText: nil
+            )),
+            to: state,
+            receivedAt: t0.addingTimeInterval(1.2)
+        )
+        // ストリーミング区間が計測できず、ツール実行に 20 秒かかって usage なしで完了
+        state = finishPromptMetrics(in: state, completedAt: t0.addingTimeInterval(21.2), usage: nil)
+        #expect(state.responseMetrics.averageTimeToFirstToken == 1.0)
+        #expect(state.responseMetrics.averageTokensPerSecond == nil)
     }
 
     @Test func windowNavigationTitleReflectsActiveSessionAndState() {

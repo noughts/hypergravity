@@ -34,24 +34,32 @@ nonisolated enum TimelineItem: Identifiable, Equatable, Sendable {
 }
 
 nonisolated struct ActivePromptMetrics: Equatable, Sendable {
+    static let maxStreamingChunkGap: TimeInterval = 3.0
+
     let sentAt: Date
     let firstTokenAt: Date?
-    let lastTokenAt: Date?
+    let lastStreamingChunkAt: Date?
+    let activeStreamingDuration: TimeInterval
     let streamedOutputUTF8Bytes: Int
-    let streamedOutputUTF8BytesAfterFirst: Int
+    let activeStreamedOutputUTF8Bytes: Int
+    let didObserveToolCall: Bool
 
     init(
         sentAt: Date,
         firstTokenAt: Date? = nil,
-        lastTokenAt: Date? = nil,
+        lastStreamingChunkAt: Date? = nil,
+        activeStreamingDuration: TimeInterval = 0,
         streamedOutputUTF8Bytes: Int = 0,
-        streamedOutputUTF8BytesAfterFirst: Int = 0
+        activeStreamedOutputUTF8Bytes: Int = 0,
+        didObserveToolCall: Bool = false
     ) {
         self.sentAt = sentAt
         self.firstTokenAt = firstTokenAt
-        self.lastTokenAt = lastTokenAt
+        self.lastStreamingChunkAt = lastStreamingChunkAt
+        self.activeStreamingDuration = activeStreamingDuration
         self.streamedOutputUTF8Bytes = streamedOutputUTF8Bytes
-        self.streamedOutputUTF8BytesAfterFirst = streamedOutputUTF8BytesAfterFirst
+        self.activeStreamedOutputUTF8Bytes = activeStreamedOutputUTF8Bytes
+        self.didObserveToolCall = didObserveToolCall
     }
 
     var timeToFirstToken: TimeInterval? {
@@ -62,18 +70,16 @@ nonisolated struct ActivePromptMetrics: Equatable, Sendable {
         estimateTokenCount(utf8ByteCount: streamedOutputUTF8Bytes)
     }
 
-    var estimatedOutputTokensAfterFirst: Int? {
-        estimateTokenCount(utf8ByteCount: streamedOutputUTF8BytesAfterFirst)
+    var estimatedActiveOutputTokens: Int? {
+        estimateTokenCount(utf8ByteCount: activeStreamedOutputUTF8Bytes)
     }
 
     var estimatedGenerationDuration: TimeInterval? {
-        guard let firstTokenAt, let lastTokenAt else { return nil }
-        let duration = lastTokenAt.timeIntervalSince(firstTokenAt)
-        return duration > 0 ? duration : nil
+        activeStreamingDuration > 0 ? activeStreamingDuration : nil
     }
 
     var estimatedTokensPerSecond: Double? {
-        guard let tokens = estimatedOutputTokensAfterFirst, tokens > 0,
+        guard let tokens = estimatedActiveOutputTokens, tokens > 0,
               let duration = estimatedGenerationDuration, duration > 0 else {
             return nil
         }
@@ -148,7 +154,7 @@ nonisolated struct SessionResponseMetrics: Equatable, Sendable {
             totalTokens += tokens
             totalDuration += duration
         }
-        if let activeTokens = activePrompt?.estimatedOutputTokensAfterFirst, activeTokens > 0,
+        if let activeTokens = activePrompt?.estimatedActiveOutputTokens, activeTokens > 0,
            let activeDuration = activePrompt?.estimatedGenerationDuration, activeDuration > 0 {
             totalTokens += activeTokens
             totalDuration += activeDuration
@@ -665,51 +671,78 @@ nonisolated func recordActivePromptMetrics(
         return metrics
     }
 
-    let chunkUTF8Bytes = outputChunkUTF8ByteCount(for: update)
-    let isTokenEvent = chunkUTF8Bytes > 0 || isToolCallSessionUpdate(update)
-    guard isTokenEvent else {
+    switch update {
+    case .agentMessageChunk(let chunk), .agentThoughtChunk(let chunk):
+        let chunkUTF8Bytes = chunk.utf8.count
+        guard chunkUTF8Bytes > 0 else { return metrics }
+
+        var activeDuration = active.activeStreamingDuration
+        var activeBytes = active.activeStreamedOutputUTF8Bytes
+        let nextLastStreamingChunkAt: Date
+
+        if let previous = active.lastStreamingChunkAt {
+            let gap = receivedAt.timeIntervalSince(previous)
+            if gap < 0 {
+                nextLastStreamingChunkAt = previous
+            } else {
+                if gap <= ActivePromptMetrics.maxStreamingChunkGap {
+                    activeDuration += gap
+                    activeBytes += chunkUTF8Bytes
+                }
+                nextLastStreamingChunkAt = receivedAt
+            }
+        } else {
+            nextLastStreamingChunkAt = receivedAt
+        }
+
+        return SessionResponseMetrics(
+            activePrompt: ActivePromptMetrics(
+                sentAt: active.sentAt,
+                firstTokenAt: active.firstTokenAt ?? receivedAt,
+                lastStreamingChunkAt: nextLastStreamingChunkAt,
+                activeStreamingDuration: activeDuration,
+                streamedOutputUTF8Bytes: active.streamedOutputUTF8Bytes + chunkUTF8Bytes,
+                activeStreamedOutputUTF8Bytes: activeBytes,
+                didObserveToolCall: active.didObserveToolCall
+            ),
+            samples: metrics.samples
+        )
+
+    case .toolCall, .toolCallUpdate, .plan:
+        let isToolCall: Bool
+        if case .toolCall = update {
+            isToolCall = true
+        } else {
+            isToolCall = false
+        }
+        let firstTokenAt = isToolCall ? (active.firstTokenAt ?? receivedAt) : active.firstTokenAt
+        let didObserveToolCall = active.didObserveToolCall || isToolCall
+        guard firstTokenAt != active.firstTokenAt
+            || active.lastStreamingChunkAt != nil
+            || didObserveToolCall != active.didObserveToolCall else {
+            return metrics
+        }
+        return SessionResponseMetrics(
+            activePrompt: ActivePromptMetrics(
+                sentAt: active.sentAt,
+                firstTokenAt: firstTokenAt,
+                lastStreamingChunkAt: nil,
+                activeStreamingDuration: active.activeStreamingDuration,
+                streamedOutputUTF8Bytes: active.streamedOutputUTF8Bytes,
+                activeStreamedOutputUTF8Bytes: active.activeStreamedOutputUTF8Bytes,
+                didObserveToolCall: didObserveToolCall
+            ),
+            samples: metrics.samples
+        )
+
+    default:
         return metrics
     }
-
-    let isFirstToken = active.firstTokenAt == nil
-    let firstTokenAt = active.firstTokenAt ?? receivedAt
-    let lastTokenAt = max(active.lastTokenAt ?? receivedAt, receivedAt)
-    let totalBytes = active.streamedOutputUTF8Bytes + chunkUTF8Bytes
-    let bytesAfterFirst = isFirstToken
-        ? active.streamedOutputUTF8BytesAfterFirst
-        : active.streamedOutputUTF8BytesAfterFirst + chunkUTF8Bytes
-
-    return SessionResponseMetrics(
-        activePrompt: ActivePromptMetrics(
-            sentAt: active.sentAt,
-            firstTokenAt: firstTokenAt,
-            lastTokenAt: lastTokenAt,
-            streamedOutputUTF8Bytes: totalBytes,
-            streamedOutputUTF8BytesAfterFirst: bytesAfterFirst
-        ),
-        samples: metrics.samples
-    )
 }
 
 nonisolated func estimateTokenCount(utf8ByteCount: Int) -> Int? {
     guard utf8ByteCount > 0 else { return nil }
     return max(1, Int((Double(utf8ByteCount) / 4.0).rounded()))
-}
-
-private nonisolated func outputChunkUTF8ByteCount(for update: ACPSessionUpdate) -> Int {
-    switch update {
-    case .agentMessageChunk(let chunk), .agentThoughtChunk(let chunk):
-        return chunk.utf8.count
-    default:
-        return 0
-    }
-}
-
-private nonisolated func isToolCallSessionUpdate(_ update: ACPSessionUpdate) -> Bool {
-    if case .toolCall = update {
-        return true
-    }
-    return false
 }
 
 nonisolated func finishPromptMetrics(
@@ -734,11 +767,27 @@ nonisolated func finishPromptMetrics(
         }
         return nil
     }
-    let outputTokens = exactOutputTokens ?? active.estimatedOutputTokens
+    let rawFallbackDuration = completedAt.timeIntervalSince(active.firstTokenAt ?? active.sentAt)
+    let fallbackDuration: TimeInterval? = rawFallbackDuration > 0 ? rawFallbackDuration : nil
+
+    let activeDuration = active.estimatedGenerationDuration
+    let outputTokens: Int?
+    let generationDuration: TimeInterval?
+
+    if let exactOutputTokens {
+        outputTokens = exactOutputTokens
+        generationDuration = activeDuration ?? fallbackDuration
+    } else if let activeDuration {
+        outputTokens = active.estimatedActiveOutputTokens
+        generationDuration = activeDuration
+    } else if !active.didObserveToolCall {
+        outputTokens = active.estimatedOutputTokens
+        generationDuration = fallbackDuration
+    } else {
+        outputTokens = nil
+        generationDuration = nil
+    }
     let isEstimated = exactOutputTokens == nil && outputTokens != nil
-    let referenceStart = active.firstTokenAt ?? active.sentAt
-    let rawDuration = completedAt.timeIntervalSince(referenceStart)
-    let generationDuration: TimeInterval? = rawDuration > 0 ? rawDuration : nil
 
     var samples = state.responseMetrics.samples
     if ttft != nil || (outputTokens != nil && generationDuration != nil) {
