@@ -10,13 +10,6 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-26.7%2B-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS 26.7+" />
-  <img src="https://img.shields.io/badge/SwiftUI-100%25%20Native-F05138?style=flat-square&logo=swift&logoColor=white" alt="100% Native SwiftUI" />
-  <img src="https://img.shields.io/badge/Electron-0%20processes-34C759?style=flat-square" alt="Zero Electron" />
-  <img src="https://img.shields.io/badge/UI%20Memory-68%20MB-0A84FF?style=flat-square" alt="68 MB UI Memory" />
-</p>
-
-<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png" />
