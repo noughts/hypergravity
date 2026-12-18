@@ -473,6 +473,40 @@
         }
       }
     },
+    "Add" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追加"
+          }
+        }
+      }
+    },
+    "Add MCP Server" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add MCP Server"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP サーバーを追加"
+          }
+        }
+      }
+    },
     "Add MCP servers with `agy mcp add` or edit %@." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -503,6 +537,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "お気に入りに追加"
+          }
+        }
+      }
+    },
+    "Adding MCP server..." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adding MCP server..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP サーバーを追加中..."
           }
         }
       }
@@ -599,6 +650,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最近更新された会話は常に保持します"
+          }
+        }
+      }
+    },
+    "An existing server with this name will be updated." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An existing server with this name will be updated."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じ名前の既存サーバー設定を上書きします。"
           }
         }
       }
@@ -803,6 +871,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "アーカイブ済みセッション"
+          }
+        }
+      }
+    },
+    "Arguments" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arguments"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引数"
           }
         }
       }
@@ -1267,6 +1352,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "クローズ済み"
+          }
+        }
+      }
+    },
+    "Command" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンド"
           }
         }
       }
@@ -2662,6 +2764,23 @@
         }
       }
     },
+    "Environment Variables" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Environment Variables"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "環境変数"
+          }
+        }
+      }
+    },
     "Estimated context breakdown from session transcript" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3135,6 +3254,40 @@
         }
       }
     },
+    "HTTP Headers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP Headers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP ヘッダー"
+          }
+        }
+      }
+    },
+    "Header-Name" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Header-Name"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ヘッダー名"
+          }
+        }
+      }
+    },
     "Hide Session Rail" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3499,6 +3652,23 @@
         }
       }
     },
+    "Key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キー"
+          }
+        }
+      }
+    },
     "Largest" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3732,6 +3902,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ローカル"
+          }
+        }
+      }
+    },
+    "Local (stdio)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local (stdio)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカル (stdio)"
           }
         }
       }
@@ -3978,6 +4165,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "複数のセッションを選択中"
+          }
+        }
+      }
+    },
+    "Name" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前"
           }
         }
       }
@@ -5303,6 +5507,23 @@
         }
       }
     },
+    "Remote (HTTP)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remote (HTTP)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモート (HTTP)"
+          }
+        }
+      }
+    },
     "Remote MCP Server" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5807,23 +6028,6 @@
         }
       }
     },
-    "Running sessions %lld" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running %lld"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "実行中 %lld"
-          }
-        }
-      }
-    },
     "Running %lld commands" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5881,6 +6085,23 @@
         }
       }
     },
+    "Running sessions %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running %lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中 %lld"
+          }
+        }
+      }
+    },
     "Save Changes" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5911,6 +6132,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保存された agy の会話がここに表示されます。"
+          }
+        }
+      }
+    },
+    "Saved to %@ via `agy mcp add`." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved to %@ via `agy mcp add`."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`agy mcp add` を使って %@ に保存します。"
           }
         }
       }
@@ -6092,6 +6330,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "バックグラウンドタスク %@ に入力を送信"
+          }
+        }
+      }
+    },
+    "Server Type" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server Type"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバー種別"
           }
         }
       }
@@ -7062,6 +7317,23 @@
         }
       }
     },
+    "URL" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL"
+          }
+        }
+      }
+    },
     "Unarchive %lld Conversations" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -7283,6 +7555,23 @@
         }
       }
     },
+    "Update" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新"
+          }
+        }
+      }
+    },
     "Updated" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7313,6 +7602,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ユーザーメッセージ"
+          }
+        }
+      }
+    },
+    "Value" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Value"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "値"
           }
         }
       }
@@ -7508,6 +7814,23 @@
         }
       }
     },
+    "e.g. -y @modelcontextprotocol/server-filesystem /path" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "e.g. -y @modelcontextprotocol/server-filesystem /path"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例: -y @modelcontextprotocol/server-filesystem /path"
+          }
+        }
+      }
+    },
     "e.g. 30d, 2w, 24h" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7538,6 +7861,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "例: 50MB, 1GB"
+          }
+        }
+      }
+    },
+    "e.g. filesystem" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "e.g. filesystem"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例: filesystem"
+          }
+        }
+      }
+    },
+    "e.g. npx" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "e.g. npx"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例: npx"
+          }
+        }
+      }
+    },
+    "https://example.com/mcp" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "https://example.com/mcp"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "https://example.com/mcp"
           }
         }
       }
