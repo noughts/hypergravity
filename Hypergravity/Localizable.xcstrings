@@ -7899,23 +7899,6 @@
         }
       }
     },
-    "https://example.com/mcp" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "https://example.com/mcp"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "https://example.com/mcp"
-          }
-        }
-      }
-    },
     "plugin[@marketplace] or /path/to/plugin" : {
       "extractionState" : "manual",
       "localizations" : {

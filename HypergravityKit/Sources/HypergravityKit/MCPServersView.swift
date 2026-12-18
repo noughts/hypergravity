@@ -592,7 +592,7 @@ struct AddMCPServerSheet: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        formField("Name", placeholder: "e.g. filesystem", text: $name)
+                        formField("Name", prompt: Text("e.g. filesystem"), text: $name)
                         if isOverwritingExisting {
                             Text("An existing server with this name will be updated.")
                                 .font(.caption)
@@ -602,10 +602,10 @@ struct AddMCPServerSheet: View {
 
                     switch transportKind {
                     case .stdio:
-                        formField("Command", placeholder: "e.g. npx", text: $command)
+                        formField("Command", prompt: Text("e.g. npx"), text: $command)
                         formField(
                             "Arguments",
-                            placeholder: "e.g. -y @modelcontextprotocol/server-filesystem /path",
+                            prompt: Text("e.g. -y @modelcontextprotocol/server-filesystem /path"),
                             text: $argumentsText
                         )
 
@@ -617,7 +617,7 @@ struct AddMCPServerSheet: View {
                         )
 
                     case .http:
-                        formField("URL", placeholder: "https://example.com/mcp", text: $url)
+                        formField("URL", prompt: Text(verbatim: "https://example.com/mcp"), text: $url)
 
                         MCPKeyValueListEditor(
                             title: "HTTP Headers",
@@ -666,13 +666,14 @@ struct AddMCPServerSheet: View {
 
     private func formField(
         _ title: LocalizedStringKey,
-        placeholder: LocalizedStringKey,
+        prompt: Text,
         text: Binding<String>
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.subheadline.weight(.medium))
-            TextField(placeholder, text: text)
+            TextField(title, text: text, prompt: prompt)
+                .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .font(.system(.body, design: .monospaced))
                 .onSubmit { submit() }
