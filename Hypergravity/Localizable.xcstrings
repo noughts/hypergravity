@@ -3154,6 +3154,23 @@
         }
       }
     },
+    "Hypergravity Session Control" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hypergravity Session Control"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hypergravity セッション操作"
+          }
+        }
+      }
+    },
     "Image" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3586,6 +3603,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 件のサブエージェントを起動中"
+          }
+        }
+      }
+    },
+    "Let agy launch a separate session in a new Git worktree or archive sessions via Hypergravity." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Let agy launch a separate session in a new Git worktree or archive sessions via Hypergravity."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agy から別ワークツリーでの新規セッション起動や、セッションのアーカイブを Hypergravity 経由で行えるようにします。"
           }
         }
       }
@@ -4517,6 +4551,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このリンクを開きますか？"
+          }
+        }
+      }
+    },
+    "Optional Hypergravity skills saved to %@. Enabled skills apply to new sessions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional Hypergravity skills saved to %@. Enabled skills apply to new sessions."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に保存される Hypergravity 提供のオプションスキル。有効にしたスキルは新しいセッションから適用されます。"
           }
         }
       }
@@ -6185,6 +6236,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最新のログ出力を表示中"
+          }
+        }
+      }
+    },
+    "Skills" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skills"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキル"
           }
         }
       }

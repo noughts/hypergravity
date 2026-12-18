@@ -233,6 +233,7 @@ final class HypergravityStore {
     /// `session/new` 直後は `agy` が最初のプロンプト受信まで `session/list` に含めないため、
     /// `session/list` に現れるまでの間だけ作成したセッション ID を新しい順で保持する。
     private var pendingSessionListIds: [String] = []
+    private var pendingURLActions: [HypergravityURLAction] = []
     private var sessionsRefreshGeneration: UInt64 = 0
     private var pullRequestRefreshGeneration: UInt64 = 0
     private var quotaRefreshGeneration: UInt64 = 0
@@ -686,6 +687,13 @@ final class HypergravityStore {
                let target = sessions.first(where: { $0.sessionId == previousSessionId }) {
                 await selectSession(target)
             }
+            if !pendingURLActions.isEmpty {
+                let queued = pendingURLActions
+                pendingURLActions.removeAll()
+                for action in queued {
+                    await performURLAction(action)
+                }
+            }
         } catch {
             connectionState = .failed(error.localizedDescription)
         }
@@ -856,17 +864,69 @@ final class HypergravityStore {
         favoriteWorkspaces = HypergravityKit.toggleFavoriteWorkspace(path, in: favoriteWorkspaces)
     }
 
+    func handleIncomingURL(_ url: URL) {
+        guard let action = parseHypergravityURL(url) else { return }
+        if client != nil, case .ready = connectionState {
+            Task { [weak self] in
+                await self?.performURLAction(action)
+            }
+        } else {
+            pendingURLActions.append(action)
+        }
+    }
+
+    func performURLAction(_ action: HypergravityURLAction) async {
+        switch action {
+        case .newSession(let request):
+            await launchSession(from: request)
+        case .archiveSession(let request):
+            await archiveSession(from: request)
+        }
+    }
+
+    func archiveSession(from request: ArchiveSessionRequest) async {
+        guard let targetId = request.sessionId ?? activeSessionId else { return }
+        await archiveSession(sessionId: targetId)
+    }
+
     @discardableResult
-    func createNewSession(cwd: String? = nil) async -> String? {
+    func launchSession(from request: NewSessionLaunchRequest) async -> String? {
+        guard let sessionId = await createNewSession(
+            cwd: request.workspace,
+            useWorktree: request.useWorktree,
+            baseBranch: request.baseBranch,
+            activate: request.focus
+        ) else {
+            return nil
+        }
+        if let prompt = request.prompt, !prompt.isEmpty {
+            enqueueOrDispatchPrompt(sessionId: sessionId, text: prompt)
+        }
+        return sessionId
+    }
+
+    @discardableResult
+    func createNewSession(
+        cwd: String? = nil,
+        useWorktree useWorktreeOverride: Bool? = nil,
+        baseBranch baseBranchOverride: String? = nil,
+        activate: Bool = true
+    ) async -> String? {
         guard let client else { return nil }
         let baseCwd = cwd ?? selectedWorkspacePath
-        let initialDesiredConfigOptions = draftConfigOptions
-        let pendingOverridesSnapshot = pendingConfigOverrides
+        let initialDesiredConfigOptions = activate ? draftConfigOptions : []
+        let pendingOverridesSnapshot = activate ? pendingConfigOverrides : [:]
         let selectedWorktreeBaseRefSnapshot = selectedWorktreeBaseRef
         let fetchRemoteForWorktreeSnapshot = fetchRemoteForWorktree
         transientErrorMessage = nil
-        isCreatingSession = true
-        defer { isCreatingSession = false }
+        if activate {
+            isCreatingSession = true
+        }
+        defer {
+            if activate {
+                isCreatingSession = false
+            }
+        }
 
         do {
             let targetCwd: String
@@ -887,9 +947,23 @@ final class HypergravityStore {
                 baseInspection = await inspectGitWorkspace(at: baseCwd)
             }
 
-            if cwd == nil && useWorktreeForNewSession && baseInspection.isGitRepository {
-                let effectiveBaseRef = selectedWorktreeBaseRefSnapshot
-                    ?? cachedSnapshot?.branches.defaultBranch?.refName
+            let shouldCreateWorktree: Bool
+            if let useWorktreeOverride {
+                shouldCreateWorktree = useWorktreeOverride && baseInspection.isGitRepository
+            } else {
+                shouldCreateWorktree = cwd == nil && useWorktreeForNewSession && baseInspection.isGitRepository
+            }
+
+            if shouldCreateWorktree {
+                let effectiveBaseRef: String?
+                if let baseBranchOverride {
+                    effectiveBaseRef = baseBranchOverride
+                } else if cwd == nil {
+                    effectiveBaseRef = selectedWorktreeBaseRefSnapshot
+                        ?? cachedSnapshot?.branches.defaultBranch?.refName
+                } else {
+                    effectiveBaseRef = nil
+                }
                 let worktree = try await createGitWorktree(
                     for: baseCwd,
                     baseRef: effectiveBaseRef,
@@ -929,7 +1003,9 @@ final class HypergravityStore {
             )
             saveSessionConfigValues(configOptions, for: created.sessionId)
 
-            pendingConfigOverrides = [:]
+            if activate {
+                pendingConfigOverrides = [:]
+            }
             if !configOptions.isEmpty {
                 cachedConfigOptions = configOptions
                 recordConfigOptions(configOptions)
@@ -945,7 +1021,9 @@ final class HypergravityStore {
                 gitBranch: gitBranch,
                 isWorktree: isWorktree
             )
-            activeSessionId = created.sessionId
+            if activate {
+                activeSessionId = created.sessionId
+            }
             pendingSessionListIds.insert(created.sessionId, at: 0)
             sessions = reconcileSessionSummaries(
                 listed: sessions,
@@ -1239,20 +1317,24 @@ final class HypergravityStore {
     }
 
     func archiveSession(_ summary: ACPSessionSummary) async {
-        archivedSessionIds.insert(summary.sessionId)
+        await archiveSession(sessionId: summary.sessionId)
+    }
+
+    func archiveSession(sessionId: String) async {
+        archivedSessionIds.insert(sessionId)
         if supportsCloseSession, let client {
-            try? await client.closeSession(sessionId: summary.sessionId)
+            try? await client.closeSession(sessionId: sessionId)
         }
-        activePromptTasks.removeValue(forKey: summary.sessionId)?.cancel()
-        activePromptTokens.removeValue(forKey: summary.sessionId)
-        networkRecoveryTasks.removeValue(forKey: summary.sessionId)?.cancel()
-        autoFixTasks.removeValue(forKey: summary.sessionId)?.cancel()
-        queuedPromptsBySession.removeValue(forKey: summary.sessionId)
-        composerDrafts.removeValue(forKey: .session(summary.sessionId))
-        loadedSessions.removeValue(forKey: summary.sessionId)
-        cachedPullRequestRefsBySessionId.removeValue(forKey: summary.sessionId)
-        clearLoadingSession(summary.sessionId)
-        if activeSessionId == summary.sessionId {
+        activePromptTasks.removeValue(forKey: sessionId)?.cancel()
+        activePromptTokens.removeValue(forKey: sessionId)
+        networkRecoveryTasks.removeValue(forKey: sessionId)?.cancel()
+        autoFixTasks.removeValue(forKey: sessionId)?.cancel()
+        queuedPromptsBySession.removeValue(forKey: sessionId)
+        composerDrafts.removeValue(forKey: .session(sessionId))
+        loadedSessions.removeValue(forKey: sessionId)
+        cachedPullRequestRefsBySessionId.removeValue(forKey: sessionId)
+        clearLoadingSession(sessionId)
+        if activeSessionId == sessionId {
             startNewSessionDraft(inheritActiveSessionWorkspace: false)
         }
     }

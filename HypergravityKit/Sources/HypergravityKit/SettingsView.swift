@@ -7,6 +7,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             GlobalRulesSection()
+            BundledSkillsSection()
 
             Section {
                 Picker("Default Model", selection: $store.defaultModel) {
@@ -158,6 +159,72 @@ private struct GlobalRulesSection: View {
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+/// Hypergravity が任意で提供するスキルを `~/.gemini/config/skills/` に配置・削除する。
+/// Source of Truth はファイルシステム上の存在有無のみ。
+private struct BundledSkillsSection: View {
+    private static let skillsDirPath = abbreviateHomePath(globalSkillsDirectoryURL().path)
+    @State private var enabledSkillIds: Set<String> = []
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Section {
+            Text("Optional Hypergravity skills saved to \(Self.skillsDirPath). Enabled skills apply to new sessions.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ForEach(hypergravityBundledSkills) { skill in
+                Toggle(isOn: binding(for: skill)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(skill.title)
+                        Text(skill.summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("Skills")
+        }
+        .onAppear(perform: reload)
+    }
+
+    private func binding(for skill: BundledSkill) -> Binding<Bool> {
+        Binding(
+            get: { enabledSkillIds.contains(skill.id) },
+            set: { setEnabled($0, for: skill) }
+        )
+    }
+
+    private func reload() {
+        enabledSkillIds = Set(
+            hypergravityBundledSkills
+                .filter { isBundledSkillEnabled($0) }
+                .map(\.id)
+        )
+    }
+
+    private func setEnabled(_ enabled: Bool, for skill: BundledSkill) {
+        do {
+            try setBundledSkillEnabled(enabled, for: skill)
+            if enabled {
+                enabledSkillIds.insert(skill.id)
+            } else {
+                enabledSkillIds.remove(skill.id)
+            }
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+            reload()
         }
     }
 }

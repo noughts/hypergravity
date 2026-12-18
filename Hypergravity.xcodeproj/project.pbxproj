@@ -14,9 +14,22 @@
 		4FA8CE5430C7E6C900E4E34F /* Hypergravity.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hypergravity.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		4FA8CE9030C7E6CA00E4E34F /* Exceptions for "Hypergravity" folder in "Hypergravity" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 4FA8CE5330C7E6C900E4E34F /* Hypergravity */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		4FA8CE5630C7E6C900E4E34F /* Hypergravity */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				4FA8CE9030C7E6CA00E4E34F /* Exceptions for "Hypergravity" folder in "Hypergravity" target */,
+			);
 			path = Hypergravity;
 			sourceTree = "<group>";
 		};
@@ -261,6 +274,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Hypergravity/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Hypergravity;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -296,6 +310,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Hypergravity/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Hypergravity;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
