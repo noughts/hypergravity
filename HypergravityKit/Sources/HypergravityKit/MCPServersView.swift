@@ -8,10 +8,6 @@ struct MCPServersView: View {
     /// 読み込み前は nil。グローバル設定のセクションが先頭、続いてプラグインのセクションが並ぶ
     @State private var sections: [MCPConfigSection]?
     @State private var pluginsErrorMessage: String?
-    @State private var actionErrorMessage: String?
-    @State private var busyServerNames: Set<String> = []
-    @State private var isShowingAddSheet = false
-    @State private var serverPendingRemove: MCPServerEntry?
     /// 変えると `.task(id:)` が前回の読み込みを取り消して読み込み直す
     @State private var reloadToken = 0
     @State private var searchText = ""
@@ -21,10 +17,6 @@ struct MCPServersView: View {
         self.configURL = configURL
         self.shouldAutoReload = initialSections == nil
         _sections = State(initialValue: initialSections)
-    }
-
-    private var globalServerNames: Set<String> {
-        Set(sections?.first(where: { $0.plugin == nil })?.servers.map(\.name) ?? [])
     }
 
     var body: some View {
@@ -49,71 +41,52 @@ struct MCPServersView: View {
             await reload()
         }
         .onChange(of: appearsActive) { _, isActive in
-            guard isActive, shouldAutoReload, busyServerNames.isEmpty else { return }
+            guard isActive, shouldAutoReload else { return }
             reloadToken += 1
-        }
-        .sheet(isPresented: $isShowingAddSheet) {
-            AddMCPServerSheet(
-                configURL: configURL,
-                existingServerNames: globalServerNames
-            ) { name, transport in
-                try await addServer(name: name, transport: transport)
-            }
-        }
-        .confirmationDialog(
-            serverPendingRemove.map { Text("Remove \"\($0.name)\"?") } ?? Text(verbatim: ""),
-            item: $serverPendingRemove
-        ) { server in
-            Button("Remove", role: .destructive) {
-                Task { await removeServer(server) }
-            }
-        } message: { _ in
-            Text("Removes the MCP server from \(abbreviateHomePath(configURL.path)).")
         }
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Text("MCP Servers")
-                .font(.largeTitle.weight(.bold))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                Text("MCP Servers")
+                    .font(.largeTitle.weight(.bold))
 
-            Spacer()
-
-            Button {
-                isShowingAddSheet = true
-            } label: {
-                Label("Add", systemImage: "plus")
-            }
-            .buttonStyle(.borderedProminent)
-
-            Button {
-                reloadToken += 1
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.borderless)
-            .help("Reload MCP Servers")
-
-            Menu {
-                Button {
-                    openConfigFile(configURL)
-                } label: {
-                    Label("Open mcp_config.json", systemImage: "doc.text")
-                }
+                Spacer()
 
                 Button {
-                    revealConfigFile(configURL)
+                    reloadToken += 1
                 } label: {
-                    Label("Reveal in Finder", systemImage: "folder")
+                    Image(systemName: "arrow.clockwise")
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+                .buttonStyle(.borderless)
+                .help("Reload MCP Servers")
+
+                Menu {
+                    Button {
+                        openConfigFile(configURL)
+                    } label: {
+                        Label("Open mcp_config.json", systemImage: "doc.text")
+                    }
+
+                    Button {
+                        revealConfigFile(configURL)
+                    } label: {
+                        Label("Reveal in Finder", systemImage: "folder")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+
+            Text("Manage, authenticate, and check MCP server status with `agy mcp` or `/mcp` in `agy`.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -174,10 +147,6 @@ struct MCPServersView: View {
         let hasConfiguredServers = sections.contains { !$0.servers.isEmpty || $0.loadError != nil }
         let visibleSections = filterMCPConfigSections(sections, filter: selectedFilter, query: searchText)
 
-        if let actionErrorMessage {
-            MCPErrorBanner(title: "Failed to remove MCP server", message: actionErrorMessage)
-        }
-
         if let pluginsErrorMessage {
             MCPErrorBanner(title: "Failed to load plugins", message: pluginsErrorMessage)
         }
@@ -188,10 +157,10 @@ struct MCPServersView: View {
             } description: {
                 Text("Add MCP servers with `agy mcp add` or edit \(abbreviateHomePath(configURL.path)).")
             } actions: {
-                Button("Add MCP Server") {
-                    isShowingAddSheet = true
+                Button("Open mcp_config.json") {
+                    openConfigFile(configURL)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if visibleSections.isEmpty {
@@ -209,9 +178,7 @@ struct MCPServersView: View {
             ForEach(visibleSections) { section in
                 MCPConfigSectionView(
                     section: section,
-                    busyServerNames: section.plugin == nil ? busyServerNames : [],
-                    onOpenConfig: { openConfigFile(section.configURL) },
-                    onRemoveServer: section.plugin == nil ? { serverPendingRemove = $0 } : nil
+                    onOpenConfig: { openConfigFile(section.configURL) }
                 )
             }
         }
@@ -240,45 +207,6 @@ struct MCPServersView: View {
         }
     }
 
-    /// 副作用: `agy mcp add` でグローバル設定にサーバーを追加し、グローバルセクションを読み直す。
-    private func addServer(name: String, transport: MCPTransport) async throws {
-        try await addAgyMCPServer(
-            name: name,
-            transport: transport,
-            agyPath: resolveDefaultAgyExecutablePath()
-        )
-        if !selectedFilter.matches(transport) {
-            selectedFilter = .all
-        }
-        actionErrorMessage = nil
-        let globalSection = loadMCPConfigSection(configURL: configURL, plugin: nil)
-        if var current = sections {
-            if let index = current.firstIndex(where: { $0.plugin == nil }) {
-                current[index] = globalSection
-            } else {
-                current.insert(globalSection, at: 0)
-            }
-            sections = current
-        } else {
-            await reload()
-        }
-    }
-
-    /// 副作用: `agy mcp remove <name>` でグローバル設定からサーバーを削除し、一覧を読み直す。
-    private func removeServer(_ server: MCPServerEntry) async {
-        guard !busyServerNames.contains(server.name) else { return }
-        busyServerNames.insert(server.name)
-        defer { busyServerNames.remove(server.name) }
-
-        do {
-            try await removeAgyMCPServer(name: server.name, agyPath: resolveDefaultAgyExecutablePath())
-            actionErrorMessage = nil
-            await reload()
-        } catch {
-            actionErrorMessage = error.localizedDescription
-        }
-    }
-
     private func openConfigFile(_ url: URL) {
         let target = url.resolvingSymlinksInPath()
         if FileManager.default.fileExists(atPath: target.path) {
@@ -300,9 +228,7 @@ struct MCPServersView: View {
 
 private struct MCPConfigSectionView: View {
     let section: MCPConfigSection
-    let busyServerNames: Set<String>
     let onOpenConfig: () -> Void
-    let onRemoveServer: ((MCPServerEntry) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -336,9 +262,7 @@ private struct MCPConfigSectionView: View {
                     MCPServerRowView(
                         server: server,
                         isActive: server.isEnabled && section.isEnabled,
-                        isBusy: busyServerNames.contains(server.name),
-                        onOpenConfig: onOpenConfig,
-                        onRemove: onRemoveServer.map { handler in { handler(server) } }
+                        onOpenConfig: onOpenConfig
                     )
                     if index < section.servers.count - 1 {
                         Divider()
@@ -389,9 +313,7 @@ private struct MCPServerRowView: View {
     let server: MCPServerEntry
     /// サーバー自体とその設定元（プラグイン）がともに有効か
     let isActive: Bool
-    let isBusy: Bool
     let onOpenConfig: () -> Void
-    let onRemove: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -413,11 +335,6 @@ private struct MCPServerRowView: View {
 
                     if server.isDisabled {
                         MCPTag(title: "Disabled")
-                    } else if isActive {
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 6, height: 6)
-                            .help("Enabled")
                     }
                 }
 
@@ -447,11 +364,6 @@ private struct MCPServerRowView: View {
 
             Spacer(minLength: 8)
 
-            if isBusy {
-                ProgressView()
-                    .controlSize(.small)
-            }
-
             Menu {
                 Button {
                     copySummary()
@@ -466,17 +378,6 @@ private struct MCPServerRowView: View {
                     onOpenConfig()
                 } label: {
                     Label("Open mcp_config.json", systemImage: "doc.text")
-                }
-
-                if let onRemove {
-                    Divider()
-
-                    Button(role: .destructive) {
-                        onRemove()
-                    } label: {
-                        Label("Remove", systemImage: "trash")
-                    }
-                    .disabled(isBusy)
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -498,253 +399,6 @@ private struct MCPServerRowView: View {
     }
 }
 
-struct AddMCPServerSheet: View {
-    enum TransportKind {
-        case stdio
-        case http
-    }
-
-    let configURL: URL
-    let existingServerNames: Set<String>
-    let onAdd: (String, MCPTransport) async throws -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var transportKind: TransportKind
-    @State private var name = ""
-    @State private var command = ""
-    @State private var argumentsText = ""
-    @State private var envPairs: [MCPServerKeyValue] = []
-    @State private var url = ""
-    @State private var headerPairs: [MCPServerKeyValue] = []
-    @State private var isSubmitting = false
-    @State private var errorMessage: String?
-
-    init(
-        configURL: URL = mcpConfigFileURL(),
-        existingServerNames: Set<String> = [],
-        initialKind: TransportKind = .stdio,
-        onAdd: @escaping (String, MCPTransport) async throws -> Void
-    ) {
-        self.configURL = configURL
-        self.existingServerNames = existingServerNames
-        self.onAdd = onAdd
-        _transportKind = State(initialValue: initialKind)
-    }
-
-    private var trimmedName: String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var isOverwritingExisting: Bool {
-        !trimmedName.isEmpty && existingServerNames.contains(trimmedName)
-    }
-
-    private var hasRequiredTarget: Bool {
-        switch transportKind {
-        case .stdio:
-            !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .http:
-            !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-    }
-
-    private var canSubmit: Bool {
-        !trimmedName.isEmpty && hasRequiredTarget && !isSubmitting
-    }
-
-    private func buildTransport() -> MCPTransport? {
-        switch transportKind {
-        case .stdio:
-            let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedCommand.isEmpty else { return nil }
-            return .stdio(
-                command: trimmedCommand,
-                args: parseMCPCommandArguments(argumentsText),
-                env: mcpKeyValueDictionary(from: envPairs)
-            )
-        case .http:
-            let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedURL.isEmpty else { return nil }
-            return .http(
-                url: trimmedURL,
-                headers: mcpKeyValueDictionary(from: headerPairs)
-            )
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Add MCP Server")
-                    .font(.title2.weight(.semibold))
-                Text("Saved to \(abbreviateHomePath(configURL.path)) via `agy mcp add`.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 16) {
-                Picker("Server Type", selection: $transportKind) {
-                    Text("Local (stdio)").tag(TransportKind.stdio)
-                    Text("Remote (HTTP)").tag(TransportKind.http)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        formField("Name", placeholder: "e.g. filesystem", text: $name)
-                        if isOverwritingExisting {
-                            Text("An existing server with this name will be updated.")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                    }
-
-                    switch transportKind {
-                    case .stdio:
-                        formField("Command", placeholder: "e.g. npx", text: $command)
-                        formField(
-                            "Arguments",
-                            placeholder: "e.g. -y @modelcontextprotocol/server-filesystem /path",
-                            text: $argumentsText
-                        )
-
-                        MCPKeyValueListEditor(
-                            title: "Environment Variables",
-                            keyPlaceholder: "Key",
-                            valuePlaceholder: "Value",
-                            pairs: $envPairs
-                        )
-
-                    case .http:
-                        formField("URL", placeholder: "https://example.com/mcp", text: $url)
-
-                        MCPKeyValueListEditor(
-                            title: "HTTP Headers",
-                            keyPlaceholder: "Header-Name",
-                            valuePlaceholder: "Value",
-                            pairs: $headerPairs
-                        )
-                    }
-                }
-            }
-            .disabled(isSubmitting)
-
-            if let errorMessage {
-                Text(verbatim: errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            }
-
-            HStack {
-                if isSubmitting {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Adding MCP server...")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSubmitting)
-
-                Button(isOverwritingExisting ? "Update" : "Add") {
-                    submit()
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(!canSubmit)
-            }
-        }
-        .padding(20)
-        .frame(width: 520)
-    }
-
-    private func formField(
-        _ title: LocalizedStringKey,
-        placeholder: LocalizedStringKey,
-        text: Binding<String>
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-            TextField(placeholder, text: text)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(.body, design: .monospaced))
-                .onSubmit { submit() }
-        }
-    }
-
-    private func submit() {
-        guard let transport = buildTransport(), !trimmedName.isEmpty, !isSubmitting else { return }
-        let serverName = trimmedName
-        isSubmitting = true
-        errorMessage = nil
-        Task {
-            do {
-                try await onAdd(serverName, transport)
-                dismiss()
-            } catch {
-                errorMessage = error.localizedDescription
-                isSubmitting = false
-            }
-        }
-    }
-}
-
-private struct MCPKeyValueListEditor: View {
-    let title: LocalizedStringKey
-    let keyPlaceholder: LocalizedStringKey
-    let valuePlaceholder: LocalizedStringKey
-    @Binding var pairs: [MCPServerKeyValue]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-                Button {
-                    pairs.append(MCPServerKeyValue())
-                } label: {
-                    Label("Add", systemImage: "plus")
-                        .font(.subheadline)
-                }
-                .buttonStyle(.borderless)
-            }
-
-            if !pairs.isEmpty {
-                VStack(spacing: 6) {
-                    ForEach($pairs) { $pair in
-                        HStack(spacing: 8) {
-                            TextField(keyPlaceholder, text: $pair.key)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(.body, design: .monospaced))
-
-                            TextField(valuePlaceholder, text: $pair.value)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(.body, design: .monospaced))
-
-                            Button {
-                                pairs.removeAll { $0.id == pair.id }
-                            } label: {
-                                Image(systemName: "minus.circle")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Remove")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 #Preview("MCP Servers List") {
     MCPServersView(
         initialSections: [
@@ -754,7 +408,7 @@ private struct MCPKeyValueListEditor: View {
                 servers: [
                     MCPServerEntry(
                         id: "mcp-platform-slack",
-                        transport: .http(url: "https://example.com/slack/mcp", headers: [:]),
+                        transport: .http(url: "https://example.com/slack/mcp"),
                         isDisabled: false
                     ),
                 ],
@@ -766,7 +420,7 @@ private struct MCPKeyValueListEditor: View {
                 servers: [
                     MCPServerEntry(
                         id: "xcode-integration_xcode",
-                        transport: .stdio(command: "xcrun", args: ["mcpbridge"], env: [:]),
+                        transport: .stdio(command: "xcrun", args: ["mcpbridge"]),
                         isDisabled: false
                     ),
                 ],
@@ -775,12 +429,4 @@ private struct MCPKeyValueListEditor: View {
         ]
     )
     .frame(width: 760, height: 520)
-}
-
-#Preview("Add MCP Server (Local)") {
-    AddMCPServerSheet(initialKind: .stdio) { _, _ in }
-}
-
-#Preview("Add MCP Server (Remote)") {
-    AddMCPServerSheet(initialKind: .http) { _, _ in }
 }
