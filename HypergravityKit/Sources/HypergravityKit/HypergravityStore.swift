@@ -1364,9 +1364,10 @@ final class HypergravityStore {
                     currentRecord,
                     trigger: confirmedTrigger
                 )
-                self.enqueueOrDispatchPrompt(
+                self.dispatchPrompt(
                     sessionId: resolvedSessionId,
-                    text: buildPullRequestAutoFixPrompt(for: confirmedTrigger)
+                    text: buildPullRequestAutoFixPrompt(for: confirmedTrigger),
+                    images: []
                 )
             }
             autoFixTasks[trigger.sessionId] = task
