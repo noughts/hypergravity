@@ -37,19 +37,10 @@ def run_checked(cmd: list[str], cwd: Path | None = None) -> subprocess.Completed
     return subprocess.run(cmd, cwd=cwd, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
-def swift_version_signature() -> str:
-    toolchain_plist = Path(
-        "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/ToolchainInfo.plist"
-    )
-    if toolchain_plist.exists() and not os.environ.get("DEVELOPER_DIR"):
-        return toolchain_plist.read_text(encoding="utf-8", errors="ignore")
-    res = run_checked(["swift", "--version"])
-    return res.stdout.strip()
-
-
 def swiftterm_cache_key(pkg_text: str) -> str:
     h = hashlib.sha256()
-    h.update(swift_version_signature().encode())
+    # Binary Swift modules must match the active compiler build and target.
+    h.update(run_checked(["swift", "--version"]).stdout.encode())
     for line in pkg_text.splitlines():
         if "SwiftTerm" in line:
             h.update(line.strip().encode())
@@ -124,13 +115,7 @@ def ensure_swiftterm_xcframework(pkg_text: str) -> Path:
         if (xcfw_dir / "Info.plist").exists():
             return xcfw_dir
 
-        # Fast path: reuse already-built SwiftTerm artifacts in current worktree if present
-        local_products = SRC_PKG / ".build" / "out" / "Products" / "Debug"
-        if (local_products / "SwiftTerm.o").exists() and (local_products / "SwiftTerm.swiftmodule").exists():
-            create_xcframework_from_products(local_products, xcfw_dir)
-            return xcfw_dir
-
-        # Otherwise build SwiftTerm once in an isolated builder directory
+        # Local products may have been built with a different Swift compiler or dependency revision.
         print("[fast-test] Building SwiftTerm.xcframework cache (one-time)...", file=sys.stderr, flush=True)
         builder = CACHE_ROOT / f"swiftterm-builder-{key}"
         builder.mkdir(parents=True, exist_ok=True)
