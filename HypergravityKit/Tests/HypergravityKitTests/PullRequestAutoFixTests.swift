@@ -397,7 +397,7 @@ struct PullRequestAutoFixTests {
         #expect(resolution.triggers.last?.hasMergeConflict == true)
         #expect(resolution.baselineUpdatesByURL[cleanPR.url]?.hasBaseline == true)
         #expect(resolution.baselineUpdatesByURL[cleanPR.url]?.lastStatus == .open)
-        // 実行中セッションの PR も評価対象（通知はキューへ積まれるためベースラインも進める）
+        // 実行中セッションの PR も評価対象（通知はステア送信されるためベースラインも進める）
         #expect(resolution.baselineUpdatesByURL[runningCleanPR.url]?.hasBaseline == true)
     }
 

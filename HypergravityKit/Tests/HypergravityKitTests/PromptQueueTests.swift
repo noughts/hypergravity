@@ -80,7 +80,7 @@ struct PromptQueueTests {
             isRunning: true
         )
 
-        let prompt = "PR #6456 (https://github.com/org/repo/pull/6456) updated:\n- Merge conflicts detected"
+        let prompt = "Follow-up instruction while running"
         store.enqueueOrDispatchPrompt(sessionId: "sess-running", text: prompt)
 
         #expect(store.queuedPromptsBySession["sess-running"]?.map(\.text) == [prompt])
