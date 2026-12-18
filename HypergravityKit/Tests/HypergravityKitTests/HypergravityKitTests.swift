@@ -592,22 +592,7 @@ struct HypergravityKitTests {
         #expect(canSendPrompt(isReady: true, text: "hello", images: []) == true)
     }
 
-    @Test func orderedConfigOptionUpdatesPlacesModelFirst() {
-        let desired = [
-            ACPConfigOption(id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "xhigh", options: []),
-            ACPConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "auto", options: []),
-            ACPConfigOption(id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-neon", options: [])
-        ]
-
-        let updates = orderedConfigOptionUpdates(from: desired)
-        #expect(updates == [
-            ConfigOptionUpdate(configId: "model", value: "gemini-4-neon"),
-            ConfigOptionUpdate(configId: "thought_level", value: "xhigh"),
-            ConfigOptionUpdate(configId: "mode", value: "auto")
-        ])
-    }
-
-    @Test func shouldApplyConfigOptionUpdateChecksCurrentValueAndAllowedChoices() {
+    @Test func nextConfigUpdateUsesLatestAgentChoicesAndOnlyExplicitValues() {
         let current = [
             ACPConfigOption(
                 id: "model",
@@ -634,11 +619,12 @@ struct HypergravityKitTests {
             )
         ]
 
-        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "model", value: "gemini-4-neon"), to: current) == true)
-        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "model", value: "gemini-4-carbon"), to: current) == false)
-        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "thought_level", value: "xhigh"), to: current) == false)
-        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "thought_level", value: "high"), to: current) == true)
-        #expect(shouldApplyConfigOptionUpdate(ConfigOptionUpdate(configId: "unknown", value: "x"), to: current) == false)
+        let desired = ["model": "gemini-4-neon", "thought_level": "high"]
+        #expect(nextConfigUpdate(desired: desired, current: Array(current.reversed()))?.configId == "model")
+        #expect(nextConfigUpdate(desired: desired, current: [current[1]])?.value == "high")
+        #expect(nextConfigUpdate(desired: ["model": "gemini-4-carbon"], current: current) == nil)
+        #expect(nextConfigUpdate(desired: ["thought_level": "xhigh", "unknown": "x"], current: current) == nil)
+        #expect(nextConfigUpdate(desired: ["thought_level": "high"], current: [current[0]]) == nil)
     }
 
     @Test @MainActor func sessionLoadBuffersReplayUpdatesUntilCommit() {
