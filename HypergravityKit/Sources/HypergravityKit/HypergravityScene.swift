@@ -47,7 +47,12 @@ public struct HypergravityScene: Scene {
                 // 既定のフォントを一段階大きい title2 にしてカスタムビュー全体をひと回り大きくする
                 .font(.title2)
                 .frame(minWidth: 760, minHeight: 520)
+                .onOpenURL { url in
+                    store.handleIncomingURL(url)
+                }
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
+        .handlesExternalEvents(matching: ["*"])
         .defaultSize(width: 1200, height: 740)
         .commands {
             HypergravityCommands(store: store)
