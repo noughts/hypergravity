@@ -3,6 +3,13 @@ import Foundation
 nonisolated enum MCPTransport: Equatable, Sendable {
     case stdio(command: String, args: [String], env: [String: String])
     case http(url: String, headers: [String: String])
+
+    var isLocal: Bool {
+        switch self {
+        case .stdio: true
+        case .http: false
+        }
+    }
 }
 
 nonisolated enum MCPServerFilter: String, CaseIterable, Identifiable, Sendable {
@@ -11,6 +18,14 @@ nonisolated enum MCPServerFilter: String, CaseIterable, Identifiable, Sendable {
     case remote
 
     var id: String { rawValue }
+
+    func matches(_ transport: MCPTransport) -> Bool {
+        switch self {
+        case .all: true
+        case .local: transport.isLocal
+        case .remote: !transport.isLocal
+        }
+    }
 }
 
 nonisolated struct MCPServerEntry: Identifiable, Equatable, Sendable {
@@ -20,13 +35,7 @@ nonisolated struct MCPServerEntry: Identifiable, Equatable, Sendable {
 
     var name: String { id }
     var isEnabled: Bool { !isDisabled }
-
-    var isLocal: Bool {
-        switch transport {
-        case .stdio: true
-        case .http: false
-        }
-    }
+    var isLocal: Bool { transport.isLocal }
 
     var summaryText: String {
         switch transport {
@@ -152,12 +161,7 @@ nonisolated func filterMCPServers(
     let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
 
     return servers.filter { server in
-        let matchesFilter: Bool = switch filter {
-        case .all: true
-        case .local: server.isLocal
-        case .remote: !server.isLocal
-        }
-        guard matchesFilter else { return false }
+        guard filter.matches(server.transport) else { return false }
 
         guard !trimmedQuery.isEmpty else { return true }
         return server.name.localizedCaseInsensitiveContains(trimmedQuery)
@@ -165,11 +169,139 @@ nonisolated func filterMCPServers(
     }
 }
 
+nonisolated struct MCPServerKeyValue: Identifiable, Equatable, Sendable {
+    let id: UUID
+    var key: String
+    var value: String
+
+    init(id: UUID = UUID(), key: String = "", value: String = "") {
+        self.id = id
+        self.key = key
+        self.value = value
+    }
+}
+
+/// 空白区切りの引数文字列を、クォート（`"`・`'`）とバックスラッシュエスケープに対応して分割する純粋関数。
+nonisolated func parseMCPCommandArguments(_ input: String) -> [String] {
+    var result: [String] = []
+    var current = ""
+    var hasToken = false
+    var inSingleQuote = false
+    var inDoubleQuote = false
+    var isEscaping = false
+
+    for character in input {
+        if isEscaping {
+            current.append(character)
+            hasToken = true
+            isEscaping = false
+            continue
+        }
+
+        if inSingleQuote {
+            if character == "'" {
+                inSingleQuote = false
+            } else {
+                current.append(character)
+            }
+            continue
+        }
+
+        if inDoubleQuote {
+            if character == "\\" {
+                isEscaping = true
+            } else if character == "\"" {
+                inDoubleQuote = false
+            } else {
+                current.append(character)
+            }
+            continue
+        }
+
+        if character == "\\" {
+            isEscaping = true
+            hasToken = true
+        } else if character == "'" {
+            inSingleQuote = true
+            hasToken = true
+        } else if character == "\"" {
+            inDoubleQuote = true
+            hasToken = true
+        } else if character.isWhitespace {
+            if hasToken {
+                result.append(current)
+                current = ""
+                hasToken = false
+            }
+        } else {
+            current.append(character)
+            hasToken = true
+        }
+    }
+
+    if isEscaping {
+        current.append("\\")
+    }
+    if hasToken {
+        result.append(current)
+    }
+    return result
+}
+
+/// Key/Value 入力行の配列から、空キーを除いた辞書を組み立てる純粋関数。
+nonisolated func mcpKeyValueDictionary(from pairs: [MCPServerKeyValue]) -> [String: String] {
+    var result: [String: String] = [:]
+    for pair in pairs {
+        let key = pair.key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { continue }
+        result[key] = pair.value
+    }
+    return result
+}
+
+/// `agy mcp add` に渡すコマンドライン引数を組み立てる純粋関数。
+/// フラグの後ろに `--` を置くことで、`-` で始まるサーバー名やコマンド・引数も安全に渡せる。
+nonisolated func agyMCPAddArguments(name: String, transport: MCPTransport) -> [String] {
+    switch transport {
+    case .stdio(let command, let args, let env):
+        var arguments = ["mcp", "add", "--type", "stdio"]
+        for key in env.keys.sorted() where !key.isEmpty {
+            arguments.append(contentsOf: ["--env", "\(key)=\(env[key] ?? "")"])
+        }
+        arguments.append(contentsOf: ["--", name, command])
+        arguments.append(contentsOf: args)
+        return arguments
+
+    case .http(let url, let headers):
+        var arguments = ["mcp", "add", "--type", "http"]
+        for key in headers.keys.sorted() where !key.isEmpty {
+            arguments.append(contentsOf: ["--header", "\(key): \(headers[key] ?? "")"])
+        }
+        arguments.append(contentsOf: ["--", name, url])
+        return arguments
+    }
+}
+
+/// 副作用: `agy mcp add` を実行し、グローバル設定に MCP サーバーを追加・更新する。
+nonisolated func addAgyMCPServer(name: String, transport: MCPTransport, agyPath: String) async throws {
+    try await runAgyMCPCommand(
+        arguments: agyMCPAddArguments(name: name, transport: transport),
+        agyPath: agyPath
+    )
+}
+
 /// 副作用: `agy mcp remove <name>` を実行し、グローバル設定から MCP サーバーを削除する。
 nonisolated func removeAgyMCPServer(name: String, agyPath: String) async throws {
+    try await runAgyMCPCommand(
+        arguments: ["mcp", "remove", name],
+        agyPath: agyPath
+    )
+}
+
+nonisolated private func runAgyMCPCommand(arguments: [String], agyPath: String) async throws {
     let output = try await runProcess(
         executablePath: agyPath,
-        arguments: ["mcp", "remove", name]
+        arguments: arguments
     )
     guard output.status == 0 else {
         let stderr = output.stderr.trimmingCharacters(in: .whitespacesAndNewlines)

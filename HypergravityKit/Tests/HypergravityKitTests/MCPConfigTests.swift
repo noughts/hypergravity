@@ -250,4 +250,110 @@ struct MCPConfigTests {
         }
         #expect(error?.localizedDescription.contains("not found") == true)
     }
+
+    @Test func parseMCPCommandArgumentsHandlesWhitespaceQuotesAndEscapes() {
+        #expect(parseMCPCommandArguments("").isEmpty)
+        #expect(parseMCPCommandArguments("   \t\n  ").isEmpty)
+        #expect(
+            parseMCPCommandArguments("-y @modelcontextprotocol/server-filesystem /work")
+                == ["-y", "@modelcontextprotocol/server-filesystem", "/work"]
+        )
+        #expect(
+            parseMCPCommandArguments(#"-f "/path/with spaces/file.db" 'single quoted' escaped\ arg"#)
+                == ["-f", "/path/with spaces/file.db", "single quoted", "escaped arg"]
+        )
+        #expect(
+            parseMCPCommandArguments(#"--empty "" ''"#)
+                == ["--empty", "", ""]
+        )
+        #expect(
+            parseMCPCommandArguments(#""say \"hi\"""#)
+                == [#"say "hi""#]
+        )
+    }
+
+    @Test func mcpKeyValueDictionaryTrimsKeysAndDropsEmptyKeys() {
+        let pairs = [
+            MCPServerKeyValue(key: "  FOO  ", value: "bar"),
+            MCPServerKeyValue(key: "   ", value: "ignored"),
+            MCPServerKeyValue(key: "EMPTY", value: ""),
+            MCPServerKeyValue(key: "FOO", value: "updated"),
+        ]
+        #expect(mcpKeyValueDictionary(from: pairs) == ["FOO": "updated", "EMPTY": ""])
+    }
+
+    @Test func agyMCPAddArgumentsBuildsStdioAndHTTPCommandsWithSeparator() {
+        #expect(
+            agyMCPAddArguments(
+                name: "fs",
+                transport: .stdio(
+                    command: "npx",
+                    args: ["-y", "@modelcontextprotocol/server-filesystem", "/work"],
+                    env: ["Z_VAR": "2", "A_VAR": "1", "": "ignored"]
+                )
+            ) == [
+                "mcp", "add", "--type", "stdio",
+                "--env", "A_VAR=1",
+                "--env", "Z_VAR=2",
+                "--", "fs", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/work",
+            ]
+        )
+
+        #expect(
+            agyMCPAddArguments(
+                name: "api",
+                transport: .http(
+                    url: "https://example.com/mcp",
+                    headers: ["X-Custom": "val", "Authorization": "Bearer token", "": "ignored"]
+                )
+            ) == [
+                "mcp", "add", "--type", "http",
+                "--header", "Authorization: Bearer token",
+                "--header", "X-Custom: val",
+                "--", "api", "https://example.com/mcp",
+            ]
+        )
+    }
+
+    @Test func addAgyMCPServerRunsMCPAddAndReportsFailures() async throws {
+        let dir = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let logFile = dir.appendingPathComponent("args.txt")
+        let script = dir.appendingPathComponent("agy")
+        try """
+        #!/bin/sh
+        printf '%s\\n' "$@" > "\(logFile.path)"
+        echo 'Added MCP server'
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        try await addAgyMCPServer(
+            name: "gh",
+            transport: .stdio(command: "docker", args: ["run", "-i", "mcp"], env: ["TOKEN": "abc"]),
+            agyPath: script.path
+        )
+        let recorded = try String(contentsOf: logFile, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .dropLast()
+            .map(String.init)
+        #expect(recorded == [
+            "mcp", "add", "--type", "stdio",
+            "--env", "TOKEN=abc",
+            "--", "gh", "docker", "run", "-i", "mcp",
+        ])
+
+        let failing = dir.appendingPathComponent("agy-failing")
+        try "#!/bin/sh\necho 'Error: invalid header format' >&2\nexit 1\n"
+            .write(to: failing, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: failing.path)
+        let error = await #expect(throws: ACPClientError.self) {
+            try await addAgyMCPServer(
+                name: "api",
+                transport: .http(url: "https://example.com/mcp", headers: [:]),
+                agyPath: failing.path
+            )
+        }
+        #expect(error?.localizedDescription.contains("invalid header format") == true)
+    }
 }
