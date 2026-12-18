@@ -963,9 +963,12 @@ struct GitHubPullRequestTests {
         #expect(sidebarSessionIndicator(loadedState: nil, pullRequest: pendingPR) == .checksInProgress)
         #expect(sidebarSessionIndicator(loadedState: nil, pullRequest: passedPR) == nil)
         #expect(sidebarSessionIndicator(loadedState: nil, pullRequest: mergedWithPendingPR) == nil)
+        #expect(sidebarSessionIndicator(loadedState: nil, pullRequest: pendingPR, isUnread: true) == .unread)
+        #expect(sidebarSessionIndicator(loadedState: nil, pullRequest: nil, isUnread: true) == .unread)
 
         let idleSession = SessionState(sessionId: "s-1", cwd: "/tmp/repo")
         #expect(sidebarSessionIndicator(loadedState: idleSession, pullRequest: pendingPR) == .checksInProgress)
+        #expect(sidebarSessionIndicator(loadedState: idleSession, pullRequest: pendingPR, isUnread: true) == .unread)
 
         let waitingSession = SessionState(
             sessionId: "s-1",
@@ -975,9 +978,11 @@ struct GitHubPullRequestTests {
         )
         #expect(sidebarSessionIndicator(loadedState: waitingSession, pullRequest: pendingPR) == .checksInProgress)
         #expect(sidebarSessionIndicator(loadedState: waitingSession, pullRequest: passedPR) == .waitingForBackgroundTasks)
+        #expect(sidebarSessionIndicator(loadedState: waitingSession, pullRequest: pendingPR, isUnread: true) == .unread)
 
         let runningSession = SessionState(sessionId: "s-1", cwd: "/tmp/repo", isRunning: true)
         #expect(sidebarSessionIndicator(loadedState: runningSession, pullRequest: pendingPR) == .running)
+        #expect(sidebarSessionIndicator(loadedState: runningSession, pullRequest: pendingPR, isUnread: true) == .running)
 
         let permission = ACPPermissionRequest(
             requestID: .int(1),
@@ -989,7 +994,7 @@ struct GitHubPullRequestTests {
             options: []
         )
         let permissionSession = appendPermissionRequest(permission, to: runningSession)
-        #expect(sidebarSessionIndicator(loadedState: permissionSession, pullRequest: pendingPR) == .permissionRequired)
+        #expect(sidebarSessionIndicator(loadedState: permissionSession, pullRequest: pendingPR, isUnread: true) == .permissionRequired)
 
         let elicitation = ACPElicitationRequest(
             requestID: .int(2),
@@ -998,7 +1003,7 @@ struct GitHubPullRequestTests {
             fields: []
         )
         let elicitationSession = appendElicitationRequest(elicitation, to: runningSession)
-        #expect(sidebarSessionIndicator(loadedState: elicitationSession, pullRequest: pendingPR) == .inputRequired)
+        #expect(sidebarSessionIndicator(loadedState: elicitationSession, pullRequest: pendingPR, isUnread: true) == .inputRequired)
     }
 
     @Test func extractGitHubPullRequestRefsFromText() {

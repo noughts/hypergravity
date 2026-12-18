@@ -91,6 +91,7 @@ struct ContentView: View {
     var body: some View {
         let multiSelectedCount = selectedSessionCount
         let hasMultipleSessionsSelected = multiSelectedCount != nil
+        let isSessionDetailObscured = selectedUtilityPage != nil || hasMultipleSessionsSelected
         let canShowRail = canShowSessionRail(hasMultipleSessionsSelected: hasMultipleSessionsSelected)
         let isShowingRail = canShowRail && store.showSessionRail
         let railPresented = Binding(
@@ -291,12 +292,16 @@ struct ContentView: View {
         }
         .background(ThoughtTranslationHostView(coordinator: store.thoughtTranslation))
         .onAppear {
+            store.isSessionDetailObscured = isSessionDetailObscured
             terminalManager.onRunRequest = { command in
                 guard let session = store.activeSession else { return }
                 store.showSessionRail = true
                 inspectorTab = .terminal
                 terminalManager.run(command: command, sessionId: session.sessionId, cwd: session.cwd)
             }
+        }
+        .onChange(of: isSessionDetailObscured) { _, obscured in
+            store.isSessionDetailObscured = obscured
         }
         .onDisappear {
             terminalManager.onRunRequest = nil

@@ -861,4 +861,84 @@ struct SessionMetricsAndArchiveTests {
         #expect(adjacentSession(in: [], currentSessionId: nil, direction: .next) == nil)
         #expect(adjacentSession(in: [], currentSessionId: "s1", direction: .previous) == nil)
     }
+
+    @Test func shouldMarkSessionUnreadOnlyWhenResponseCompletesForNonDisplayedSession() {
+        #expect(shouldMarkSessionUnread(sessionId: "s1", displayedSessionId: "s2", didCompleteResponse: true))
+        #expect(shouldMarkSessionUnread(sessionId: "s1", displayedSessionId: nil, didCompleteResponse: true))
+        #expect(!shouldMarkSessionUnread(sessionId: "s1", displayedSessionId: "s1", didCompleteResponse: true))
+        #expect(!shouldMarkSessionUnread(sessionId: "s1", displayedSessionId: "s2", didCompleteResponse: false))
+        #expect(!shouldMarkSessionUnread(sessionId: "s1", displayedSessionId: nil, didCompleteResponse: false))
+    }
+
+    @Test func prunedUnreadSessionIdsRemovesMissingAndArchivedSessions() {
+        let validSessions = [
+            ACPSessionSummary(sessionId: "s1", cwd: "/tmp/a", title: "One", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s2", cwd: "/tmp/b", title: "Two", updatedAt: nil),
+            ACPSessionSummary(sessionId: "s3", cwd: "/tmp/c", title: "Three", updatedAt: nil)
+        ]
+
+        let pruned = prunedUnreadSessionIds(
+            ["s1", "s2", "deleted"],
+            validSessions: validSessions,
+            archivedIds: ["s2"]
+        )
+        #expect(pruned == ["s1"])
+        #expect(prunedUnreadSessionIds([], validSessions: validSessions, archivedIds: []).isEmpty)
+    }
+
+    @Test @MainActor func storeTracksAndClearsUnreadSessionsAcrossViewsAndLifecycle() async {
+        let suiteName = "HypergravityTests.Unread.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp/a", title: "First", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp/b", title: "Second", updatedAt: nil)
+        store.sessions = [s1, s2]
+        store.activeSessionId = "s1"
+
+        // 表示中セッションの完了は未読にならない
+        store.recordPromptCompletion(for: "s1", didCompleteResponse: true)
+        #expect(store.unreadSessionIds.isEmpty)
+
+        // 別セッションの完了は未読になる
+        store.recordPromptCompletion(for: "s2", didCompleteResponse: true)
+        #expect(store.unreadSessionIds == ["s2"])
+
+        // キャンセルやエラー終了は未読にならない
+        store.recordPromptCompletion(for: "s3", didCompleteResponse: false)
+        #expect(store.unreadSessionIds == ["s2"])
+
+        // ユーティリティ画面など別画面を見ているときはアクティブセッションの完了も未読になる
+        store.isSessionDetailObscured = true
+        store.recordPromptCompletion(for: "s1", didCompleteResponse: true)
+        #expect(store.unreadSessionIds == ["s1", "s2"])
+
+        // 別画面から s2 に切り替えたとき、s2 だけ既読になり s1 は未読のまま残る
+        store.activeSessionId = "s2"
+        store.isSessionDetailObscured = false
+        #expect(store.unreadSessionIds == ["s1"])
+
+        // 別画面を閉じて元のアクティブセッションに戻ると自動で既読になる
+        store.isSessionDetailObscured = true
+        store.recordPromptCompletion(for: "s2", didCompleteResponse: true)
+        #expect(store.unreadSessionIds == ["s1", "s2"])
+        store.isSessionDetailObscured = false
+        #expect(store.unreadSessionIds == ["s1"])
+
+        // s1 に切り替えると既読になる
+        store.activeSessionId = "s1"
+        #expect(store.unreadSessionIds.isEmpty)
+
+        // アーカイブ・切断で未読がクリアされる
+        store.recordPromptCompletion(for: "s2", didCompleteResponse: true)
+        #expect(store.unreadSessionIds == ["s2"])
+        await store.archiveSession(s2)
+        #expect(store.unreadSessionIds.isEmpty)
+
+        store.recordPromptCompletion(for: "s2", didCompleteResponse: true)
+        #expect(store.unreadSessionIds == ["s2"])
+        store.disconnect()
+        #expect(store.unreadSessionIds.isEmpty)
+    }
 }

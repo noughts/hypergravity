@@ -126,6 +126,7 @@ private func sidebarPreview(
             isRunning: true,
             isWaitingForBackgroundTasks: true
         )
+        store.unreadSessionIds = ["s-wl-1", "s-wl-2"]
         store.activeSessionId = "s-hg-1"
     }
 }
