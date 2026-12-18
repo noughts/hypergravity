@@ -37,12 +37,15 @@ nonisolated struct ActivePromptMetrics: Equatable, Sendable {
     static let maxStreamingChunkGap: TimeInterval = 3.0
 
     let sentAt: Date
-    let firstTokenAt: Date?
-    let lastStreamingChunkAt: Date?
-    let activeStreamingDuration: TimeInterval
-    let streamedOutputUTF8Bytes: Int
-    let activeStreamedOutputUTF8Bytes: Int
-    let didObserveToolCall: Bool
+    var firstTokenAt: Date?
+    var lastStreamingChunkAt: Date?
+    var activeStreamingDuration: TimeInterval
+    var streamedOutputUTF8Bytes: Int
+    var activeStreamedOutputUTF8Bytes: Int
+    var didObserveToolCall: Bool
+    var activeToolCallIDs: Set<String>
+    var toolExecutionStartedAt: Date?
+    var toolExecutionDuration: TimeInterval
 
     init(
         sentAt: Date,
@@ -51,7 +54,10 @@ nonisolated struct ActivePromptMetrics: Equatable, Sendable {
         activeStreamingDuration: TimeInterval = 0,
         streamedOutputUTF8Bytes: Int = 0,
         activeStreamedOutputUTF8Bytes: Int = 0,
-        didObserveToolCall: Bool = false
+        didObserveToolCall: Bool = false,
+        activeToolCallIDs: Set<String> = [],
+        toolExecutionStartedAt: Date? = nil,
+        toolExecutionDuration: TimeInterval = 0
     ) {
         self.sentAt = sentAt
         self.firstTokenAt = firstTokenAt
@@ -60,6 +66,9 @@ nonisolated struct ActivePromptMetrics: Equatable, Sendable {
         self.streamedOutputUTF8Bytes = streamedOutputUTF8Bytes
         self.activeStreamedOutputUTF8Bytes = activeStreamedOutputUTF8Bytes
         self.didObserveToolCall = didObserveToolCall
+        self.activeToolCallIDs = activeToolCallIDs
+        self.toolExecutionStartedAt = toolExecutionStartedAt
+        self.toolExecutionDuration = toolExecutionDuration
     }
 
     var timeToFirstToken: TimeInterval? {
@@ -671,73 +680,59 @@ nonisolated func recordActivePromptMetrics(
         return metrics
     }
 
+    var next = active
+
     switch update {
     case .agentMessageChunk(let chunk), .agentThoughtChunk(let chunk):
         let chunkUTF8Bytes = chunk.utf8.count
         guard chunkUTF8Bytes > 0 else { return metrics }
 
-        var activeDuration = active.activeStreamingDuration
-        var activeBytes = active.activeStreamedOutputUTF8Bytes
-        let nextLastStreamingChunkAt: Date
-
-        if let previous = active.lastStreamingChunkAt {
+        if let previous = next.lastStreamingChunkAt {
             let gap = receivedAt.timeIntervalSince(previous)
-            if gap < 0 {
-                nextLastStreamingChunkAt = previous
-            } else {
+            if gap >= 0 {
                 if gap <= ActivePromptMetrics.maxStreamingChunkGap {
-                    activeDuration += gap
-                    activeBytes += chunkUTF8Bytes
+                    next.activeStreamingDuration += gap
+                    next.activeStreamedOutputUTF8Bytes += chunkUTF8Bytes
                 }
-                nextLastStreamingChunkAt = receivedAt
+                next.lastStreamingChunkAt = receivedAt
             }
         } else {
-            nextLastStreamingChunkAt = receivedAt
+            next.lastStreamingChunkAt = receivedAt
         }
 
-        return SessionResponseMetrics(
-            activePrompt: ActivePromptMetrics(
-                sentAt: active.sentAt,
-                firstTokenAt: active.firstTokenAt ?? receivedAt,
-                lastStreamingChunkAt: nextLastStreamingChunkAt,
-                activeStreamingDuration: activeDuration,
-                streamedOutputUTF8Bytes: active.streamedOutputUTF8Bytes + chunkUTF8Bytes,
-                activeStreamedOutputUTF8Bytes: activeBytes,
-                didObserveToolCall: active.didObserveToolCall
-            ),
-            samples: metrics.samples
-        )
+        next.firstTokenAt = next.firstTokenAt ?? receivedAt
+        next.streamedOutputUTF8Bytes += chunkUTF8Bytes
 
-    case .toolCall, .toolCallUpdate, .plan:
-        let isToolCall: Bool
+    case .toolCall(let tool), .toolCallUpdate(let tool):
         if case .toolCall = update {
-            isToolCall = true
-        } else {
-            isToolCall = false
+            next.firstTokenAt = next.firstTokenAt ?? receivedAt
+            next.didObserveToolCall = true
         }
-        let firstTokenAt = isToolCall ? (active.firstTokenAt ?? receivedAt) : active.firstTokenAt
-        let didObserveToolCall = active.didObserveToolCall || isToolCall
-        guard firstTokenAt != active.firstTokenAt
-            || active.lastStreamingChunkAt != nil
-            || didObserveToolCall != active.didObserveToolCall else {
-            return metrics
+        next.lastStreamingChunkAt = nil
+
+        if tool.status.isActive {
+            if next.activeToolCallIDs.isEmpty {
+                next.toolExecutionStartedAt = receivedAt
+            }
+            next.activeToolCallIDs.insert(tool.toolCallId)
+        } else if next.activeToolCallIDs.remove(tool.toolCallId) != nil, next.activeToolCallIDs.isEmpty {
+            if let startedAt = next.toolExecutionStartedAt {
+                next.toolExecutionDuration += max(0, receivedAt.timeIntervalSince(startedAt))
+            }
+            next.toolExecutionStartedAt = nil
         }
-        return SessionResponseMetrics(
-            activePrompt: ActivePromptMetrics(
-                sentAt: active.sentAt,
-                firstTokenAt: firstTokenAt,
-                lastStreamingChunkAt: nil,
-                activeStreamingDuration: active.activeStreamingDuration,
-                streamedOutputUTF8Bytes: active.streamedOutputUTF8Bytes,
-                activeStreamedOutputUTF8Bytes: active.activeStreamedOutputUTF8Bytes,
-                didObserveToolCall: didObserveToolCall
-            ),
-            samples: metrics.samples
-        )
+
+    case .plan:
+        next.lastStreamingChunkAt = nil
 
     default:
         return metrics
     }
+
+    guard next != active else {
+        return metrics
+    }
+    return SessionResponseMetrics(activePrompt: next, samples: metrics.samples)
 }
 
 nonisolated func estimateTokenCount(utf8ByteCount: Int) -> Int? {
@@ -767,8 +762,11 @@ nonisolated func finishPromptMetrics(
         }
         return nil
     }
-    let rawFallbackDuration = completedAt.timeIntervalSince(active.firstTokenAt ?? active.sentAt)
-    let fallbackDuration: TimeInterval? = rawFallbackDuration > 0 ? rawFallbackDuration : nil
+    let rawDuration = completedAt.timeIntervalSince(active.firstTokenAt ?? active.sentAt)
+    let fallbackDuration: TimeInterval? = rawDuration > 0 ? rawDuration : nil
+    let openToolDuration = active.toolExecutionStartedAt.map { max(0, completedAt.timeIntervalSince($0)) } ?? 0
+    let netGenerationDuration = rawDuration - (active.toolExecutionDuration + openToolDuration)
+    let exactGenerationDuration: TimeInterval? = netGenerationDuration > 0 ? netGenerationDuration : nil
 
     let activeDuration = active.estimatedGenerationDuration
     let outputTokens: Int?
@@ -776,7 +774,7 @@ nonisolated func finishPromptMetrics(
 
     if let exactOutputTokens {
         outputTokens = exactOutputTokens
-        generationDuration = activeDuration ?? fallbackDuration
+        generationDuration = exactGenerationDuration
     } else if let activeDuration {
         outputTokens = active.estimatedActiveOutputTokens
         generationDuration = activeDuration

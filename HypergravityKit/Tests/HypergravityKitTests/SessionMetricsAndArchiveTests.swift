@@ -68,8 +68,8 @@ struct SessionMetricsAndArchiveTests {
         #expect(state.responseMetrics.isTokensPerSecondEstimated == true)
 
         // ターン完了: 実測 usage が来たら確定値に切り替わる
-        // アクティブ生成区間 (2.5 - 1.5 = 1.0s) を分母にし、完了までの待ち時間 (5.5 - 2.5 = 3.0s) は含めない
-        // outputTokens = 400 / 1.0s = 400 tok/s
+        // ツール実行がないため総生成時間 (5.5 - 1.5 = 4.0s) を分母にする
+        // outputTokens = 400 / 4.0s = 100 tok/s
         state = finishPromptMetrics(
             in: state,
             completedAt: t0.addingTimeInterval(5.5),
@@ -77,10 +77,10 @@ struct SessionMetricsAndArchiveTests {
         )
         #expect(state.responseMetrics.responseCount == 1)
         #expect(state.responseMetrics.averageTimeToFirstToken == 1.5)
-        #expect(state.responseMetrics.averageTokensPerSecond == 400.0)
+        #expect(state.responseMetrics.averageTokensPerSecond == 100.0)
         #expect(state.responseMetrics.isTokensPerSecondEstimated == false)
 
-        // 2ターン目: toolCall が最初のトークンになるケース（ストリーミング区間がないため completedAt - firstTokenAt にフォールバック）
+        // 2ターン目: toolCall が最初のトークンになるケース（ツール実行区間 0.5s を除外する）
         let t1 = t0.addingTimeInterval(10.0)
         state = beginPromptMetrics(in: state, sentAt: t1)
         let tool = ToolCallState(
@@ -96,18 +96,31 @@ struct SessionMetricsAndArchiveTests {
         #expect(state.responseMetrics.averageTimeToFirstToken == 1.0)
         #expect(state.responseMetrics.latestTimeToFirstToken == 0.5)
 
-        // ターン完了: generationDuration = 2.5 - 0.5 = 2.0s, outputTokens = 100 -> 50 tok/s
-        // セッション全体の加重平均 TPS = (400 + 100) / (1.0 + 2.0) = 500 / 3.0
+        state = applySessionUpdate(
+            .toolCallUpdate(ToolCallState(
+                toolCallId: "tool-1",
+                name: "read_file",
+                title: "Read",
+                kind: "read",
+                status: .completed,
+                outputText: "ok"
+            )),
+            to: state,
+            receivedAt: t1.addingTimeInterval(1.0)
+        )
+
+        // ターン完了: generationDuration = (3.0 - 0.5) - 0.5 = 2.0s, outputTokens = 100 -> 50 tok/s
+        // セッション全体の加重平均 TPS = (400 + 100) / (4.0 + 2.0) = 500 / 6.0
         state = finishPromptMetrics(
             in: state,
-            completedAt: t1.addingTimeInterval(2.5),
+            completedAt: t1.addingTimeInterval(3.0),
             usage: ACPPromptUsage(inputTokens: 1500, outputTokens: 100, totalTokens: 1600)
         )
         #expect(state.responseMetrics.responseCount == 2)
         #expect(state.responseMetrics.averageTimeToFirstToken == 1.0)
         #expect(state.responseMetrics.latestTokensPerSecond == 50.0)
         if let avgTPS = state.responseMetrics.averageTokensPerSecond {
-            #expect(abs(avgTPS - (500.0 / 3.0)) < 0.001)
+            #expect(abs(avgTPS - (500.0 / 6.0)) < 0.001)
         } else {
             Issue.record("Expected averageTokensPerSecond")
         }
@@ -242,6 +255,83 @@ struct SessionMetricsAndArchiveTests {
         state = finishPromptMetrics(in: state, completedAt: t0.addingTimeInterval(21.2), usage: nil)
         #expect(state.responseMetrics.averageTimeToFirstToken == 1.0)
         #expect(state.responseMetrics.averageTokensPerSecond == nil)
+    }
+
+    @Test func responseMetricsWithExactUsageExcludesOverlappingToolExecutionWithoutInflatingTPS() {
+        var state = SessionState(sessionId: "s-exact-tools", cwd: "/repo")
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        state = beginPromptMetrics(in: state, sentAt: t0)
+        // 思考 1 チャンクのみ到着 (firstTokenAt = +3.0s)
+        state = applySessionUpdate(.agentThoughtChunk("Thinking summary"), to: state, receivedAt: t0.addingTimeInterval(3.0))
+
+        // 並列ツール 2 つが重なって実行される: tool-a (+3.5s .. +13.5s), tool-b (+5.5s .. +18.5s) -> 和集合は 15.0s
+        state = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "tool-a",
+                name: "run_command",
+                title: "A",
+                kind: "execute",
+                status: .inProgress,
+                outputText: nil
+            )),
+            to: state,
+            receivedAt: t0.addingTimeInterval(3.5)
+        )
+        state = applySessionUpdate(
+            .toolCall(ToolCallState(
+                toolCallId: "tool-b",
+                name: "run_command",
+                title: "B",
+                kind: "execute",
+                status: .pending,
+                outputText: nil
+            )),
+            to: state,
+            receivedAt: t0.addingTimeInterval(5.5)
+        )
+        state = applySessionUpdate(
+            .toolCallUpdate(ToolCallState(
+                toolCallId: "tool-a",
+                name: "run_command",
+                title: "A",
+                kind: "execute",
+                status: .completed,
+                outputText: "ok"
+            )),
+            to: state,
+            receivedAt: t0.addingTimeInterval(13.5)
+        )
+        state = applySessionUpdate(
+            .toolCallUpdate(ToolCallState(
+                toolCallId: "tool-b",
+                name: "run_command",
+                title: "B",
+                kind: "execute",
+                status: .completed,
+                outputText: "ok"
+            )),
+            to: state,
+            receivedAt: t0.addingTimeInterval(18.5)
+        )
+
+        // 最終返答はごく短い 2 チャンク (間隔 0.05s)
+        state = applySessionUpdate(.agentMessageChunk("Done"), to: state, receivedAt: t0.addingTimeInterval(20.9))
+        state = applySessionUpdate(.agentMessageChunk("."), to: state, receivedAt: t0.addingTimeInterval(20.95))
+
+        // 完了: rawDuration = 21.0 - 3.0 = 18.0s, ツール実行和集合 = 15.0s -> net = 3.0s
+        // outputTokens = 300 / 3.0s = 100.0 tok/s (0.05s で割って 6000 tok/s に暴走しない)
+        state = finishPromptMetrics(
+            in: state,
+            completedAt: t0.addingTimeInterval(21.0),
+            usage: ACPPromptUsage(inputTokens: 1000, outputTokens: 300, thoughtTokens: 150, totalTokens: 1300)
+        )
+        #expect(state.responseMetrics.isTokensPerSecondEstimated == false)
+        if let tps = state.responseMetrics.averageTokensPerSecond {
+            #expect(abs(tps - 100.0) < 0.001)
+        } else {
+            Issue.record("Expected averageTokensPerSecond")
+        }
     }
 
     @Test func windowNavigationTitleReflectsActiveSessionAndState() {
