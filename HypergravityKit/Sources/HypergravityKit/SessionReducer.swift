@@ -1455,32 +1455,18 @@ nonisolated func canSendPrompt(
     return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty
 }
 
-nonisolated struct ConfigOptionUpdate: Equatable, Sendable {
-    let configId: String
-    let value: String
-}
-
-nonisolated func orderedConfigOptionUpdates(
-    from desired: [ACPConfigOption]
-) -> [ConfigOptionUpdate] {
-    let modelOptions = desired.filter { $0.category == "model" || $0.id == "model" }
-    let otherOptions = desired.filter { $0.category != "model" && $0.id != "model" }
-    return (modelOptions + otherOptions).map {
-        ConfigOptionUpdate(configId: $0.id, value: $0.currentValue)
+/// モデル変更で選択肢が変わるため、毎回 ACP の最新の応答から次の差分を選ぶ。
+nonisolated func nextConfigUpdate(
+    desired: [String: String],
+    current: [ACPConfigOption]
+) -> (configId: String, value: String)? {
+    let changes = current.filter { option in
+        guard let value = desired[option.id], value != option.currentValue else { return false }
+        return isValidConfigChoice(value, for: option)
     }
-}
-
-nonisolated func shouldApplyConfigOptionUpdate(
-    _ update: ConfigOptionUpdate,
-    to current: [ACPConfigOption]
-) -> Bool {
-    guard let option = current.first(where: { $0.id == update.configId }) else {
-        return false
-    }
-    if option.currentValue == update.value {
-        return false
-    }
-    return isValidConfigChoice(update.value, for: option)
+    guard let option = configOption(matchingCategory: "model", in: changes) ?? changes.first,
+          let value = desired[option.id] else { return nil }
+    return (option.id, value)
 }
 
 // MARK: - Timeline Grouping & Tool Call Summary

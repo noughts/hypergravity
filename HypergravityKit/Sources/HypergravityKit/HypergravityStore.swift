@@ -922,7 +922,7 @@ final class HypergravityStore {
                 )
                 : initialDesiredConfigOptions
             let configOptions = await applyConfigOptions(
-                desiredConfigOptions,
+                configValues(of: desiredConfigOptions),
                 to: created.configOptions,
                 sessionId: created.sessionId,
                 client: client
@@ -1072,7 +1072,7 @@ final class HypergravityStore {
         // Workaround: agy が session/load で設定値を復元しないため、保存済みの値を送り直す
         // https://github.com/google-antigravity/antigravity-cli/issues/1460
         let configOptions = await applyConfigOptions(
-            applyConfigOverrides(loaded.configOptions, overrides: savedSessionConfigValues(for: sessionId)),
+            savedSessionConfigValues(for: sessionId),
             to: loaded.configOptions,
             sessionId: loaded.sessionId,
             client: client
@@ -1772,16 +1772,15 @@ final class HypergravityStore {
 
     /// desired の値と異なるものだけ session/set_config_option で送り、Agent が返した最終的な設定を返す
     private func applyConfigOptions(
-        _ desired: [ACPConfigOption],
+        _ desired: [String: String],
         to current: [ACPConfigOption],
         sessionId: String,
         client: ACPProcessClient
     ) async -> [ACPConfigOption] {
         var configOptions = current
-        for update in orderedConfigOptionUpdates(from: desired) {
-            guard shouldApplyConfigOptionUpdate(update, to: configOptions) else {
-                continue
-            }
+        var remaining = desired
+        while let update = nextConfigUpdate(desired: remaining, current: configOptions) {
+            remaining.removeValue(forKey: update.configId)
             if let updated = try? await client.setConfigOption(
                 sessionId: sessionId,
                 configId: update.configId,
