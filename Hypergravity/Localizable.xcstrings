@@ -1220,23 +1220,6 @@
         }
       }
     },
-    "Clear search" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Clear search"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "検索をクリア"
-          }
-        }
-      }
-    },
     "Close" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3982,23 +3965,6 @@
         }
       }
     },
-    "Needs you %lld" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Needs you %lld"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要対応 %lld"
-          }
-        }
-      }
-    },
     "New" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4131,23 +4097,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "次のセッション"
-          }
-        }
-      }
-    },
-    "Next session needing attention" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Next session needing attention"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "次の要対応セッションへ"
           }
         }
       }
@@ -4329,23 +4278,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このタスクのログファイルはありません。"
-          }
-        }
-      }
-    },
-    "No matching sessions" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No matching sessions"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "該当するセッションはありません"
           }
         }
       }
@@ -5813,23 +5745,6 @@
         }
       }
     },
-    "Running sessions %lld" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running %lld"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "実行中 %lld"
-          }
-        }
-      }
-    },
     "Save Changes" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5928,23 +5843,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "会話を検索"
-          }
-        }
-      }
-    },
-    "Search sessions" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search sessions"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セッションを検索"
           }
         }
       }
@@ -6092,23 +5990,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "セッション ID"
-          }
-        }
-      }
-    },
-    "Session filter" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Session filter"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セッションの絞り込み"
           }
         }
       }
