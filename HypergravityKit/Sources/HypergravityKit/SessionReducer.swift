@@ -374,6 +374,29 @@ nonisolated func prunedArchivedSessionIds(
     return archivedIds.intersection(validIds)
 }
 
+/// 推論が完了して応答が返ったセッションを未読としてマークすべきか判定する。
+/// 現在そのセッションを表示中の場合や、キャンセル・エラー終了時は未読にしない。
+nonisolated func shouldMarkSessionUnread(
+    sessionId: String,
+    displayedSessionId: String?,
+    didCompleteResponse: Bool
+) -> Bool {
+    didCompleteResponse && displayedSessionId != sessionId
+}
+
+/// 現在のセッション一覧に存在しない、またはアーカイブ済みの未読 ID を取り除く。
+nonisolated func prunedUnreadSessionIds(
+    _ unreadIds: Set<String>,
+    validSessions: [ACPSessionSummary],
+    archivedIds: Set<String>
+) -> Set<String> {
+    guard !unreadIds.isEmpty else { return unreadIds }
+    return unreadIds.filter { sessionId in
+        !archivedIds.contains(sessionId)
+            && validSessions.contains { $0.sessionId == sessionId }
+    }
+}
+
 /// セッションに紐づく PR（現在ブランチ + ロード済みタイムライン上の PR）が 1 件以上あり、
 /// そのすべてがマージ済みかどうかを判定する。
 nonisolated func isSessionAllPullRequestsMerged(

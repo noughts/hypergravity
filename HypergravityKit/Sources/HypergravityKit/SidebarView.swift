@@ -10,13 +10,15 @@ nonisolated enum SidebarSessionIndicator: Equatable, Sendable {
     case permissionRequired
     case inputRequired
     case running
+    case unread
     case checksInProgress
     case waitingForBackgroundTasks
 }
 
 nonisolated func sidebarSessionIndicator(
     loadedState: SessionState?,
-    pullRequest: GitHubPullRequest?
+    pullRequest: GitHubPullRequest?,
+    isUnread: Bool = false
 ) -> SidebarSessionIndicator? {
     if let loadedState {
         if !loadedState.pendingPermissions.isEmpty {
@@ -28,6 +30,9 @@ nonisolated func sidebarSessionIndicator(
         if loadedState.isActivelyRunning {
             return .running
         }
+    }
+    if isUnread {
+        return .unread
     }
     if pullRequest?.hasPendingChecks == true {
         return .checksInProgress
@@ -73,13 +78,11 @@ struct SidebarView: View {
                 case .utility(let page):
                     selectedUtilityPage = page
                 case .session(let selectedId):
+                    if let summary = store.sessions.first(where: { $0.sessionId == selectedId }),
+                       store.activeSessionId != selectedId {
+                        store.beginSelectingSession(summary)
+                    }
                     selectedUtilityPage = nil
-                    guard let summary = store.sessions.first(where: { $0.sessionId == selectedId }) else {
-                        return
-                    }
-                    if store.activeSessionId != selectedId {
-                        Task { await store.selectSession(summary) }
-                    }
                 }
             }
         )
@@ -154,11 +157,11 @@ struct SidebarView: View {
         ) else {
             return
         }
+        if store.activeSessionId != target.sessionId {
+            store.beginSelectingSession(target)
+        }
         selectedUtilityPage = nil
         multiSelection = []
-        if store.activeSessionId != target.sessionId {
-            Task { await store.selectSession(target) }
-        }
     }
 
     var body: some View {
@@ -431,7 +434,11 @@ struct SidebarView: View {
                 }
             }
             Spacer(minLength: 4)
-            switch sidebarSessionIndicator(loadedState: loadedState, pullRequest: pullRequest) {
+            switch sidebarSessionIndicator(
+                loadedState: loadedState,
+                pullRequest: pullRequest,
+                isUnread: store.unreadSessionIds.contains(session.sessionId)
+            ) {
             case .permissionRequired:
                 Image(systemName: "hand.raised.fill")
                     .font(.body)
@@ -446,6 +453,12 @@ struct SidebarView: View {
                 ProgressView()
                     .controlSize(.mini)
                     .help("Running")
+            case .unread:
+                Circle()
+                    .fill(.blue)
+                    .frame(width: 8, height: 8)
+                    .accessibilityLabel(Text("Unread response"))
+                    .help("Unread response")
             case .checksInProgress:
                 Image(systemName: "circle.dotted")
                     .font(.body)

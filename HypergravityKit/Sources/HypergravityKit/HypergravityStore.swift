@@ -63,7 +63,22 @@ final class HypergravityStore {
     var connectionState: ConnectionState = .connecting
     var sessions: [ACPSessionSummary] = []
     var loadedSessions: [String: SessionState] = [:]
-    var activeSessionId: String?
+    var activeSessionId: String? {
+        didSet {
+            if !isSessionDetailObscured, let activeSessionId {
+                markSessionRead(activeSessionId)
+            }
+        }
+    }
+    var unreadSessionIds: Set<String> = []
+    /// ユーティリティ画面や複数選択などでセッション詳細が隠れているときは true。
+    var isSessionDetailObscured: Bool = false {
+        didSet {
+            if !isSessionDetailObscured, let activeSessionId {
+                markSessionRead(activeSessionId)
+            }
+        }
+    }
     var loadingSessionIds: Set<String> = []
     var selectedWorkspacePath: String
     var favoriteWorkspaces: [String] {
@@ -247,6 +262,25 @@ final class HypergravityStore {
 
     var activeSession: SessionState? {
         activeSessionId.flatMap { loadedSessions[$0] }
+    }
+
+    var displayedSessionId: String? {
+        isSessionDetailObscured ? nil : activeSessionId
+    }
+
+    func markSessionRead(_ sessionId: String) {
+        guard unreadSessionIds.contains(sessionId) else { return }
+        unreadSessionIds.remove(sessionId)
+    }
+
+    func recordPromptCompletion(for sessionId: String, didCompleteResponse: Bool) {
+        if shouldMarkSessionUnread(
+            sessionId: sessionId,
+            displayedSessionId: displayedSessionId,
+            didCompleteResponse: didCompleteResponse
+        ) {
+            unreadSessionIds.insert(sessionId)
+        }
     }
 
     var activeComposerDraftKey: ComposerDraftKey {
@@ -721,6 +755,9 @@ final class HypergravityStore {
         cachedPullRequestRefsBySessionId.removeAll()
         clearAllLoadingSessions()
         activeSessionId = nil
+        if !unreadSessionIds.isEmpty {
+            unreadSessionIds.removeAll()
+        }
         transientErrorMessage = nil
         isCreatingSession = false
         minConfigEventSequence.removeAll()
@@ -763,6 +800,14 @@ final class HypergravityStore {
                 self.sessions = reconciled.sessions
                 self.pendingSessionListIds = reconciled.remainingPendingIds
                 self.archivedSessionIds = prunedArchivedSessionIds(self.archivedSessionIds, validSessions: reconciled.sessions)
+                let prunedUnread = prunedUnreadSessionIds(
+                    self.unreadSessionIds,
+                    validSessions: reconciled.sessions,
+                    archivedIds: self.archivedSessionIds
+                )
+                if self.unreadSessionIds != prunedUnread {
+                    self.unreadSessionIds = prunedUnread
+                }
                 let prunedPullRequests = prunedPullRequestsByCwd(
                     self.pullRequestsByCwd,
                     validSessions: reconciled.sessions,
@@ -1079,6 +1124,14 @@ final class HypergravityStore {
         }
     }
 
+    /// 同期的に選択中セッションを切り替えたうえで、必要であればバックグラウンドで `session/load` を開始する。
+    func beginSelectingSession(_ summary: ACPSessionSummary) {
+        transientErrorMessage = nil
+        guard client != nil else { return }
+        activeSessionId = summary.sessionId
+        Task { _ = await ensureSessionLoaded(summary) }
+    }
+
     func selectSession(_ summary: ACPSessionSummary) async {
         transientErrorMessage = nil
         guard client != nil else { return }
@@ -1218,6 +1271,10 @@ final class HypergravityStore {
             if activeSessionId == summarySessionId {
                 activeSessionId = resolvedSessionId
             }
+            if unreadSessionIds.remove(summarySessionId) != nil,
+               displayedSessionId != resolvedSessionId {
+                unreadSessionIds.insert(resolvedSessionId)
+            }
             if let migratedDraft = composerDrafts.removeValue(forKey: .session(summarySessionId)),
                composerDrafts[.session(resolvedSessionId)] == nil {
                 composerDrafts[.session(resolvedSessionId)] = migratedDraft
@@ -1322,6 +1379,7 @@ final class HypergravityStore {
 
     func archiveSession(sessionId: String) async {
         archivedSessionIds.insert(sessionId)
+        markSessionRead(sessionId)
         if supportsCloseSession, let client {
             try? await client.closeSession(sessionId: sessionId)
         }
@@ -1387,6 +1445,7 @@ final class HypergravityStore {
         for sessionId in sessionIds {
             deletedSessionIds.insert(sessionId)
             archivedSessionIds.remove(sessionId)
+            markSessionRead(sessionId)
             activePromptTasks.removeValue(forKey: sessionId)?.cancel()
             activePromptTokens.removeValue(forKey: sessionId)
             networkRecoveryTasks.removeValue(forKey: sessionId)?.cancel()
@@ -1519,6 +1578,7 @@ final class HypergravityStore {
 
         let token = UUID()
         activePromptTokens[sessionId] = token
+        markSessionRead(sessionId)
 
         let sentAt = Date()
         let userItem = TimelineItem.userMessage(
@@ -1540,7 +1600,7 @@ final class HypergravityStore {
         let promptTask = Task { [weak self] in
             guard let self else { return }
 
-            var shouldDequeueNext = false
+            var didCompleteResponse = false
             do {
                 let response = try await client.sendPrompt(
                     sessionId: sessionId,
@@ -1556,7 +1616,7 @@ final class HypergravityStore {
                         usage: response.usage
                     )
                 }
-                shouldDequeueNext = response.stopReason != "cancelled"
+                didCompleteResponse = response.stopReason != "cancelled"
             } catch {
                 guard self.activePromptTokens[sessionId] == token else { return }
                 flushPendingEvents()
@@ -1578,10 +1638,12 @@ final class HypergravityStore {
                 )
             }
 
-            if shouldDequeueNext, let next = self.dequeueNextPrompt(for: sessionId) {
+            if didCompleteResponse, let next = self.dequeueNextPrompt(for: sessionId) {
                 self.dispatchPrompt(sessionId: sessionId, text: next.text, images: next.images)
                 return
             }
+
+            self.recordPromptCompletion(for: sessionId, didCompleteResponse: didCompleteResponse)
 
             await self.refreshSessions()
             if let finishedSession = self.loadedSessions[sessionId] {
