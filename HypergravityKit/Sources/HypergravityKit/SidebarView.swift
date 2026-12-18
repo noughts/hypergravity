@@ -38,6 +38,50 @@ nonisolated func sidebarSessionIndicator(
     return nil
 }
 
+nonisolated enum SessionFilter: Hashable {
+    case all, needsYou, running
+}
+
+nonisolated func sessionFilter(for state: SessionState?) -> SessionFilter? {
+    switch sidebarSessionIndicator(loadedState: state, pullRequest: nil) {
+    case .permissionRequired, .inputRequired: .needsYou
+    case .running: .running
+    default: nil
+    }
+}
+
+nonisolated struct SidebarMatches {
+    let groups: [SessionProjectGroup]
+    let waiting: [ACPSessionSummary]
+    let runningCount: Int
+
+    init(groups: [SessionProjectGroup], query: String, filter: SessionFilter, loaded: [String: SessionState]) {
+        var waiting: [ACPSessionSummary] = []
+        var runningCount = 0
+        self.groups = groups.compactMap { group in
+            let matchesProject = query.isEmpty || group.displayName.localizedStandardContains(query)
+            var matches: [ACPSessionSummary] = []
+            for session in group.sessions {
+                guard matchesProject || session.displayTitle.localizedStandardContains(query)
+                    || session.cwd.localizedStandardContains(query) else { continue }
+                let status = sessionFilter(for: loaded[session.sessionId])
+                if status == .needsYou { waiting.append(session) }
+                if status == .running { runningCount += 1 }
+                if filter == .all || status == filter { matches.append(session) }
+            }
+            guard !matches.isEmpty else { return nil }
+            return SessionProjectGroup(id: group.id, displayName: group.displayName,
+                                       workspacePath: group.workspacePath, sessions: matches)
+        }
+        self.waiting = waiting
+        self.runningCount = runningCount
+    }
+
+    func nextWaiting(after id: String?) -> ACPSessionSummary? {
+        adjacentSession(in: waiting, currentSessionId: id, direction: .next) ?? waiting.first
+    }
+}
+
 struct SidebarView: View {
     @Bindable var store: HypergravityStore
     @Binding var selectedUtilityPage: SidebarUtilityPage?
@@ -47,6 +91,66 @@ struct SidebarView: View {
     @State private var sessionsPendingDeletion: [ACPSessionSummary]?
     @State private var isArchivedExpanded = false
     @State private var collapsedProjectGroupIds: Set<String> = []
+    @State private var search = ""
+    @State private var filter = SessionFilter.all
+
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var filtering: Bool { !query.isEmpty || filter != .all }
+
+    private var matches: SidebarMatches {
+        SidebarMatches(groups: store.groupedActiveSessions, query: query, filter: filter, loaded: store.loadedSessions)
+    }
+
+    private var archives: [ACPSessionSummary] {
+        guard filter == .all else { return [] }
+        return store.archivedSessions.filter {
+            query.isEmpty || $0.displayTitle.localizedStandardContains(query) || $0.cwd.localizedStandardContains(query)
+        }
+    }
+
+    private func sessionControls(_ matches: SidebarMatches) -> some View {
+        VStack(spacing: 6) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search sessions", text: $search)
+                    .textFieldStyle(.plain)
+                if !search.isEmpty {
+                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(6)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+            HStack(spacing: 4) {
+                Picker("Session filter", selection: $filter) {
+                    Text("All").tag(SessionFilter.all)
+                    Text("Needs you \(matches.waiting.count)").tag(SessionFilter.needsYou)
+                    Text("Running sessions \(matches.runningCount)").tag(SessionFilter.running)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                Button {
+                    let current = selectedUtilityPage == nil ? store.activeSessionId : nil
+                    if let target = matches.nextWaiting(after: current) {
+                        if filter == .running { filter = .needsYou }
+                        if !filtering, let group = matches.groups.first(where: { $0.sessions.contains(target) }) {
+                            collapsedProjectGroupIds.remove(group.id)
+                        }
+                        sidebarSelection.wrappedValue = [.session(target.sessionId)]
+                    }
+                } label: { Image(systemName: "arrow.right.circle") }
+                .buttonStyle(.plain)
+                .keyboardShortcut("j", modifiers: [.command, .shift])
+                .help("Next session needing attention")
+                .accessibilityLabel("Next session needing attention")
+                .disabled(matches.waiting.isEmpty)
+            }
+        }
+        .onChange(of: search) { multiSelection = [] }
+        .onChange(of: filter) { multiSelection = [] }
+    }
 
     private var sidebarSelection: Binding<Set<SidebarSelection>> {
         Binding(
@@ -85,8 +189,17 @@ struct SidebarView: View {
         )
     }
 
+    private var visibleSessions: [ACPSessionSummary] {
+        visibleSidebarSessions(
+            groupedActiveSessions: matches.groups,
+            collapsedProjectGroupIds: filtering ? [] : collapsedProjectGroupIds,
+            archivedSessions: archives,
+            isArchivedExpanded: isArchivedExpanded || !query.isEmpty
+        )
+    }
+
     private func sessions(in selection: Set<SidebarSelection>) -> [ACPSessionSummary] {
-        store.sessions.filter { selection.contains(.session($0.sessionId)) }
+        visibleSessions.filter { selection.contains(.session($0.sessionId)) }
     }
 
     private func forkSession(_ summary: ACPSessionSummary) {
@@ -140,12 +253,6 @@ struct SidebarView: View {
            textView.hasMarkedText() {
             return
         }
-        let visibleSessions = visibleSidebarSessions(
-            groupedActiveSessions: store.groupedActiveSessions,
-            collapsedProjectGroupIds: collapsedProjectGroupIds,
-            archivedSessions: isArchivedExpanded ? store.archivedSessions : [],
-            isArchivedExpanded: isArchivedExpanded
-        )
         let currentSessionId = selectedUtilityPage == nil ? store.activeSessionId : nil
         guard let target = adjacentSession(
             in: visibleSessions,
@@ -162,6 +269,8 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        let matches = self.matches
+        let archives = self.archives
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
@@ -179,6 +288,7 @@ struct SidebarView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(!store.isConnected)
+                sessionControls(matches)
             }
             .padding(12)
 
@@ -200,8 +310,11 @@ struct SidebarView: View {
 
                     sessionsSectionHeader
 
-                    ForEach(store.groupedActiveSessions) { group in
-                        Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
+                    if filtering && matches.groups.isEmpty && archives.isEmpty {
+                        Text("No matching sessions").foregroundStyle(.secondary)
+                    }
+                    ForEach(matches.groups) { group in
+                        Section(isExpanded: filtering ? .constant(true) : projectGroupExpansionBinding(for: group.id)) {
                             ForEach(group.sessions) { session in
                                 sessionRow(session, showWorkspaceName: false)
                             }
@@ -225,19 +338,19 @@ struct SidebarView: View {
                         }
                     }
 
-                    if !store.archivedSessions.isEmpty {
+                    if !archives.isEmpty {
                         Section {
                             Button {
                                 isArchivedExpanded.toggle()
                             } label: {
                                 HStack(spacing: 6) {
-                                    Image(systemName: isArchivedExpanded ? "chevron.down" : "chevron.right")
+                                    Image(systemName: isArchivedExpanded || !query.isEmpty ? "chevron.down" : "chevron.right")
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
                                     sidebarLabel("Archived", systemImage: "archivebox")
                                         .foregroundStyle(.secondary)
                                     Spacer()
-                                    Text("\(store.archivedSessions.count)")
+                                    Text("\(archives.count)")
                                         .font(.body)
                                         .foregroundStyle(.secondary)
                                         .monospacedDigit()
@@ -246,9 +359,10 @@ struct SidebarView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .disabled(!query.isEmpty)
 
-                            if isArchivedExpanded {
-                                ForEach(store.archivedSessions) { session in
+                            if isArchivedExpanded || !query.isEmpty {
+                                ForEach(archives) { session in
                                     sessionRow(session)
                                 }
                             }
