@@ -119,6 +119,14 @@ final class HypergravityStore {
             userDefaults.set(sendKeyBehavior.rawValue, forKey: "Hypergravity.sendKeyBehavior")
         }
     }
+    /// アプリ起動中はシステムのアイドルスリープを抑止する（ディスプレイのスリープは許可）
+    var preventSleepWhileRunning: Bool {
+        didSet {
+            guard preventSleepWhileRunning != oldValue else { return }
+            userDefaults.set(preventSleepWhileRunning, forKey: "Hypergravity.preventSleepWhileRunning")
+            updateSleepPreventionActivity()
+        }
+    }
     /// agy を --dangerously-skip-permissions 付きで起動する。起動フラグなので変更時は agy を再起動する
     var skipPermissionPrompts: Bool {
         didSet {
@@ -218,7 +226,10 @@ final class HypergravityStore {
     var isCreatingSession: Bool = false
     let thoughtTranslation = ThoughtTranslationCoordinator()
 
+    static let sleepPreventionReason = "Prevent sleep while Hypergravity is running"
+
     private let userDefaults: UserDefaults
+    @ObservationIgnored private var sleepPreventionActivity: NSObjectProtocol?
     private var client: ACPProcessClient?
     private var eventLoopTask: Task<Void, Never>?
     private var eventFlushTask: Task<Void, Never>?
@@ -382,6 +393,7 @@ final class HypergravityStore {
             .flatMap(ThoughtTranslationStrategy.init(rawValue:)) ?? .highFidelity
         self.sendKeyBehavior = userDefaults.string(forKey: "Hypergravity.sendKeyBehavior")
             .flatMap(SendKeyBehavior.init(rawValue:)) ?? .returnKey
+        self.preventSleepWhileRunning = userDefaults.bool(forKey: "Hypergravity.preventSleepWhileRunning")
         self.skipPermissionPrompts = userDefaults.bool(forKey: "Hypergravity.skipPermissionPrompts")
         let savedDefaultModel = userDefaults.string(forKey: "Hypergravity.defaultModel")
         self.defaultModel = (savedDefaultModel?.isEmpty == false) ? savedDefaultModel : nil
@@ -389,12 +401,15 @@ final class HypergravityStore {
         self.defaultThoughtLevel = (savedDefaultThoughtLevel?.isEmpty == false) ? savedDefaultThoughtLevel : nil
         self.archivedSessionIds = Set(userDefaults.stringArray(forKey: "Hypergravity.archivedSessionIds") ?? [])
 
+        updateSleepPreventionActivity()
+
         self.terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.endSleepPreventionActivity()
                 self?.disconnect()
             }
         }
@@ -731,6 +746,24 @@ final class HypergravityStore {
         } catch {
             connectionState = .failed(error.localizedDescription)
         }
+    }
+
+    private func updateSleepPreventionActivity() {
+        if preventSleepWhileRunning {
+            guard sleepPreventionActivity == nil else { return }
+            sleepPreventionActivity = ProcessInfo.processInfo.beginActivity(
+                options: .idleSystemSleepDisabled,
+                reason: Self.sleepPreventionReason
+            )
+        } else {
+            endSleepPreventionActivity()
+        }
+    }
+
+    private func endSleepPreventionActivity() {
+        guard let activity = sleepPreventionActivity else { return }
+        ProcessInfo.processInfo.endActivity(activity)
+        sleepPreventionActivity = nil
     }
 
     func disconnect() {

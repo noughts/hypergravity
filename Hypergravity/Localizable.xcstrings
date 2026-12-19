@@ -4872,6 +4872,23 @@
         }
       }
     },
+    "Power" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Power"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電源"
+          }
+        }
+      }
+    },
     "Pre-compact Backups Available" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4953,6 +4970,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "⌘Return で送信、Return で改行します"
+          }
+        }
+      }
+    },
+    "Prevent Sleep While Running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prevent Sleep While Running"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起動中はスリープしない"
+          }
+        }
+      }
+    },
+    "Prevents idle system sleep while Hypergravity is running. The display can still sleep." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prevents idle system sleep while Hypergravity is running. The display can still sleep."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hypergravity の起動中はシステムのアイドルスリープを防ぎます。ディスプレイは通常どおりスリープします。"
           }
         }
       }
