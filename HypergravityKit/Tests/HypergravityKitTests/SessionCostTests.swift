@@ -36,6 +36,11 @@ struct SessionCostTests {
         #expect(carbon == argon)
         #expect(carbon?.inputPerMillion == 4.00)
 
+        let hydrogen = geminiModelPricing(for: "gemini-4-hydrogen-medium", at: dec2026)
+        let helium = geminiModelPricing(for: "gemini-helium-high", at: dec2026)
+        #expect(helium == hydrogen)
+        #expect(helium?.inputPerMillion == 1.50)
+
         let flashPromo = geminiModelPricing(for: "gemini/gemini-3.8-flash", at: dec2026)
         #expect(flashPromo?.inputPerMillion == 0.75)
         #expect(flashPromo?.outputPerMillion == 3.75)
@@ -141,8 +146,36 @@ struct SessionCostTests {
             fallbackDate: utcDate(year: 2026, month: 12, day: 10)
         )
         #expect(contribution.stepCount == 2)
+        #expect(contribution.hasPricedSteps == true)
         #expect(contribution.hasUnpricedModels == true)
         #expect(isClose(contribution.costUSD, 0.30))
+    }
+
+    @Test func marksSummaryAsUnpricedOnlyWhenNoStepsMatchPricing() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-cost-unpriced-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let sessionID = "unpriced-only"
+        let transcriptURL = agyTranscriptFileURL(sessionId: sessionID, brainDirectoryURL: tempRoot)
+        try FileManager.default.createDirectory(
+            at: transcriptURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let jsonl = """
+        {"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-19T08:00:00Z","model":"unknown-future-model","input_tokens":50000,"cache_read_tokens":0,"output_tokens":1000}
+        """
+        try jsonl.write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let summary = aggregateSessionCost(
+            sessionId: sessionID,
+            brainDirectoryURL: tempRoot,
+            fallbackDate: utcDate(year: 2026, month: 12, day: 19)
+        )
+        #expect(summary?.hasPricedSteps == false)
+        #expect(summary?.hasUnpricedModels == true)
+        #expect(summary?.totalCost == nil)
     }
 
     // MARK: - Recursive Aggregation Integration Tests
@@ -202,6 +235,7 @@ struct SessionCostTests {
         #expect(summary.map { isClose($0.subagentsCostUSD, 0.23) } == true)
         #expect(summary.map { isClose($0.totalCostUSD, 0.53) } == true)
         #expect(summary?.subagentCount == 2)
+        #expect(summary?.hasPricedSteps == true)
         #expect(summary?.hasUnpricedModels == false)
     }
 

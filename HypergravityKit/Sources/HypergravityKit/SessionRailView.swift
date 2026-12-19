@@ -1248,7 +1248,7 @@ private struct SessionCostSection: View {
                 }
             }
 
-            if let summary, summary.subagentCount > 0 {
+            if let summary, summary.totalCost != nil, summary.subagentCount > 0 {
                 VStack(alignment: .leading, spacing: 6) {
                     costBreakdownRow(
                         systemImage: "person",
@@ -1261,7 +1261,7 @@ private struct SessionCostSection: View {
                         cost: summary.subagentsCost
                     )
                 }
-            } else if displayedTotalCost == nil {
+            } else if summary == nil, fallbackCost == nil {
                 Text("No cost reported yet")
                     .font(.body)
                     .foregroundStyle(.tertiary)
@@ -2827,6 +2827,7 @@ private func backgroundTaskKindBadge(
             mainCostUSD: 0.18,
             subagentsCostUSD: 0.06,
             subagentCount: 2,
+            hasPricedSteps: true,
             hasUnpricedModels: false
         ),
         previewContextBreakdown: SessionContextBreakdown(
@@ -3064,6 +3065,39 @@ private func backgroundTaskKindBadge(
         task: sampleTask,
         previewSnapshot: sampleSnapshot
     )
+}
+
+#Preview("Cost Section States") {
+    VStack(alignment: .leading, spacing: 16) {
+        SessionCostSection(
+            summary: SessionCostSummary(
+                mainCostUSD: 0.18,
+                subagentsCostUSD: 0.06,
+                subagentCount: 2,
+                hasPricedSteps: true,
+                hasUnpricedModels: false
+            ),
+            fallbackCost: nil
+        )
+        Divider()
+        SessionCostSection(
+            summary: SessionCostSummary(
+                mainCostUSD: 0,
+                subagentsCostUSD: 0,
+                subagentCount: 1,
+                hasPricedSteps: false,
+                hasUnpricedModels: true
+            ),
+            fallbackCost: nil
+        )
+        Divider()
+        SessionCostSection(
+            summary: nil,
+            fallbackCost: nil
+        )
+    }
+    .padding(16)
+    .frame(width: 280)
 }
 
 #Preview("Changes Section States") {
