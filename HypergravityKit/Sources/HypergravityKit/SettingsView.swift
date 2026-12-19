@@ -1,14 +1,69 @@
+import Observation
 import SwiftUI
 import Translation
 
 struct SettingsView: View {
     @Bindable var store: HypergravityStore
+    @State private var globalRulesEditor = GlobalRulesEditor()
+
+    var body: some View {
+        TabView {
+            Tab("General", systemImage: "gearshape") {
+                GeneralSettingsTab(store: store)
+            }
+
+            Tab("Agent", systemImage: "sparkles") {
+                AgentSettingsTab(store: store)
+            }
+
+            Tab("Rules", systemImage: "doc.text") {
+                GlobalRulesTab(editor: globalRulesEditor)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 560)
+        .task(id: store.isConnected) {
+            if store.isConnected {
+                await store.loadModelConfigOptionsIfNeeded()
+            }
+        }
+    }
+}
+
+private struct GeneralSettingsTab: View {
+    @Bindable var store: HypergravityStore
 
     var body: some View {
         Form {
-            GlobalRulesSection()
-            BundledSkillsSection()
+            Section {
+                Picker("Send Prompt", selection: $store.sendKeyBehavior) {
+                    Text(verbatim: "Return").tag(SendKeyBehavior.returnKey)
+                    Text(verbatim: "⌘Return").tag(SendKeyBehavior.commandReturn)
+                }
+                .pickerStyle(.radioGroup)
 
+                Text(
+                    store.sendKeyBehavior == .returnKey
+                        ? "Press Return to send, Shift+Return for a new line"
+                        : "Press ⌘Return to send, Return for a new line"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text("Composer")
+            }
+
+            ThoughtTranslationSection(strategy: $store.thoughtTranslationStrategy)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct AgentSettingsTab: View {
+    @Bindable var store: HypergravityStore
+
+    var body: some View {
+        Form {
             Section {
                 Picker("Default Model", selection: $store.defaultModel) {
                     Text("Agent Default").tag(String?.none)
@@ -52,26 +107,6 @@ struct SettingsView: View {
             }
 
             Section {
-                Picker("Send Prompt", selection: $store.sendKeyBehavior) {
-                    Text(verbatim: "Return").tag(SendKeyBehavior.returnKey)
-                    Text(verbatim: "⌘Return").tag(SendKeyBehavior.commandReturn)
-                }
-                .pickerStyle(.radioGroup)
-
-                Text(
-                    store.sendKeyBehavior == .returnKey
-                        ? "Press Return to send, Shift+Return for a new line"
-                        : "Press ⌘Return to send, Return for a new line"
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            } header: {
-                Text("Composer")
-            }
-
-            ThoughtTranslationSection(strategy: $store.thoughtTranslationStrategy)
-
-            Section {
                 Toggle(isOn: $store.skipPermissionPrompts) {
                     Text("Skip Permission Prompts")
                 }
@@ -89,70 +124,48 @@ struct SettingsView: View {
             } header: {
                 Text("Permissions")
             }
+
+            BundledSkillsSection()
         }
-        .formStyle(.grouped)
-        .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: store.isConnected) {
-            if store.isConnected {
-                await store.loadModelConfigOptionsIfNeeded()
-            }
-        }
     }
 }
 
-/// `~/.gemini/GEMINI.md` を直接編集する。Source of Truth はファイルで、ここでは編集中の下書きだけを持つ。
-private struct GlobalRulesSection: View {
-    private static let fileURL = globalRulesFileURL()
-    @State private var savedText = ""
-    @State private var draft = ""
-    @State private var errorMessage: String?
+/// `~/.gemini/GEMINI.md` を直接編集するための下書き状態。
+/// タブ切り替えによる `GlobalRulesTab` の再生成で未保存の下書きが消えないよう `SettingsView` が保持し、
+/// 入力ごとの再描画は `GlobalRulesTab` のみに限定する。
+@Observable
+private final class GlobalRulesEditor {
+    static let fileURL = globalRulesFileURL()
 
-    private var hasChanges: Bool { draft != savedText }
+    var savedText = ""
+    var draft = ""
+    var errorMessage: String?
 
-    var body: some View {
-        Section {
-            Text("Instructions agy follows in every session, saved to \(abbreviateHomePath(Self.fileURL.path))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    var hasChanges: Bool { draft != savedText }
 
-            TextEditor(text: $draft)
-                .font(.system(.body, design: .monospaced))
-                .frame(height: 180)
-
-            HStack {
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-                Spacer()
-                Group {
-                    Button("Discard") { draft = savedText }
-                    Button("Save Changes", action: save)
-                        .keyboardShortcut("s", modifiers: .command)
-                }
-                .disabled(!hasChanges)
-            }
-        } header: {
-            Text("Global Rules")
-        }
-        .onAppear(perform: load)
-    }
-
-    /// 設定ウインドウを開き直すたびに読み直す。ただし未保存の下書きは消さない。
-    private func load() {
+    /// 設定ウインドウやタブを開き直すたびに読み直す。ただし未保存の下書きは消さない。
+    func load() {
         guard !hasChanges else { return }
         do {
-            savedText = try loadGlobalRules(at: Self.fileURL)
-            draft = savedText
-            errorMessage = nil
+            let loaded = try loadGlobalRules(at: Self.fileURL)
+            if savedText != loaded {
+                savedText = loaded
+                draft = loaded
+            }
+            if errorMessage != nil {
+                errorMessage = nil
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func save() {
+    func discard() {
+        draft = savedText
+    }
+
+    func save() {
         do {
             try saveGlobalRules(draft, to: Self.fileURL)
             savedText = draft
@@ -160,6 +173,43 @@ private struct GlobalRulesSection: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+private struct GlobalRulesTab: View {
+    @Bindable var editor: GlobalRulesEditor
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Instructions agy follows in every session, saved to \(abbreviateHomePath(GlobalRulesEditor.fileURL.path))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                TextEditor(text: $editor.draft)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(height: 280)
+
+                HStack {
+                    if let errorMessage = editor.errorMessage {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    Spacer()
+                    Group {
+                        Button("Discard", action: editor.discard)
+                        Button("Save Changes", action: editor.save)
+                            .keyboardShortcut("s", modifiers: .command)
+                    }
+                    .disabled(!editor.hasChanges)
+                }
+            } header: {
+                Text("Global Rules")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear(perform: editor.load)
     }
 }
 
