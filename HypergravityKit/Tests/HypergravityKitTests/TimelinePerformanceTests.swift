@@ -72,6 +72,141 @@ struct TimelinePerformanceRegressionTests {
     }
 
     @MainActor
+    @Test func markdownMeasureSizeDoesNotRevertContainerWidthViaSetFrameSize() throws {
+        let markdown = """
+        **はい、macOS の標準フレームワークだけで実現できます。**
+
+        特にこのアプリは macOS 27 ターゲットなので、macOS 26 から導入された Apple 標準の `PaperKit` の `PaperMarkupViewController` と `MarkupToolbarViewController` を組み合わせるだけで標準のマークアップ UI をアプリ内にそのまま埋め込めます。
+
+        - **標準で使える機能**: 四角形・角丸・楕円・線・矢印・吹き出し・多角形・星、テキストボックスの挿入・編集
+        - **フリーハンド**: マウス／トラックパッドでの描画（ペン・消しゴム等）と選択モードの切替（`indirectPointerTouchMode`）
+        """
+        let blocks = splitMarkdownBlocks(markdown)
+        let representable = MarkdownTextViewRepresentable(
+            content: .markdownBlocks(blocks: blocks, listIndentWidth: 18)
+        )
+        let coordinator = MarkdownTextViewRepresentable.Coordinator(openURL: OpenURLAction { _ in .handled })
+        let textView = representable.makeTextView(coordinator: coordinator)
+        let textContainer = try #require(textView.textContainer)
+
+        let wide = try #require(
+            representable.measureSize(proposal: ProposedViewSize(width: 650, height: nil), in: textView, coordinator: coordinator)
+        )
+        textView.setFrameSize(wide)
+        #expect(abs(textContainer.containerSize.width - 650) < 0.01)
+
+        // proposal = nil の計測後も有限のコンテナ幅が保持されること
+        _ = representable.measureSize(proposal: ProposedViewSize(width: nil, height: nil), in: textView, coordinator: coordinator)
+        #expect(abs(textContainer.containerSize.width - 650) < 0.01)
+
+        // 縮小リサイズ時に再入 setFrameSize で古い幅へ書き戻されず、高さが増加すること
+        let narrow = try #require(
+            representable.measureSize(proposal: ProposedViewSize(width: 320, height: nil), in: textView, coordinator: coordinator)
+        )
+        #expect(abs(textContainer.containerSize.width - 320) < 0.01)
+        #expect(narrow.height > wide.height)
+
+        // 拡大リサイズ時に高さが縮小すること
+        textView.setFrameSize(narrow)
+        let wider = try #require(
+            representable.measureSize(proposal: ProposedViewSize(width: 900, height: nil), in: textView, coordinator: coordinator)
+        )
+        #expect(abs(textContainer.containerSize.width - 900) < 0.01)
+        #expect(wider.height < wide.height)
+
+        // 再び縮小幅へ戻してもキャッシュに古い高さが残っていないこと
+        textView.setFrameSize(wider)
+        let narrowAgain = try #require(
+            representable.measureSize(proposal: ProposedViewSize(width: 320, height: nil), in: textView, coordinator: coordinator)
+        )
+        #expect(narrowAgain == narrow)
+    }
+
+    @MainActor
+    @Test func timelineScrollViewResizesMarkdownAndTableWithoutFrameMismatch() async throws {
+        let markdown = #"""
+        **はい、macOS の標準フレームワークだけで実現できます。**
+
+        特にこのアプリは macOS 27 ターゲット（[Package.swift](file:///tmp/Package.swift#L18)）なので、macOS 26 から導入された **`PaperKit`** を使うのが一番素直です。
+
+        ---
+
+        ### 1. 最有力: `PaperKit`
+
+        `PaperMarkupViewController` と `MarkupToolbarViewController` を組み合わせるだけで埋め込めます。
+
+        - **図形**: 四角形・角丸・楕円・線・矢印・吹き出し
+        - **フリーハンド**: ペン・消しゴムと `indirectPointerTouchMode` の切替
+
+        ### 2. 比較
+
+        | 手段 | 特徴・制約 |
+        |---|---|
+        | **`PaperKit`**（おすすめ） | アプリ内完結で矢印・枠・テキスト・手書きが全部そろい、`PaperMarkup.draw` で書き出せる。 |
+        | **Quick Look（`.quickLookPreview` / `QLPreviewPanel`）** | macOS 版には編集モード指定や保存完了コールバック API が無い。 |
+        | **`PencilKit` 単体** | macOS SDK には `PKCanvasView` が含まれていない。 |
+
+        ---
+
+        ご希望であれば、まずは入力欄に貼った画像から `PaperKit` のマークアップシートを開いて実機で使い勝手を確認してみますか？
+        """#
+        let session = SessionState(
+            sessionId: "resize-repro",
+            cwd: "/tmp",
+            title: "Resize Repro",
+            timeline: [
+                .userMessage(id: "u1", text: "macOS 標準機能で画像マークアップできる？"),
+                .toolCall(ToolCallState(toolCallId: "t0", name: "run_command", title: "Explore", kind: "execute", status: .completed, outputText: nil)),
+                .agentMessage(id: "a1", text: markdown),
+                .userMessage(id: "u2", text: "はい、最小構成の実装をお願いします。"),
+            ],
+            isRunning: true
+        )
+
+        let window = makeOffscreenWindow(width: 760, height: 700)
+        let hostingView = NSHostingView(
+            rootView: TimelineScrollView(
+                session: session,
+                thoughtTranslationStrategy: .highFidelity
+            )
+        )
+        hostingView.frame = NSRect(x: 0, y: 0, width: 760, height: 700)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+
+        for width in [500.0, 900.0, 420.0, 500.0, 760.0] {
+            window.setContentSize(NSSize(width: width, height: 700))
+            hostingView.frame = NSRect(x: 0, y: 0, width: width, height: 700)
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+
+            let textViews = collectTextViews(in: hostingView)
+            #expect(textViews.count >= 7)
+
+            for (index, textView) in textViews.enumerated() {
+                let layoutManager = try #require(textView.layoutManager)
+                let textContainer = try #require(textView.textContainer)
+                #expect(
+                    abs(textContainer.containerSize.width - textView.frame.width) <= 0.5,
+                    "w=\(width) view[\(index)] container.w=\(textContainer.containerSize.width) != frame.w=\(textView.frame.width)"
+                )
+                layoutManager.ensureLayout(for: textContainer)
+                let used = layoutManager.usedRect(for: textContainer)
+                let expectedHeight = ceil(used.height + textView.textContainerInset.height * 2)
+                #expect(
+                    abs(textView.frame.height - expectedHeight) <= 2,
+                    "w=\(width) view[\(index)] frame.h=\(textView.frame.height) != expected=\(expectedHeight)"
+                )
+            }
+        }
+
+        window.contentView = nil
+    }
+
+    @MainActor
     @Test func cachedInlineImageReusesDecodedInstance() throws {
         let pngData = try makeSolidTestPNGData(width: 64, height: 64)
         let image = ACPImageContent(
@@ -418,10 +553,18 @@ private func measureInitialLayout(for session: SessionState) async throws -> Dur
 }
 
 @MainActor
-private func countTextViews(in view: NSView) -> Int {
-    var count = (view is NSTextView) ? 1 : 0
-    for subview in view.subviews {
-        count += countTextViews(in: subview)
+private func collectTextViews(in view: NSView) -> [NSTextView] {
+    var result: [NSTextView] = []
+    if let textView = view as? NSTextView {
+        result.append(textView)
     }
-    return count
+    for subview in view.subviews {
+        result.append(contentsOf: collectTextViews(in: subview))
+    }
+    return result
+}
+
+@MainActor
+private func countTextViews(in view: NSView) -> Int {
+    collectTextViews(in: view).count
 }

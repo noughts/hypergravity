@@ -716,6 +716,10 @@ struct MarkdownTextViewRepresentable: NSViewRepresentable {
               let textContainer = textView.textContainer else {
             return nil
         }
+        let inlineTextView = textView as? InlineCodeNSTextView
+        inlineTextView?.isMeasuringSize = true
+        defer { inlineTextView?.isMeasuringSize = false }
+
         let entry = coordinator.renderedEntry
         let verticalInset = textView.textContainerInset.height * 2
 
@@ -723,12 +727,17 @@ struct MarkdownTextViewRepresentable: NSViewRepresentable {
             if let unconstrained = entry?.unconstrainedSize {
                 return unconstrained
             }
+            let previousContainerSize = textContainer.containerSize
             let measured = measureSize(
                 width: .greatestFiniteMagnitude,
                 layoutManager: layoutManager,
                 textContainer: textContainer,
                 verticalInset: verticalInset
             )
+            if previousContainerSize.width > 0,
+               previousContainerSize.width < .greatestFiniteMagnitude {
+                textContainer.containerSize = previousContainerSize
+            }
             entry?.unconstrainedSize = measured.size
             return measured.size
         }
@@ -866,6 +875,10 @@ struct MarkdownTextViewRepresentable: NSViewRepresentable {
 }
 
 final class InlineCodeNSTextView: NSTextView {
+    /// `measureSize` 実行中は `textContainer.containerSize` の変更に伴う再入 `setFrameSize` で
+    /// 提案幅が古いフレーム幅に書き戻されないようにする。
+    var isMeasuringSize = false
+
     /// SwiftUI の `.quickLookPreview` が表示する `QLPreviewPanel` を `NSTextView` 自身の
     /// Responder Chain 実装（本文中の全リンクを順不同で列挙する既定挙動）に乗っ取られないようにする。
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
@@ -874,11 +887,13 @@ final class InlineCodeNSTextView: NSTextView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        if let textContainer,
-           newSize.width > 0,
-           abs(textContainer.containerSize.width - newSize.width) > 0.01 {
-            textContainer.containerSize = NSSize(width: newSize.width, height: .greatestFiniteMagnitude)
+        guard !isMeasuringSize,
+              let textContainer,
+              newSize.width > 0,
+              abs(textContainer.containerSize.width - newSize.width) > 0.01 else {
+            return
         }
+        textContainer.containerSize = NSSize(width: newSize.width, height: .greatestFiniteMagnitude)
     }
 }
 
