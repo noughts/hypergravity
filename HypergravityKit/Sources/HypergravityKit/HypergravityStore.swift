@@ -1857,6 +1857,13 @@ final class HypergravityStore {
         updateComposerDraft(for: activeComposerDraftKey) { $0.images.removeAll { $0.id == id } }
     }
 
+    func replaceComposerImage(_ updated: ACPImageContent) {
+        updateComposerDraft(for: activeComposerDraftKey) { draft in
+            guard let index = draft.images.firstIndex(where: { $0.id == updated.id }) else { return }
+            draft.images[index] = updated
+        }
+    }
+
     func chooseImages() {
         guard supportsImagePrompt else { return }
         let targetKey = activeComposerDraftKey
