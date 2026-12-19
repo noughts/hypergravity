@@ -34,14 +34,15 @@ nonisolated struct SessionCostSummary: Equatable, Sendable {
     let mainCostUSD: Double
     let subagentsCostUSD: Double
     let subagentCount: Int
+    let hasPricedSteps: Bool
     let hasUnpricedModels: Bool
 
     var totalCostUSD: Double {
         mainCostUSD + subagentsCostUSD
     }
 
-    var totalCost: ACPCost {
-        ACPCost(amount: totalCostUSD, currency: "USD")
+    var totalCost: ACPCost? {
+        hasPricedSteps ? ACPCost(amount: totalCostUSD, currency: "USD") : nil
     }
 
     var mainCost: ACPCost {
@@ -56,6 +57,7 @@ nonisolated struct SessionCostSummary: Equatable, Sendable {
 nonisolated struct TranscriptCostContribution: Equatable, Sendable {
     let costUSD: Double
     let stepCount: Int
+    let hasPricedSteps: Bool
     let hasUnpricedModels: Bool
     let childTranscriptURLs: [URL]
 }
@@ -108,7 +110,7 @@ nonisolated func geminiModelPricing(
             outputPerMillion: 15.00
         )
     }
-    if model.hasPrefix("gemini-4-hydrogen") {
+    if model.hasPrefix("gemini-4-hydrogen") || model.hasPrefix("gemini-helium") {
         return GeminiModelPricing(
             inputPerMillion: 1.50,
             cacheReadPerMillion: 0.075,
@@ -307,6 +309,7 @@ nonisolated func parseTranscriptCostContribution(
     let decoder = JSONDecoder()
     var totalCost = 0.0
     var stepCount = 0
+    var hasPricedSteps = false
     var hasUnpricedModels = false
     var childURLs: [URL] = []
     var seenChildPaths: Set<String> = []
@@ -341,6 +344,7 @@ nonisolated func parseTranscriptCostContribution(
                 at: stepDate
             ) {
                 totalCost += cost
+                hasPricedSteps = true
             } else {
                 hasUnpricedModels = true
             }
@@ -361,6 +365,7 @@ nonisolated func parseTranscriptCostContribution(
     return TranscriptCostContribution(
         costUSD: totalCost,
         stepCount: stepCount,
+        hasPricedSteps: hasPricedSteps,
         hasUnpricedModels: hasUnpricedModels,
         childTranscriptURLs: childURLs
     )
@@ -451,6 +456,7 @@ nonisolated func aggregateSessionCostIfChanged(
     var subagentsCostUSD = 0.0
     var subagentCount = 0
     var totalStepCount = rootContribution.stepCount
+    var hasPricedSteps = rootContribution.hasPricedSteps
     var hasUnpricedModels = rootContribution.hasUnpricedModels
 
     var queueIndex = 0
@@ -473,6 +479,7 @@ nonisolated func aggregateSessionCostIfChanged(
         subagentCount += 1
         subagentsCostUSD += contribution.costUSD
         totalStepCount += contribution.stepCount
+        hasPricedSteps = hasPricedSteps || contribution.hasPricedSteps
         hasUnpricedModels = hasUnpricedModels || contribution.hasUnpricedModels
 
         for grandChildURL in contribution.childTranscriptURLs {
@@ -492,6 +499,7 @@ nonisolated func aggregateSessionCostIfChanged(
         mainCostUSD: rootContribution.costUSD,
         subagentsCostUSD: subagentsCostUSD,
         subagentCount: subagentCount,
+        hasPricedSteps: hasPricedSteps,
         hasUnpricedModels: hasUnpricedModels
     )
     return (summary: summary, stamp: stamp)
