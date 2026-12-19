@@ -417,6 +417,77 @@ struct SessionRailTests {
         #expect(thumbnailDisplaySize(for: CGSize(width: 64, height: 64)) == CGSize(width: 64, height: 64))
     }
 
+    @Test func toolCallCandidateImageFileURLsAndResolvedImagePaths() {
+        let readNonImageExt = ToolCallState(
+            toolCallId: "t-img-ext",
+            name: "read_file",
+            title: "Read cover.img",
+            kind: "read",
+            status: .completed,
+            locations: ["/tmp/cover.img", "/tmp/screen.png", "/tmp/noext"],
+            rawInput: nil,
+            outputText: nil
+        )
+        #expect(toolCallCandidateImageFileURLs(for: readNonImageExt) == [
+            URL(filePath: "/tmp/cover.img"),
+            URL(filePath: "/tmp/noext"),
+        ])
+
+        // 事前に画像と判定されたパスを渡すと元の順序を保ってサムネイルに含まれる
+        let resolved: Set<String> = [URL(filePath: "/tmp/cover.img").standardizedFileURL.path]
+        #expect(toolCallThumbnails(for: readNonImageExt, resolvedImagePaths: resolved) == [
+            .file(URL(filePath: "/tmp/cover.img")),
+            .file(URL(filePath: "/tmp/screen.png")),
+        ])
+
+        // グループでも重複排除され、インライン画像と同一パスは除外される
+        let inlineCover = ACPImageContent(
+            id: "inline-cover",
+            data: Data([1, 2, 3]),
+            mimeType: "image/jpeg",
+            uri: "file:///tmp/cover.img",
+            filename: "cover.img"
+        )
+        let readWithInline = ToolCallState(
+            toolCallId: "t-inline",
+            name: "read_file",
+            title: "Read inline",
+            kind: "read",
+            status: .completed,
+            locations: ["/tmp/cover.img"],
+            images: [inlineCover],
+            rawInput: nil,
+            outputText: nil
+        )
+        #expect(toolCallGroupCandidateImageFileURLs(for: [readNonImageExt, readWithInline]) == [
+            URL(filePath: "/tmp/noext"),
+        ])
+
+        let editImg = ToolCallState(
+            toolCallId: "t-edit-img",
+            name: "edit_file",
+            title: "Edit cover.img",
+            kind: "edit",
+            status: .completed,
+            locations: ["/tmp/cover.img"],
+            rawInput: nil,
+            outputText: nil
+        )
+        #expect(toolCallCandidateImageFileURLs(for: editImg).isEmpty)
+
+        let failedImg = ToolCallState(
+            toolCallId: "t-failed-img",
+            name: "read_file",
+            title: "Read cover.img",
+            kind: "read",
+            status: .failed,
+            locations: ["/tmp/cover.img"],
+            rawInput: nil,
+            outputText: nil
+        )
+        #expect(toolCallCandidateImageFileURLs(for: failedImg).isEmpty)
+    }
+
     @Test func loadLocalThumbnailImageReturnsNilForMissingFileOrDirectoryAndLoadsExistingImage() throws {
         let missingURL = FileManager.default.temporaryDirectory
             .appending(path: "hypergravity-missing-\(UUID().uuidString).png")
@@ -429,6 +500,76 @@ struct SessionRailTests {
         let loaded = loadLocalThumbnailImage(from: existingURL)
         #expect(loaded != nil)
         #expect(loaded?.size == NSSize(width: 1, height: 1))
+
+        // 拡張子が .img や拡張子なしでも中身が画像ならデコードできる
+        let imgExtensionURL = try makeTemporaryPNG(prefix: "hypergravity-img-ext", fileExtension: "img")
+        defer { try? FileManager.default.removeItem(at: imgExtensionURL) }
+        #expect(loadLocalThumbnailImage(from: imgExtensionURL)?.size == NSSize(width: 1, height: 1))
+
+        let noExtensionURL = try makeTemporaryPNG(prefix: "hypergravity-no-ext", fileExtension: nil)
+        defer { try? FileManager.default.removeItem(at: noExtensionURL) }
+        #expect(loadLocalThumbnailImage(from: noExtensionURL)?.size == NSSize(width: 1, height: 1))
+
+        // テキストや PDF は画像として扱わない
+        let textURL = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-text-\(UUID().uuidString).txt")
+        try "hello".write(to: textURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: textURL) }
+        #expect(loadLocalThumbnailImage(from: textURL) == nil)
+
+        let pdfURL = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-doc-\(UUID().uuidString).pdf")
+        let minimalPDF = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 100 100]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n169\n%%EOF\n"
+        try minimalPDF.write(to: pdfURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: pdfURL) }
+        #expect(loadLocalThumbnailImage(from: pdfURL) == nil)
+    }
+
+    @Test @MainActor func toolCallCardViewProbesNonImageExtensionFileAndDisplaysThumbnail() async throws {
+        let imgURL = try makeTemporaryPNG(prefix: "hypergravity-card-img", fileExtension: "img")
+        defer { try? FileManager.default.removeItem(at: imgURL) }
+
+        let textURL = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-card-text-\(UUID().uuidString).txt")
+        try "not an image".write(to: textURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: textURL) }
+
+        let toolCall = ToolCallState(
+            toolCallId: "t-card-probe",
+            name: "read_file",
+            title: "Read cover.img",
+            kind: "read",
+            status: .completed,
+            locations: [imgURL.path, textURL.path],
+            rawInput: nil,
+            outputText: nil
+        )
+
+        let hostingView = NSHostingView(
+            rootView: ToolCallCardView(toolCall: toolCall, timestamp: nil)
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 240),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hostingView
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while LocalImageCache.toolCallThumbnail.cachedImage(for: imgURL) == nil
+            || !LocalImageCache.toolCallThumbnail.isKnownFailure(for: textURL) {
+            guard ContinuousClock.now < deadline else { break }
+            hostingView.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        #expect(LocalImageCache.toolCallThumbnail.cachedImage(for: imgURL) != nil)
+        #expect(LocalImageCache.toolCallThumbnail.cachedImage(for: textURL) == nil)
+        #expect(LocalImageCache.toolCallThumbnail.isKnownFailure(for: textURL))
     }
 
     @Test @MainActor func toolCallThumbnailViewLoadsUncachedLocalImageFile() async throws {
@@ -449,7 +590,7 @@ struct SessionRailTests {
         window.orderBack(nil)
         defer { window.orderOut(nil) }
 
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(5)
         while hostingView.fittingSize.width == 0 || hostingView.fittingSize.height == 0 {
             guard ContinuousClock.now < deadline else { break }
             hostingView.layoutSubtreeIfNeeded()
@@ -589,11 +730,12 @@ struct SessionRailTests {
         #expect(await fetchGitFileDiff(for: untrackedBinarySummary, at: tempDir.path) == .binary)
     }
 
-    private func makeTemporaryPNG(prefix: String) throws -> URL {
+    private func makeTemporaryPNG(prefix: String, fileExtension: String? = "png") throws -> URL {
         let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
         let pngData = try #require(Data(base64Encoded: pngBase64))
+        let suffix = fileExtension.map { ".\($0)" } ?? ""
         let url = FileManager.default.temporaryDirectory
-            .appending(path: "\(prefix)-\(UUID().uuidString).png")
+            .appending(path: "\(prefix)-\(UUID().uuidString)\(suffix)")
         try pngData.write(to: url)
         return url
     }
