@@ -1032,6 +1032,20 @@ nonisolated func normalizeWorkspacePath(_ path: String) -> String {
     return normalized
 }
 
+private nonisolated func isFavoriteWorkspaceOrderedBefore(_ lhs: String, _ rhs: String) -> Bool {
+    let lhsName = URL(fileURLWithPath: lhs).lastPathComponent
+    let rhsName = URL(fileURLWithPath: rhs).lastPathComponent
+    let nameOrder = lhsName.localizedStandardCompare(rhsName)
+    if nameOrder != .orderedSame {
+        return nameOrder == .orderedAscending
+    }
+    let pathOrder = lhs.localizedStandardCompare(rhs)
+    if pathOrder != .orderedSame {
+        return pathOrder == .orderedAscending
+    }
+    return lhs < rhs
+}
+
 nonisolated func normalizedFavoriteWorkspaces(_ paths: [String]) -> [String] {
     var result: [String] = []
     var seen = Set<String>()
@@ -1041,17 +1055,13 @@ nonisolated func normalizedFavoriteWorkspaces(_ paths: [String]) -> [String] {
             result.append(path)
         }
     }
-    return result
+    return result.sorted(by: isFavoriteWorkspaceOrderedBefore)
 }
 
 nonisolated func addFavoriteWorkspace(_ path: String, to favorites: [String]) -> [String] {
     let normalized = normalizeWorkspacePath(path)
     guard !normalized.isEmpty else { return normalizedFavoriteWorkspaces(favorites) }
-    let existing = normalizedFavoriteWorkspaces(favorites)
-    if existing.contains(normalized) {
-        return existing
-    }
-    return existing + [normalized]
+    return normalizedFavoriteWorkspaces(favorites + [normalized])
 }
 
 nonisolated func removeFavoriteWorkspace(_ path: String, from favorites: [String]) -> [String] {
@@ -1066,7 +1076,7 @@ nonisolated func toggleFavoriteWorkspace(_ path: String, in favorites: [String])
     if existing.contains(normalized) {
         return existing.filter { $0 != normalized }
     }
-    return existing + [normalized]
+    return (existing + [normalized]).sorted(by: isFavoriteWorkspaceOrderedBefore)
 }
 
 nonisolated func recentWorkspaceDirectories(

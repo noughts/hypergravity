@@ -40,23 +40,67 @@ struct GitWorktreeTests {
         )
     }
 
-    @Test func favoriteWorkspaceHelpersNormalizeDeduplicateAndToggle() {
+    @Test func favoriteWorkspaceHelpersNormalizeDeduplicateSortAndToggle() {
         #expect(normalizeWorkspacePath(" /Users/me/repo/// ") == "/Users/me/repo")
         #expect(normalizeWorkspacePath("/") == "/")
         #expect(normalizeWorkspacePath("   ") == "")
 
-        let initial = normalizedFavoriteWorkspaces(["/Users/me/a/", " ", "/Users/me/b", "/Users/me/a"])
-        #expect(initial == ["/Users/me/a", "/Users/me/b"])
+        let initial = normalizedFavoriteWorkspaces([
+            "/Users/me/star-players/",
+            " ",
+            "/Users/me/banananana",
+            "/Users/me/hypergravity",
+            "/Users/me/star-players"
+        ])
+        #expect(initial == [
+            "/Users/me/banananana",
+            "/Users/me/hypergravity",
+            "/Users/me/star-players"
+        ])
 
-        #expect(addFavoriteWorkspace("/Users/me/c/", to: initial) == ["/Users/me/a", "/Users/me/b", "/Users/me/c"])
-        #expect(addFavoriteWorkspace("/Users/me/a/", to: initial) == ["/Users/me/a", "/Users/me/b"])
-        #expect(addFavoriteWorkspace("   ", to: initial) == ["/Users/me/a", "/Users/me/b"])
+        // フォルダ名優先でアルファベット順（大文字小文字を区別しない自然順）、同名フォルダはフルパス順で並ぶ
+        let sorted = normalizedFavoriteWorkspaces([
+            "/Users/me/z-parent/Alpha",
+            "/Users/me/b/app",
+            "/Users/me/a/app",
+            "/Users/me/a-parent/beta",
+            "/Users/me/repo10",
+            "/Users/me/repo2"
+        ])
+        #expect(sorted == [
+            "/Users/me/z-parent/Alpha",
+            "/Users/me/a/app",
+            "/Users/me/b/app",
+            "/Users/me/a-parent/beta",
+            "/Users/me/repo2",
+            "/Users/me/repo10"
+        ])
 
-        #expect(removeFavoriteWorkspace("/Users/me/a/", from: initial) == ["/Users/me/b"])
-        #expect(removeFavoriteWorkspace("/Users/me/missing", from: initial) == ["/Users/me/a", "/Users/me/b"])
+        #expect(addFavoriteWorkspace("/Users/me/house-books/", to: initial) == [
+            "/Users/me/banananana",
+            "/Users/me/house-books",
+            "/Users/me/hypergravity",
+            "/Users/me/star-players"
+        ])
+        #expect(addFavoriteWorkspace("/Users/me/hypergravity/", to: initial) == initial)
+        #expect(addFavoriteWorkspace("   ", to: initial) == initial)
 
-        #expect(toggleFavoriteWorkspace("/Users/me/c", in: initial) == ["/Users/me/a", "/Users/me/b", "/Users/me/c"])
-        #expect(toggleFavoriteWorkspace("/Users/me/b/", in: initial) == ["/Users/me/a"])
+        #expect(removeFavoriteWorkspace("/Users/me/hypergravity/", from: initial) == [
+            "/Users/me/banananana",
+            "/Users/me/star-players"
+        ])
+        #expect(removeFavoriteWorkspace("/Users/me/missing", from: initial) == initial)
+
+        #expect(toggleFavoriteWorkspace("/Users/me/apple", in: initial) == [
+            "/Users/me/apple",
+            "/Users/me/banananana",
+            "/Users/me/hypergravity",
+            "/Users/me/star-players"
+        ])
+        #expect(toggleFavoriteWorkspace("/Users/me/banananana/", in: initial) == [
+            "/Users/me/hypergravity",
+            "/Users/me/star-players"
+        ])
     }
 
     @Test func recentWorkspaceDirectoriesExcludesFavorites() {
@@ -93,11 +137,12 @@ struct GitWorktreeTests {
         #expect(first.favoriteWorkspaces.isEmpty)
 
         first.selectWorkspaceDirectory(alpha)
-        first.addFavoriteWorkspace("\(alpha)/")
         first.addFavoriteWorkspace(beta)
+        first.addFavoriteWorkspace("\(alpha)/")
         #expect(first.favoriteWorkspaces == [alpha, beta])
         #expect(!first.recentWorkspaces.contains(alpha))
 
+        defaults.set([beta, alpha], forKey: "Hypergravity.favoriteWorkspaces")
         let second = HypergravityStore(userDefaults: defaults)
         #expect(second.favoriteWorkspaces == [alpha, beta])
 
