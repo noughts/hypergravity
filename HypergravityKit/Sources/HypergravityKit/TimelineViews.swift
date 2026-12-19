@@ -5,6 +5,7 @@ import os
 import QuickLook
 import QuickLookUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct TimelineItemView: View {
     let item: TimelineItem
@@ -980,6 +981,7 @@ private final class MarkdownLayoutManager: NSLayoutManager {
 nonisolated func localImagePixelSize(at url: URL) -> CGSize? {
     guard isReadableLocalFile(url),
           let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          isImageSource(source),
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
           let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
@@ -1060,6 +1062,29 @@ final class LocalImageCache {
 
     func recordFailure(for url: URL) {
         failedURLs.insert(url)
+    }
+
+    /// 副作用: 未キャッシュのローカル画像をバックグラウンドでデコードし、結果をキャッシュまたは失敗記録へ格納する。
+    func loadImage(for url: URL, priority: TaskPriority = .userInitiated) async -> NSImage? {
+        if let cached = cachedImage(for: url) {
+            return cached
+        }
+        guard !isKnownFailure(for: url) else {
+            return nil
+        }
+        let maxPixelSize = maxDecodePixelSize
+        let decoded = await Task.detached(priority: priority) {
+            guard !Task.isCancelled else { return nil as NSImage? }
+            return loadLocalThumbnailImage(from: url, maxPixelSize: maxPixelSize)
+        }.value
+        if let decoded {
+            store(decoded, for: url)
+            return decoded
+        }
+        if !Task.isCancelled {
+            recordFailure(for: url)
+        }
+        return nil
     }
 }
 
@@ -1430,6 +1455,7 @@ struct ToolCallGroupView: View {
     var showFileDiffs: Bool = true
     @Environment(\.locale) private var locale
     @State private var isExpanded: Bool
+    @State private var probedImagePaths: Set<String> = []
 
     init(
         toolCalls: [ToolCallState],
@@ -1447,10 +1473,6 @@ struct ToolCallGroupView: View {
         ToolCallSummaryCache.shared.segments(for: toolCalls, locale: locale)
     }
 
-    private var thumbnails: [ToolCallThumbnail] {
-        toolCallGroupThumbnails(for: toolCalls, cwd: cwd)
-    }
-
     private var diffs: [ACPFileDiff] {
         toolCallGroupDiffs(for: toolCalls)
     }
@@ -1464,6 +1486,12 @@ struct ToolCallGroupView: View {
     }
 
     var body: some View {
+        let candidateURLs = isExpanded ? [] : toolCallGroupCandidateImageFileURLs(for: toolCalls, cwd: cwd)
+        let resolvedImagePaths = resolvedToolCallImagePaths(for: candidateURLs, probed: probedImagePaths)
+        let thumbnails = isExpanded
+            ? []
+            : toolCallGroupThumbnails(for: toolCalls, cwd: cwd, resolvedImagePaths: resolvedImagePaths)
+
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 isExpanded.toggle()
@@ -1546,6 +1574,13 @@ struct ToolCallGroupView: View {
                 }
             }
         }
+        .task(id: candidateURLs) {
+            guard !candidateURLs.isEmpty else { return }
+            let resolved = await probeToolCallCandidateImages(for: candidateURLs)
+            if !resolved.isEmpty {
+                probedImagePaths.formUnion(resolved)
+            }
+        }
     }
 }
 
@@ -1569,22 +1604,23 @@ private struct ToolCallGroupThinkingRow: View {
     }
 }
 
-private struct ToolCallCardView: View {
+struct ToolCallCardView: View {
     let toolCall: ToolCallState
     let timestamp: Date?
     var cwd: String? = nil
     var showFileDiffs: Bool = true
     @State private var isExpanded = false
-
-    private var thumbnails: [ToolCallThumbnail] {
-        toolCallThumbnails(for: toolCall, cwd: cwd)
-    }
+    @State private var probedImagePaths: Set<String> = []
 
     private var durationText: String? {
         toolCallDuration(toolCall).map(formatToolCallDuration)
     }
 
     var body: some View {
+        let candidateURLs = toolCallCandidateImageFileURLs(for: toolCall, cwd: cwd)
+        let resolvedImagePaths = resolvedToolCallImagePaths(for: candidateURLs, probed: probedImagePaths)
+        let thumbnails = toolCallThumbnails(for: toolCall, cwd: cwd, resolvedImagePaths: resolvedImagePaths)
+
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 isExpanded.toggle()
@@ -1686,6 +1722,13 @@ private struct ToolCallCardView: View {
             }
         }
         .timelineCard()
+        .task(id: candidateURLs) {
+            guard !candidateURLs.isEmpty else { return }
+            let resolved = await probeToolCallCandidateImages(for: candidateURLs)
+            if !resolved.isEmpty {
+                probedImagePaths.formUnion(resolved)
+            }
+        }
     }
 
     @ViewBuilder
@@ -1866,23 +1909,11 @@ struct ToolCallThumbnailView: View {
                 loadedImage = cachedInlineImage(for: image)
             }
         case .file(let url):
-            let cache = LocalImageCache.toolCallThumbnail
-            if let cached = cache.cachedImage(for: url) {
-                loadedImage = cached
+            guard let decoded = await LocalImageCache.toolCallThumbnail.loadImage(for: url) else {
                 return
             }
-            guard !cache.isKnownFailure(for: url) else { return }
-            let maxPixelSize = cache.maxDecodePixelSize
-            let decoded = await Task.detached(priority: .userInitiated) {
-                loadLocalThumbnailImage(from: url, maxPixelSize: maxPixelSize)
-            }.value
             guard !Task.isCancelled else { return }
-            if let decoded {
-                cache.store(decoded, for: url)
-                loadedImage = decoded
-            } else {
-                cache.recordFailure(for: url)
-            }
+            loadedImage = decoded
         }
     }
 
@@ -1928,10 +1959,63 @@ nonisolated func isReadableLocalFile(_ url: URL) -> Bool {
     return FileManager.default.isReadableFile(atPath: url.path)
 }
 
+/// `CGImageSource` が PDF 等ではなく画像フォーマットであるかを判定する。
+private nonisolated func isImageSource(_ source: CGImageSource) -> Bool {
+    guard let typeID = CGImageSourceGetType(source) as String?,
+          let type = UTType(typeID) else {
+        return false
+    }
+    return type.conforms(to: .image)
+}
+
+@MainActor
+private func resolvedToolCallImagePaths(for urls: [URL], probed: Set<String>) -> Set<String> {
+    guard !urls.isEmpty else { return probed }
+    let cache = LocalImageCache.toolCallThumbnail
+    var paths = probed
+    for url in urls where cache.cachedImage(for: url) != nil {
+        paths.insert(url.standardizedFileURL.path)
+    }
+    return paths
+}
+
+/// 副作用: 拡張子からは画像と断定できない候補ファイルの内容をバックグラウンドで検査・デコードし、
+/// 画像だったファイルのみキャッシュへ格納して正規化パスを返す。
+@MainActor
+private func probeToolCallCandidateImages(for urls: [URL]) async -> Set<String> {
+    guard !urls.isEmpty else { return [] }
+    let cache = LocalImageCache.toolCallThumbnail
+    var resolved = resolvedToolCallImagePaths(for: urls, probed: [])
+    let uncached = urls.filter {
+        !resolved.contains($0.standardizedFileURL.path) && !cache.isKnownFailure(for: $0)
+    }
+    guard !uncached.isEmpty else {
+        return resolved
+    }
+
+    await withTaskGroup(of: String?.self) { group in
+        for url in uncached {
+            group.addTask { @MainActor in
+                guard await cache.loadImage(for: url, priority: .medium) != nil else {
+                    return nil
+                }
+                return url.standardizedFileURL.path
+            }
+        }
+        for await path in group {
+            if let path {
+                resolved.insert(path)
+            }
+        }
+    }
+    return resolved
+}
+
 /// 副作用: ローカル画像ファイルからサムネイル用の `NSImage` を読み込む。
 nonisolated func loadLocalThumbnailImage(from url: URL, maxPixelSize: Int = 400) -> NSImage? {
     guard isReadableLocalFile(url),
-          let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+          let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          isImageSource(source) else {
         return nil
     }
     let options: [CFString: Any] = [

@@ -1914,9 +1914,11 @@ nonisolated enum ToolCallThumbnail: Identifiable, Equatable, Sendable {
 /// ツールコールからサムネイル表示すべき画像を導出する。
 /// ACP の `content` に含まれる `image` ブロックに加え、画像ファイルの読み込みコマンド（`kind == "read"` 等）の
 /// ローカルファイルパス（`locations` または入力 JSON のパス）を対象とする。
+/// 拡張子が画像でないファイルでも、事前に中身が画像と判明したパス（`resolvedImagePaths`）があれば対象に含める。
 nonisolated func toolCallThumbnails(
     for toolCall: ToolCallState,
-    cwd: String? = nil
+    cwd: String? = nil,
+    resolvedImagePaths: Set<String> = []
 ) -> [ToolCallThumbnail] {
     guard toolCall.status != .failed else { return [] }
 
@@ -1931,18 +1933,11 @@ nonisolated func toolCallThumbnails(
         }
     }
 
-    guard isImageReadToolCall(toolCall) else {
-        return result
-    }
-
-    var imageURLs = toolCall.locations.compactMap { resolveLocalImageURL(from: $0, cwd: cwd) }
-    if imageURLs.isEmpty, let inputPath = extractInputFilePath(from: toolCall.rawInput),
-       let url = resolveLocalImageURL(from: inputPath, cwd: cwd) {
-        imageURLs.append(url)
-    }
-
-    for url in imageURLs {
+    for url in readToolCallFileURLs(for: toolCall, cwd: cwd) {
         let normalizedPath = url.standardizedFileURL.path
+        guard hasImageFilenameExtension(url) || resolvedImagePaths.contains(normalizedPath) else {
+            continue
+        }
         if seenFilePaths.insert(normalizedPath).inserted {
             result.append(.file(url))
         }
@@ -1953,14 +1948,15 @@ nonisolated func toolCallThumbnails(
 
 nonisolated func toolCallGroupThumbnails(
     for toolCalls: [ToolCallState],
-    cwd: String? = nil
+    cwd: String? = nil,
+    resolvedImagePaths: Set<String> = []
 ) -> [ToolCallThumbnail] {
     var result: [ToolCallThumbnail] = []
     var seenIDs = Set<String>()
     var seenFilePaths = Set<String>()
 
     for toolCall in toolCalls {
-        for thumbnail in toolCallThumbnails(for: toolCall, cwd: cwd) {
+        for thumbnail in toolCallThumbnails(for: toolCall, cwd: cwd, resolvedImagePaths: resolvedImagePaths) {
             if let fileURL = thumbnail.fileURL {
                 let path = fileURL.standardizedFileURL.path
                 guard seenFilePaths.insert(path).inserted else { continue }
@@ -1972,6 +1968,57 @@ nonisolated func toolCallGroupThumbnails(
     }
 
     return result
+}
+
+/// 拡張子からは画像と断定できないが、読み込みコマンドの対象になっているローカルファイル URL を返す。
+/// 呼び出し側で非同期にファイル内容を確認し、画像であれば `resolvedImagePaths` 経由でサムネイル表示する。
+nonisolated func toolCallCandidateImageFileURLs(
+    for toolCall: ToolCallState,
+    cwd: String? = nil
+) -> [URL] {
+    toolCallGroupCandidateImageFileURLs(for: [toolCall], cwd: cwd)
+}
+
+nonisolated func toolCallGroupCandidateImageFileURLs(
+    for toolCalls: [ToolCallState],
+    cwd: String? = nil
+) -> [URL] {
+    var seenFilePaths = Set<String>()
+    for toolCall in toolCalls where toolCall.status != .failed {
+        for image in toolCall.images {
+            if let fileURL = ToolCallThumbnail.inline(image).fileURL {
+                seenFilePaths.insert(fileURL.standardizedFileURL.path)
+            }
+        }
+    }
+
+    var candidates: [URL] = []
+    for toolCall in toolCalls {
+        for url in readToolCallFileURLs(for: toolCall, cwd: cwd) {
+            guard !hasImageFilenameExtension(url) else { continue }
+            let normalizedPath = url.standardizedFileURL.path
+            if seenFilePaths.insert(normalizedPath).inserted {
+                candidates.append(url)
+            }
+        }
+    }
+    return candidates
+}
+
+private nonisolated func readToolCallFileURLs(
+    for toolCall: ToolCallState,
+    cwd: String?
+) -> [URL] {
+    guard toolCall.status != .failed, isImageReadToolCall(toolCall) else {
+        return []
+    }
+    var urls = toolCall.locations.compactMap { resolveLocalFileURL(from: $0, cwd: cwd) }
+    if urls.isEmpty,
+       let inputPath = extractInputFilePath(from: toolCall.rawInput),
+       let url = resolveLocalFileURL(from: inputPath, cwd: cwd) {
+        urls.append(url)
+    }
+    return urls
 }
 
 private nonisolated func isImageReadToolCall(_ toolCall: ToolCallState) -> Bool {
@@ -1994,29 +2041,29 @@ private nonisolated func extractInputFilePath(from rawInput: JSONValue?) -> Stri
     return nil
 }
 
-private nonisolated func resolveLocalImageURL(from rawPath: String, cwd: String?) -> URL? {
+private nonisolated func resolveLocalFileURL(from rawPath: String, cwd: String?) -> URL? {
     let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
 
-    let url: URL
     if trimmed.hasPrefix("file://") {
         guard let parsed = URL(string: trimmed), parsed.isFileURL else { return nil }
-        url = parsed
+        return parsed
     } else if trimmed.hasPrefix("/") {
-        url = URL(filePath: trimmed)
+        return URL(filePath: trimmed)
     } else if let cwd, !cwd.isEmpty {
-        url = URL(filePath: cwd).appending(path: trimmed)
+        return URL(filePath: cwd).appending(path: trimmed)
     } else {
         return nil
     }
+}
 
+private nonisolated func hasImageFilenameExtension(_ url: URL) -> Bool {
     let ext = url.pathExtension
     guard !ext.isEmpty,
-          let type = UTType(filenameExtension: ext),
-          type.conforms(to: .image) else {
-        return nil
+          let type = UTType(filenameExtension: ext) else {
+        return false
     }
-    return url
+    return type.conforms(to: .image)
 }
 
 nonisolated func thumbnailDisplaySize(
