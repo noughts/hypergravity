@@ -44,6 +44,32 @@ nonisolated func normalizeImagePayload(
     )
 }
 
+/// マークアップ適用後の PNG データで既存の添付画像を差し替える `ACPImageContent` を生成する。
+/// 元のローカルファイル (`uri`) への参照は切り離し、編集済みデータとして扱う。
+nonisolated func annotatedImageContent(
+    replacing original: ACPImageContent,
+    withPNGData pngData: Data
+) -> ACPImageContent {
+    let updatedFilename: String? = original.filename.map { name in
+        let url = URL(filePath: name)
+        let ext = url.pathExtension
+        if ext.isEmpty {
+            return "\(name).png"
+        }
+        if ext.caseInsensitiveCompare("png") == .orderedSame {
+            return name
+        }
+        return url.deletingPathExtension().appendingPathExtension("png").lastPathComponent
+    }
+    return ACPImageContent(
+        id: original.id,
+        data: pngData,
+        mimeType: "image/png",
+        uri: nil,
+        filename: updatedFilename
+    )
+}
+
 private nonisolated func convertImageDataToPNG(_ data: Data) -> Data? {
     if let bitmap = NSBitmapImageRep(data: data),
        let png = bitmap.representation(using: .png, properties: [:]) {

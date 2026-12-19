@@ -176,6 +176,7 @@ struct ComposerAreaView: View {
                         if !store.composerImages.isEmpty {
                             ComposerImagesStripView(
                                 images: store.composerImages,
+                                onReplace: { store.replaceComposerImage($0) },
                                 onRemove: { store.removeComposerImage(id: $0) }
                             )
                         }
@@ -1034,8 +1035,10 @@ private struct QueuedPromptsStripView: View {
 
 private struct ComposerImagesStripView: View {
     let images: [ACPImageContent]
+    let onReplace: (ACPImageContent) -> Void
     let onRemove: (String) -> Void
 
+    @State private var editingImage: ACPImageContent?
     @State private var previewURL: URL?
     @State private var previewURLs: [URL] = []
     @State private var previewTask: Task<Void, Never>?
@@ -1046,11 +1049,18 @@ private struct ComposerImagesStripView: View {
                 ForEach(images) { image in
                     ComposerImageThumbnailView(
                         image: image,
+                        onEdit: { editingImage = image },
                         onPreview: { openQuickLook(for: image) },
                         onRemove: { onRemove(image.id) }
                     )
                 }
             }
+        }
+        .sheet(item: $editingImage) { image in
+            ImageMarkupSheetView(
+                image: image,
+                onSave: onReplace
+            )
         }
         .quickLookPreview($previewURL, in: previewURLs)
         .onDisappear {
@@ -1076,20 +1086,32 @@ private struct ComposerImagesStripView: View {
 
 private struct ComposerImageThumbnailView: View {
     let image: ACPImageContent
+    let onEdit: () -> Void
     let onPreview: () -> Void
     let onRemove: () -> Void
     @State private var nsImage: NSImage?
+    @State private var isHovering = false
 
     var body: some View {
         let label = image.filename ?? String(localized: "Attached Image")
 
         ZStack(alignment: .topTrailing) {
             if let nsImage {
-                Button(action: onPreview) {
+                Button(action: onEdit) {
                     Image(nsImage: nsImage)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: 64, height: 64)
+                        .overlay(alignment: .bottomTrailing) {
+                            if isHovering {
+                                Image(systemName: "pencil.tip.crop.circle.fill")
+                                    .font(.callout)
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, .black.opacity(0.75))
+                                    .padding(4)
+                                    .transition(.opacity)
+                            }
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1100,7 +1122,25 @@ private struct ComposerImageThumbnailView: View {
                 .buttonStyle(.plain)
                 .pointerStyle(.link)
                 .accessibilityLabel(label)
-                .help(label)
+                .help("\(label) — \(String(localized: "Markup"))")
+                .contextMenu {
+                    Button {
+                        onEdit()
+                    } label: {
+                        Label("Markup", systemImage: "pencil.tip.crop.circle")
+                    }
+                    Button {
+                        onPreview()
+                    } label: {
+                        Label("Quick Look", systemImage: "eye")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        onRemove()
+                    } label: {
+                        Label("Remove Image", systemImage: "trash")
+                    }
+                }
             }
 
             Button(action: onRemove) {
@@ -1116,10 +1156,13 @@ private struct ComposerImageThumbnailView: View {
         }
         .padding(.top, 4)
         .padding(.trailing, 4)
-        .onAppear {
-            if nsImage == nil {
-                nsImage = NSImage(data: image.data)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.12)) {
+                isHovering = hovering
             }
+        }
+        .onChange(of: image.data, initial: true) { _, newData in
+            nsImage = NSImage(data: newData)
         }
     }
 }
