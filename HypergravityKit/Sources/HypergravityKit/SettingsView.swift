@@ -54,6 +54,18 @@ private struct GeneralSettingsTab: View {
             }
 
             ThoughtTranslationSection(strategy: $store.thoughtTranslationStrategy)
+
+            Section {
+                Toggle(isOn: $store.preventSleepWhileRunning) {
+                    Text("Prevent Sleep While Running")
+                }
+
+                Text("Prevents idle system sleep while Hypergravity is running. The display can still sleep.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Power")
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

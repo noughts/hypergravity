@@ -116,6 +116,47 @@ struct ConfigOptionsTests {
         #expect(HypergravityStore(userDefaults: defaults).thoughtTranslationStrategy == .highFidelity)
     }
 
+    @Test @MainActor func preventSleepWhileRunningPersistsAndControlsSystemAssertion() async throws {
+        let suiteName = "HypergravityKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let pidPrefix = "pid \(ProcessInfo.processInfo.processIdentifier)("
+        let hasAssertion = { () async throws -> Bool in
+            let output = try await runProcess(
+                executablePath: "/usr/bin/pmset",
+                arguments: ["-g", "assertions"]
+            )
+            #expect(output.status == 0)
+            return output.stdout.split(separator: "\n").contains { line in
+                line.contains(pidPrefix)
+                    && line.contains("PreventUserIdleSystemSleep")
+                    && line.contains(HypergravityStore.sleepPreventionReason)
+            }
+        }
+
+        let first = HypergravityStore(userDefaults: defaults)
+        defer { first.preventSleepWhileRunning = false }
+        #expect(first.preventSleepWhileRunning == false)
+        #expect(try await hasAssertion() == false)
+
+        first.preventSleepWhileRunning = true
+        #expect(try await hasAssertion() == true)
+
+        first.disconnect()
+        #expect(try await hasAssertion() == true)
+
+        let second = HypergravityStore(userDefaults: defaults)
+        defer { second.preventSleepWhileRunning = false }
+        #expect(second.preventSleepWhileRunning == true)
+
+        first.preventSleepWhileRunning = false
+        #expect(try await hasAssertion() == true)
+
+        second.preventSleepWhileRunning = false
+        #expect(try await hasAssertion() == false)
+    }
+
     @Test(.enabled(if: liveAgyTestsEnabled))
     @MainActor func newSessionAppliesConfiguredDefaultModelAndThoughtLevel() async throws {
         let env = ProcessInfo.processInfo.environment
