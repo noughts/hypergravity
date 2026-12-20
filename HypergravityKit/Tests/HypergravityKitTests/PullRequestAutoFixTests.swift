@@ -664,4 +664,43 @@ struct PullRequestAutoFixTests {
         #expect(resolution.triggers.count == 1)
         #expect(resolution.triggers.first?.sessionId == "s2")
     }
+
+    @Test func ignoresUnrelatedRepositoryTimelinePullRequestsWhenRepositoriesByCwdIsProvided() {
+        let projectPR = makePR(
+            number: 50,
+            status: .open,
+            checks: PullRequestChecksSummary(passed: 5, failed: 0, pending: 0, skipped: 0)
+        )
+        let unrelatedPR = GitHubPullRequest(
+            number: 4592,
+            title: "Unrelated failing PR",
+            url: URL(string: "https://github.com/microsoft/typescript-go/pull/4592")!,
+            status: .open,
+            headRefName: "tsc-build",
+            headRefOid: "deadbeef",
+            checks: PullRequestChecksSummary(passed: 0, failed: 1, pending: 0, skipped: 0)
+        )
+        let session = SessionState(
+            sessionId: "s1",
+            cwd: "/repo/a",
+            timeline: [.agentMessage(id: "a1", text: "See \(unrelatedPR.url.absoluteString)")]
+        )
+        let resolution = resolvePullRequestAutoFixTargets(
+            pullRequestsByCwd: ["/repo/a": projectPR],
+            pullRequestsByRef: [unrelatedPR.ref!: unrelatedPR],
+            repositoriesByCwd: [
+                "/repo/a": [GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "hypergravity")]
+            ],
+            sessions: [ACPSessionSummary(sessionId: "s1", cwd: "/repo/a", title: "S1", updatedAt: nil)],
+            archivedSessionIds: [],
+            activeSessionId: "s1",
+            loadedSessions: ["s1": session],
+            loadingSessionIds: [],
+            inFlightAutoFixSessionIds: [],
+            recordsByPullRequestURL: [:]
+        )
+
+        #expect(resolution.triggers.isEmpty)
+        #expect(resolution.baselineUpdatesByURL[unrelatedPR.url] == nil)
+    }
 }

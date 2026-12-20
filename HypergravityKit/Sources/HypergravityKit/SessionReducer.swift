@@ -404,17 +404,20 @@ nonisolated func isSessionAllPullRequestsMerged(
     _ session: ACPSessionSummary,
     pullRequestsByCwd: [String: GitHubPullRequest],
     pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [:],
-    loadedSessions: [String: SessionState] = [:]
+    loadedSessions: [String: SessionState] = [:],
+    repositoriesByCwd: [String: Set<GitHubRepositoryRef>]? = nil
 ) -> Bool {
+    let normalized = normalizeWorkspacePath(session.cwd)
     if let loaded = loadedSessions[session.sessionId] {
+        let allowed = repositoriesByCwd.map { $0[normalized] ?? [] }
         let prs = resolvedPullRequests(
             for: loaded,
             pullRequestsByCwd: pullRequestsByCwd,
-            pullRequestsByRef: pullRequestsByRef
+            pullRequestsByRef: pullRequestsByRef,
+            allowedRepositories: allowed
         )
         return !prs.isEmpty && prs.allSatisfy { $0.status == .merged }
     }
-    let normalized = normalizeWorkspacePath(session.cwd)
     guard !normalized.isEmpty else { return false }
     return pullRequestsByCwd[normalized]?.status == .merged
 }
@@ -424,7 +427,8 @@ nonisolated func mergedActiveSessions(
     from activeSessions: [ACPSessionSummary],
     pullRequestsByCwd: [String: GitHubPullRequest],
     pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [:],
-    loadedSessions: [String: SessionState] = [:]
+    loadedSessions: [String: SessionState] = [:],
+    repositoriesByCwd: [String: Set<GitHubRepositoryRef>]? = nil
 ) -> [ACPSessionSummary] {
     guard !pullRequestsByCwd.isEmpty || !pullRequestsByRef.isEmpty else { return [] }
     return activeSessions.filter { session in
@@ -432,7 +436,8 @@ nonisolated func mergedActiveSessions(
             session,
             pullRequestsByCwd: pullRequestsByCwd,
             pullRequestsByRef: pullRequestsByRef,
-            loadedSessions: loadedSessions
+            loadedSessions: loadedSessions,
+            repositoriesByCwd: repositoriesByCwd
         )
     }
 }

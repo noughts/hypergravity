@@ -220,6 +220,7 @@ final class HypergravityStore {
     }
     var pullRequestsByCwd: [String: GitHubPullRequest] = [:]
     var pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [:]
+    var repositoriesByCwd: [String: Set<GitHubRepositoryRef>] = [:]
     var quotaUsage: QuotaUsage?
     var composerDrafts: [ComposerDraftKey: ComposerDraft] = [:]
     var transientErrorMessage: String?
@@ -348,7 +349,8 @@ final class HypergravityStore {
             from: activeSessions,
             pullRequestsByCwd: pullRequestsByCwd,
             pullRequestsByRef: pullRequestsByRef,
-            loadedSessions: loadedSessions
+            loadedSessions: loadedSessions,
+            repositoriesByCwd: repositoriesByCwd
         )
     }
 
@@ -360,7 +362,8 @@ final class HypergravityStore {
                 session,
                 pullRequestsByCwd: pullRequestsByCwd,
                 pullRequestsByRef: pullRequestsByRef,
-                loadedSessions: loadedSessions
+                loadedSessions: loadedSessions,
+                repositoriesByCwd: repositoriesByCwd
             )
         }
     }
@@ -520,12 +523,18 @@ final class HypergravityStore {
         return pullRequestsByCwd[normalized]
     }
 
+    func allowedPullRequestRefs(for session: SessionState) -> [GitHubPullRequestRef] {
+        let normalized = normalizeWorkspacePath(session.cwd)
+        let allowed = normalized.isEmpty ? [] : (repositoriesByCwd[normalized] ?? [])
+        return filterPullRequestRefs(cachedPullRequestRefs(for: session), allowedRepositories: allowed)
+    }
+
     func pullRequests(for session: SessionState) -> [GitHubPullRequest] {
         resolvedPullRequests(
             for: session,
             pullRequestsByCwd: pullRequestsByCwd,
             pullRequestsByRef: pullRequestsByRef,
-            timelineRefs: cachedPullRequestRefs(for: session)
+            timelineRefs: allowedPullRequestRefs(for: session)
         )
     }
 
@@ -565,23 +574,56 @@ final class HypergravityStore {
         return refs
     }
 
-    var pullRequestRefTargets: [GitHubPullRequestRef] {
+    private func pullRequestRefTargets(using reposByCwd: [String: Set<GitHubRepositoryRef>]) -> [GitHubPullRequestRef] {
         var refs: [GitHubPullRequestRef] = []
         var seen = Set<GitHubPullRequestRef>()
         for (sessionId, session) in loadedSessions where !archivedSessionIds.contains(sessionId) {
-            for ref in cachedPullRequestRefs(for: session) where seen.insert(ref).inserted {
+            let normalized = normalizeWorkspacePath(session.cwd)
+            let allowed = normalized.isEmpty ? [] : (reposByCwd[normalized] ?? [])
+            for ref in filterPullRequestRefs(cachedPullRequestRefs(for: session), allowedRepositories: allowed)
+            where seen.insert(ref).inserted {
                 refs.append(ref)
             }
         }
         return refs
     }
 
+    var pullRequestRefTargets: [GitHubPullRequestRef] {
+        pullRequestRefTargets(using: repositoriesByCwd)
+    }
+
     private var validPullRequestRefs: Set<GitHubPullRequestRef> {
         var refs = Set<GitHubPullRequestRef>()
         for session in loadedSessions.values {
-            refs.formUnion(cachedPullRequestRefs(for: session))
+            refs.formUnion(allowedPullRequestRefs(for: session))
         }
         return refs
+    }
+
+    private func prunePullRequestCaches(validSessions: [ACPSessionSummary]) {
+        let pruned = prunedPullRequestsByCwd(
+            pullRequestsByCwd,
+            validSessions: validSessions,
+            activeSessionCwd: activeSession?.cwd
+        )
+        if pullRequestsByCwd != pruned {
+            pullRequestsByCwd = pruned
+        }
+        let prunedRepos = prunedRepositoriesByCwd(
+            repositoriesByCwd,
+            validSessions: validSessions,
+            activeSessionCwd: activeSession?.cwd
+        )
+        if repositoriesByCwd != prunedRepos {
+            repositoriesByCwd = prunedRepos
+        }
+        let prunedByRef = prunedPullRequestsByRef(
+            pullRequestsByRef,
+            validRefs: validPullRequestRefs
+        )
+        if pullRequestsByRef != prunedByRef {
+            pullRequestsByRef = prunedByRef
+        }
     }
 
     private func latestPullRequest(matching target: GitHubPullRequest, cwd: String) -> GitHubPullRequest {
@@ -599,33 +641,40 @@ final class HypergravityStore {
         let generation = pullRequestRefreshGeneration
 
         let targets = pullRequestQueryTargets
-        let refTargets = pullRequestRefTargets
-        guard !targets.isEmpty || !refTargets.isEmpty else {
-            let pruned = prunedPullRequestsByCwd(
-                pullRequestsByCwd,
-                validSessions: sessions,
-                activeSessionCwd: activeSession?.cwd
-            )
-            if pullRequestsByCwd != pruned {
-                pullRequestsByCwd = pruned
-            }
-            let prunedByRef = prunedPullRequestsByRef(
-                pullRequestsByRef,
-                validRefs: validPullRequestRefs
-            )
-            if pullRequestsByRef != prunedByRef {
-                pullRequestsByRef = prunedByRef
-            }
+        guard !targets.isEmpty else {
+            prunePullRequestCaches(validSessions: sessions)
             return
         }
 
-        async let fetchedByCwdTask = fetchGitHubPullRequests(for: targets)
-        async let fetchedByRefTask = fetchGitHubPullRequests(for: refTargets)
-        let (fetched, fetchedByRef) = await (fetchedByCwdTask, fetchedByRefTask)
+        let hasGitHubCLI = findGitHubCLIPath() != nil
+        let inspection = await inspectPullRequestWorkspaces(
+            for: targets,
+            inspectBranches: hasGitHubCLI
+        )
         guard generation == pullRequestRefreshGeneration, !Task.isCancelled else { return }
+
+        let mergedRepos = mergeRepositoriesByCwd(
+            existing: repositoriesByCwd,
+            fetched: inspection.repositoriesByCwd,
+            validSessions: sessions,
+            activeSessionCwd: activeSession?.cwd
+        )
+        let refTargets = pullRequestRefTargets(using: mergedRepos)
+
+        async let fetchedByCwdTask = fetchGitHubPullRequests(
+            for: inspection.targets,
+            missingCwds: inspection.missingCwds
+        )
+        async let fetchedByRefTask = fetchGitHubPullRequests(for: refTargets)
+        let (fetchedByCwd, fetchedByRef) = await (fetchedByCwdTask, fetchedByRefTask)
+        guard generation == pullRequestRefreshGeneration, !Task.isCancelled else { return }
+
+        if repositoriesByCwd != mergedRepos {
+            repositoriesByCwd = mergedRepos
+        }
         let merged = mergePullRequestsByCwd(
             existing: pullRequestsByCwd,
-            fetchedByCwd: fetched,
+            fetchedByCwd: fetchedByCwd,
             validSessions: sessions,
             activeSessionCwd: activeSession?.cwd
         )
@@ -649,32 +698,44 @@ final class HypergravityStore {
         timeline: [TimelineItem] = []
     ) async {
         let normalized = normalizeWorkspacePath(cwd)
+        guard !normalized.isEmpty else { return }
         let refs = extractGitHubPullRequestRefs(from: timeline)
-        guard !normalized.isEmpty || !refs.isEmpty else { return }
 
-        async let cwdResultTask: PullRequestFetchResult? = normalized.isEmpty
-            ? nil
-            : await fetchGitHubPullRequest(at: normalized, fallbackBranch: fallbackBranch)
-        async let fetchedByRefTask = fetchGitHubPullRequests(for: refs)
+        async let remoteInfoTask = inspectGitHubRemoteInfo(at: normalized)
+        async let inspectionTask = inspectGitWorkspace(at: normalized)
+        let (remoteInfo, inspection) = await (remoteInfoTask, inspectionTask)
+        guard !Task.isCancelled else { return }
+
+        let allowedRefs = filterPullRequestRefs(refs, allowedRepositories: remoteInfo.repositories)
+        let resolvedBranch = inspection.currentBranch ?? fallbackBranch
+
+        async let cwdResultTask = fetchGitHubPullRequest(
+            at: normalized,
+            fallbackBranch: fallbackBranch,
+            resolvedBranch: resolvedBranch,
+            primaryRemote: remoteInfo.primaryRemote
+        )
+        async let fetchedByRefTask = fetchGitHubPullRequests(for: allowedRefs)
         let (cwdResult, fetchedByRef) = await (cwdResultTask, fetchedByRefTask)
         guard !Task.isCancelled else { return }
 
-        if let cwdResult {
-            switch cwdResult {
-            case .found(let pr):
-                if pullRequestsByCwd[normalized] != pr {
-                    pullRequestsByCwd[normalized] = pr
-                }
-            case .notFound:
-                if pullRequestsByCwd[normalized] != nil {
-                    pullRequestsByCwd.removeValue(forKey: normalized)
-                }
-            case .failed:
-                break
+        if repositoriesByCwd[normalized] != remoteInfo.repositories {
+            repositoriesByCwd[normalized] = remoteInfo.repositories
+        }
+        switch cwdResult {
+        case .found(let pr):
+            if pullRequestsByCwd[normalized] != pr {
+                pullRequestsByCwd[normalized] = pr
             }
+        case .notFound:
+            if pullRequestsByCwd[normalized] != nil {
+                pullRequestsByCwd.removeValue(forKey: normalized)
+            }
+        case .failed:
+            break
         }
         if !fetchedByRef.isEmpty {
-            let validRefs = validPullRequestRefs.union(refs)
+            let validRefs = validPullRequestRefs.union(allowedRefs)
             let mergedByRef = mergePullRequestsByRef(
                 existing: pullRequestsByRef,
                 fetchedByRef: fetchedByRef,
@@ -806,6 +867,7 @@ final class HypergravityStore {
         pullRequestAutoFixRecordsByURL.removeAll()
         pullRequestsByCwd.removeAll()
         pullRequestsByRef.removeAll()
+        repositoriesByCwd.removeAll()
         quotaUsage = nil
         agentDefaultConfigOptions.removeAll()
         configOptionsByModel.removeAll()
@@ -841,21 +903,7 @@ final class HypergravityStore {
                 if self.unreadSessionIds != prunedUnread {
                     self.unreadSessionIds = prunedUnread
                 }
-                let prunedPullRequests = prunedPullRequestsByCwd(
-                    self.pullRequestsByCwd,
-                    validSessions: reconciled.sessions,
-                    activeSessionCwd: self.activeSession?.cwd
-                )
-                if self.pullRequestsByCwd != prunedPullRequests {
-                    self.pullRequestsByCwd = prunedPullRequests
-                }
-                let prunedPullRequestsByRef = prunedPullRequestsByRef(
-                    self.pullRequestsByRef,
-                    validRefs: self.validPullRequestRefs
-                )
-                if self.pullRequestsByRef != prunedPullRequestsByRef {
-                    self.pullRequestsByRef = prunedPullRequestsByRef
-                }
+                self.prunePullRequestCaches(validSessions: reconciled.sessions)
                 await self.resolveSessionWorkspaceRoots(for: self.sessions)
             } catch where isAuthenticationRequiredError(error) {
                 guard generation == self.sessionsRefreshGeneration else { return }
@@ -1319,6 +1367,7 @@ final class HypergravityStore {
         let resolution = resolvePullRequestAutoFixTargets(
             pullRequestsByCwd: pullRequestsByCwd,
             pullRequestsByRef: pullRequestsByRef,
+            repositoriesByCwd: repositoriesByCwd,
             sessions: sessions,
             archivedSessionIds: archivedSessionIds,
             activeSessionId: activeSessionId,
@@ -1666,7 +1715,7 @@ final class HypergravityStore {
                 let cwd = finishedSession.cwd
                 let branch = finishedSession.gitBranch
                 let timeline = finishedSession.timeline
-                if !cwd.isEmpty || !self.cachedPullRequestRefs(for: finishedSession).isEmpty {
+                if !cwd.isEmpty {
                     Task {
                         await self.refreshPullRequest(
                             forCwd: cwd,

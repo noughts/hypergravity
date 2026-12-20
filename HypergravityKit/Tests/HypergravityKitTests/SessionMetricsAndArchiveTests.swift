@@ -549,6 +549,34 @@ struct SessionMetricsAndArchiveTests {
         #expect(result.map(\.sessionId) == ["s-all-merged", "s-timeline-merged"])
     }
 
+    @Test func mergedActiveSessionsIgnoresUnrelatedRepositoryPullRequests() {
+        let projectMerged = makePR(50, status: .merged)
+        let unrelatedOpen = GitHubPullRequest(
+            number: 4592,
+            title: "Unrelated open PR",
+            url: URL(string: "https://github.com/microsoft/typescript-go/pull/4592")!,
+            status: .open,
+            headRefName: "tsc-build"
+        )
+        let summary = ACPSessionSummary(sessionId: "s1", cwd: "/tmp/house-books", title: "TS7", updatedAt: nil)
+        let loaded = SessionState(
+            sessionId: "s1",
+            cwd: "/tmp/house-books",
+            timeline: [.agentMessage(id: "a1", text: "See \(unrelatedOpen.url.absoluteString)")]
+        )
+
+        let result = mergedActiveSessions(
+            from: [summary],
+            pullRequestsByCwd: ["/tmp/house-books": projectMerged],
+            pullRequestsByRef: [unrelatedOpen.ref!: unrelatedOpen],
+            loadedSessions: ["s1": loaded],
+            repositoriesByCwd: [
+                "/tmp/house-books": [GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "house-books")]
+            ]
+        )
+        #expect(result.map(\.sessionId) == ["s1"])
+    }
+
     @Test @MainActor func storeMergedActiveSessionsExcludesArchivedSessions() async {
         let suiteName = "HypergravityTests.MergedArchive.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

@@ -225,6 +225,7 @@ nonisolated func recordingPullRequestAutoFix(
 nonisolated func resolvePullRequestAutoFixTargets(
     pullRequestsByCwd: [String: GitHubPullRequest],
     pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest] = [:],
+    repositoriesByCwd: [String: Set<GitHubRepositoryRef>]? = nil,
     sessions: [ACPSessionSummary],
     archivedSessionIds: Set<String>,
     activeSessionId: String?,
@@ -290,10 +291,12 @@ nonisolated func resolvePullRequestAutoFixTargets(
 
         for entry in unarchivedSessions {
             guard let loaded = loadedSessions[entry.sessionId] else { continue }
+            let allowed = repositoriesByCwd.map { $0[entry.cwd] ?? [] }
             let sessionPRs = resolvedPullRequests(
                 for: loaded,
                 pullRequestsByCwd: [:],
-                pullRequestsByRef: pullRequestsByRef
+                pullRequestsByRef: pullRequestsByRef,
+                allowedRepositories: allowed
             )
             for pr in sessionPRs {
                 if assignedCwdURLs.contains(pr.url) {
