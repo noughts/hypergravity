@@ -352,10 +352,7 @@ struct TimelinePerformanceRegressionTests {
             )
         }
         timeline.append(
-            .agentMessage(
-                id: "msg-pr-1",
-                text: "Opened https://github.com/acme/hypergravity/pull/101 for review."
-            )
+            makeExecuteToolCall(id: "t-pr-1", outputText: "https://github.com/acme/hypergravity/pull/101")
         )
 
         let session = SessionState(
@@ -382,10 +379,7 @@ struct TimelinePerformanceRegressionTests {
         // タイムライン更新時はキャッシュが無効化され、新しい PR 参照を返す
         var updatedTimeline = timeline
         updatedTimeline.append(
-            .agentMessage(
-                id: "msg-pr-2",
-                text: "Follow-up https://github.com/acme/hypergravity/pull/202 merged."
-            )
+            makeExecuteToolCall(id: "t-pr-2", outputText: "https://github.com/acme/hypergravity/pull/202")
         )
         let updatedSession = SessionState(
             sessionId: "perf-pr-cache",

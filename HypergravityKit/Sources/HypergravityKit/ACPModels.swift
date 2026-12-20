@@ -869,10 +869,18 @@ private nonisolated func extractToolOutput(from obj: [String: JSONValue]) -> Str
     return nil
 }
 
+/// ツール入力（`rawInput`）から `CommandLine` 文字列を取り出す。
+nonisolated func commandLine(from rawInput: JSONValue?) -> String? {
+    guard let commandLine = rawInput?.objectValue?["CommandLine"]?.stringValue,
+          !commandLine.isEmpty else {
+        return nil
+    }
+    return commandLine
+}
+
 private nonisolated func formatToolArgs(_ value: JSONValue?) -> String {
     guard let value else { return "" }
-    if let obj = value.objectValue,
-       let commandLine = obj["CommandLine"]?.stringValue, !commandLine.isEmpty {
+    if let commandLine = commandLine(from: value) {
         return commandLine
     }
     return value.prettyPrinted

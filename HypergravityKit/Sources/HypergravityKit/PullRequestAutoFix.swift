@@ -220,7 +220,7 @@ nonisolated func recordingPullRequestAutoFix(
 
 /// 未アーカイブのセッション一覧と取得済み PR 情報から、通知すべきトリガーとベースライン更新対象を算出する。
 /// 同じ PR に複数セッションが紐づく場合は、アクティブセッションを優先し、なければ先頭（最新）1 件のみを対象にする。
-/// 1 つのセッションに複数 PR がある場合は、現在ブランチの PR とタイムラインに出現した PR をすべて評価し、
+/// 1 つのセッションに複数 PR がある場合は、現在ブランチの PR とこのセッションで作成された PR をすべて評価し、
 /// 同時に複数トリガーが発火した場合は先頭 1 件のみを返す（残りは次回更新時に評価される）。
 nonisolated func resolvePullRequestAutoFixTargets(
     pullRequestsByCwd: [String: GitHubPullRequest],
