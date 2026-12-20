@@ -586,8 +586,8 @@ struct MarkdownTests {
         let inlineCodeTextView = InlineCodeNSTextView()
         let composerTextView = ComposerNSTextView()
 
-        // 複数のファイルリンクを含んでいても、SwiftUI の .quickLookPreview パネルを
-        // NSTextView 自身の Responder Chain 実装で乗っ取らないこと
+        // 複数のファイルリンクを含んでいても、QuickLookPreviewController が管理する
+        // QLPreviewPanel を NSTextView 自身の Responder Chain 実装で乗っ取らないこと
         let attr = NSMutableAttributedString()
         attr.append(NSAttributedString(string: "a.png\n", attributes: [.link: URL(filePath: "/tmp/a.png")]))
         attr.append(NSAttributedString(string: "HomeView.swift\n", attributes: [.link: URL(filePath: "/tmp/HomeView.swift")]))
@@ -748,6 +748,84 @@ struct MarkdownTests {
 
         let missingMD = tempDir.appending(path: "missing.md")
         #expect(timelineLinkAction(for: missingMD) == .confirm(missingMD))
+    }
+
+    @Test func isHTMLFileURLRecognizesLocalHTMLExtensionsCaseInsensitively() {
+        #expect(isHTMLFileURL(URL(filePath: "/tmp/proposals.html")))
+        #expect(isHTMLFileURL(URL(filePath: "/tmp/index.HTM")))
+        #expect(isHTMLFileURL(URL(filePath: "/tmp/page.htm")))
+        #expect(!isHTMLFileURL(URL(filePath: "/tmp/cell-proposals.png")))
+        #expect(!isHTMLFileURL(URL(filePath: "/tmp/README.md")))
+        #expect(!isHTMLFileURL(URL(string: "https://example.com/index.html")!))
+    }
+
+    @Test func timelineLinkActionOpensReadableHTMLFilesInBrowser() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-html-link-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let htmlFile = tempDir.appending(path: "my proposals.html")
+        try Data("<h1>Hi</h1>".utf8).write(to: htmlFile)
+        let upperFile = tempDir.appending(path: "INDEX.HTM")
+        try Data("<h1>Index</h1>".utf8).write(to: upperFile)
+
+        let expectedHTML = URL(filePath: htmlFile.path(percentEncoded: false))
+        #expect(timelineLinkAction(for: htmlFile) == .browser(expectedHTML))
+
+        let fragmentURL = URL(string: "\(htmlFile.absoluteString)#case-a")!
+        #expect(timelineLinkAction(for: fragmentURL) == .browser(expectedHTML))
+
+        let expectedUpper = URL(filePath: upperFile.path(percentEncoded: false))
+        #expect(timelineLinkAction(for: upperFile) == .browser(expectedUpper))
+
+        let missingHTML = tempDir.appending(path: "missing.html")
+        #expect(timelineLinkAction(for: missingHTML) == .confirm(missingHTML))
+    }
+
+    @MainActor
+    @Test func quickLookPreviewControllerSwitchesItemsAndReclaimsPanel() throws {
+        final class DummyDataSource: NSObject, QLPreviewPanelDataSource {
+            func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { 0 }
+            func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { nil }
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-ql-controller-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileA = tempDir.appending(path: "a.txt")
+        let fileB = tempDir.appending(path: "b.txt")
+        try Data("A".utf8).write(to: fileA)
+        try Data("B".utf8).write(to: fileB)
+
+        let controller = QuickLookPreviewController.shared
+        let panel = try #require(QLPreviewPanel.shared())
+        defer { panel.close() }
+
+        controller.show(url: fileB, in: [fileA, fileB])
+        #expect(panel.dataSource === controller)
+        #expect(panel.isVisible)
+        #expect(panel.currentPreviewItemIndex == 1)
+        #expect(panel.currentPreviewItem?.previewItemURL == fileB)
+
+        controller.show(url: fileA)
+        #expect(panel.isVisible)
+        #expect(panel.currentPreviewItemIndex == 0)
+        #expect(panel.currentPreviewItem?.previewItemURL == fileA)
+
+        // 別ビューが dataSource を差し替えていた状態でも、show で奪い返して対象を表示できること
+        let dummy = DummyDataSource()
+        panel.dataSource = dummy
+        panel.reloadData()
+        #expect(panel.dataSource === dummy)
+
+        controller.show(url: fileB)
+        #expect(panel.dataSource === controller)
+        #expect(panel.isVisible)
+        #expect(panel.currentPreviewItemIndex == 0)
+        #expect(panel.currentPreviewItem?.previewItemURL == fileB)
     }
 
     @Test func resolveMarkdownLinkURLResolvesRelativePathsAndPreservesOthers() {
