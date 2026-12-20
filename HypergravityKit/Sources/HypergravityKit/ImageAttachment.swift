@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuickLookUI
 import UniformTypeIdentifiers
 
 // MARK: - Pure Normalization
@@ -167,6 +168,68 @@ nonisolated func quickLookPreviewURLs(
         }
     }
     return (urls, selectedURL)
+}
+
+nonisolated func resolveQuickLookSelection(url: URL, in items: [URL]) -> (urls: [URL], selectedIndex: Int) {
+    if let index = items.firstIndex(of: url) {
+        return (items, index)
+    }
+    return ([url], 0)
+}
+
+@MainActor
+final class QuickLookPreviewController: NSObject, QLPreviewPanelDataSource {
+    static let shared = QuickLookPreviewController()
+
+    private var previewURLs: [URL] = []
+    private var previewTask: Task<Void, Never>?
+
+    /// 副作用: 進行中の画像解決タスクをキャンセルし、共有の `QLPreviewPanel` を前面に表示する。
+    /// SwiftUI の `.quickLookPreview` は、複数ビュー間での競合や背面化・同一 URL 再クリック時に
+    /// パネルを前面化しないため、単一のコントローラで `dataSource` と表示順序を一元管理する。
+    func show(url: URL, in items: [URL] = []) {
+        previewTask?.cancel()
+        previewTask = nil
+        present(url: url, in: items)
+    }
+
+    /// 副作用: 画像配列のローカル URL をバックグラウンドで解決し、共有の `QLPreviewPanel` を前面に表示する。
+    func show(images: [ACPImageContent], selecting selectedId: String) {
+        previewTask?.cancel()
+        previewTask = Task {
+            let resolved = await Task.detached(priority: .userInitiated) {
+                quickLookPreviewURLs(for: images, selecting: selectedId)
+            }.value
+            guard !Task.isCancelled, let selectedURL = resolved.selectedURL else { return }
+            previewTask = nil
+            present(url: selectedURL, in: resolved.urls)
+        }
+    }
+
+    private func present(url: URL, in items: [URL]) {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        let selection = resolveQuickLookSelection(url: url, in: items)
+        let needsReload = previewURLs != selection.urls
+            || panel.dataSource !== self
+            || !panel.isVisible
+        previewURLs = selection.urls
+        panel.dataSource = self
+        if needsReload {
+            panel.reloadData()
+        }
+        if panel.currentPreviewItemIndex != selection.selectedIndex {
+            panel.currentPreviewItemIndex = selection.selectedIndex
+        }
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        previewURLs.count
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        previewURLs[index] as NSURL
+    }
 }
 
 // MARK: - I/O Boundaries (File, Pasteboard, Drag & Drop)

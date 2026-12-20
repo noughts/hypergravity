@@ -2,7 +2,6 @@ import AppKit
 import CoreText
 import ImageIO
 import os
-import QuickLook
 import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -83,10 +82,6 @@ private struct UserMessageBubble: View {
     let images: [ACPImageContent]
     let timestamp: Date?
 
-    @State private var previewURL: URL?
-    @State private var previewURLs: [URL] = []
-    @State private var previewTask: Task<Void, Never>?
-
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             Spacer(minLength: 60)
@@ -98,7 +93,7 @@ private struct UserMessageBubble: View {
                             if let nsImage = cachedInlineImage(for: image) {
                                 let label = image.filename ?? String(localized: "Image")
                                 Button {
-                                    openQuickLook(for: image)
+                                    QuickLookPreviewController.shared.show(images: images, selecting: image.id)
                                 } label: {
                                     Image(nsImage: nsImage)
                                         .resizable()
@@ -133,25 +128,6 @@ private struct UserMessageBubble: View {
                     .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
             )
         }
-        .quickLookPreview($previewURL, in: previewURLs)
-        .onDisappear {
-            previewTask?.cancel()
-            previewTask = nil
-        }
-    }
-
-    private func openQuickLook(for selectedImage: ACPImageContent) {
-        previewTask?.cancel()
-        let currentImages = images
-        let selectedId = selectedImage.id
-        previewTask = Task {
-            let resolved = await Task.detached(priority: .userInitiated) {
-                quickLookPreviewURLs(for: currentImages, selecting: selectedId)
-            }.value
-            guard !Task.isCancelled, let selectedURL = resolved.selectedURL else { return }
-            previewURLs = resolved.urls
-            previewURL = selectedURL
-        }
     }
 }
 
@@ -163,8 +139,6 @@ private struct AgentMessageView: View {
     @Environment(\.openMarkdownPreview) private var openMarkdownPreview
     /// 開く前に確認を求めているリンク
     @State private var pendingLinkURL: URL?
-    /// Quick Look でプレビュー表示中のローカルファイル
-    @State private var previewURL: URL?
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -175,7 +149,7 @@ private struct AgentMessageView: View {
         }
         // http(s) はそのまま開き、conversation:// は対象セッションへ移動し、
         // 読み取り可能な Markdown ファイルはアプリ内プレビューシートで表示し、
-        // その他のローカルファイルは Quick Look でプレビューする。
+        // HTML ファイルは既定ブラウザで開き、その他のローカルファイルは Quick Look でプレビューする。
         // それ以外のスキームや開けないファイルは ACP の "Rendering Agent Content" に従い確認する。
         .environment(\.openURL, OpenURLAction { url in
             switch timelineLinkAction(for: url) {
@@ -185,11 +159,14 @@ private struct AgentMessageView: View {
                 if let openMarkdownPreview {
                     openMarkdownPreview(fileURL)
                 } else {
-                    previewURL = fileURL
+                    QuickLookPreviewController.shared.show(url: fileURL)
                 }
                 return .handled
+            case .browser(let fileURL):
+                openLocalHTMLInBrowser(fileURL)
+                return .handled
             case .quickLook(let fileURL):
-                previewURL = fileURL
+                QuickLookPreviewController.shared.show(url: fileURL)
                 return .handled
             case .session(let sessionId):
                 if let openSession {
@@ -203,7 +180,6 @@ private struct AgentMessageView: View {
                 return .handled
             }
         })
-        .quickLookPreview($previewURL)
         .confirmationDialog(
             "Open this link?",
             item: $pendingLinkURL
@@ -879,7 +855,7 @@ final class InlineCodeNSTextView: NSTextView {
     /// 提案幅が古いフレーム幅に書き戻されないようにする。
     var isMeasuringSize = false
 
-    /// SwiftUI の `.quickLookPreview` が表示する `QLPreviewPanel` を `NSTextView` 自身の
+    /// `QuickLookPreviewController` が管理する `QLPreviewPanel` を `NSTextView` 自身の
     /// Responder Chain 実装（本文中の全リンクを順不同で列挙する既定挙動）に乗っ取られないようにする。
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
         false
@@ -1857,7 +1833,6 @@ private struct AgySubagentManagementLabel: View {
 
 private struct ToolCallThumbnailStripView: View {
     let thumbnails: [ToolCallThumbnail]
-    @State private var previewURL: URL?
 
     private var previewableURLs: [URL] {
         thumbnails.compactMap(\.fileURL).filter(isReadableLocalFile)
@@ -1868,13 +1843,12 @@ private struct ToolCallThumbnailStripView: View {
             HStack(spacing: 8) {
                 ForEach(thumbnails) { thumbnail in
                     ToolCallThumbnailView(thumbnail: thumbnail) { url in
-                        previewURL = url
+                        QuickLookPreviewController.shared.show(url: url, in: previewableURLs)
                     }
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .quickLookPreview($previewURL, in: previewableURLs)
     }
 }
 
@@ -3765,6 +3739,7 @@ extension EnvironmentValues {
 nonisolated enum TimelineLinkAction: Equatable, Sendable {
     case system
     case markdownPreview(URL)
+    case browser(URL)
     case quickLook(URL)
     case session(String)
     case confirm(URL)
@@ -3774,15 +3749,42 @@ private nonisolated let markdownFileExtensions: Set<String> = [
     "md", "markdown", "mdown", "mkd",
 ]
 
+private nonisolated let htmlFileExtensions: Set<String> = [
+    "html", "htm",
+]
+
 /// ファイル URL が Markdown ドキュメントかどうかを拡張子から判定する。
 nonisolated func isMarkdownFileURL(_ url: URL) -> Bool {
     guard url.isFileURL else { return false }
     return markdownFileExtensions.contains(url.pathExtension.lowercased())
 }
 
+/// ファイル URL が HTML ドキュメントかどうかを拡張子から判定する。
+nonisolated func isHTMLFileURL(_ url: URL) -> Bool {
+    guard url.isFileURL else { return false }
+    return htmlFileExtensions.contains(url.pathExtension.lowercased())
+}
+
+/// 副作用: ローカルの HTML ファイルを既定の Web ブラウザで開く。
+/// `.html` の既定アプリがエディタになっている環境でもブラウザで開くため、`https://` の既定アプリを優先する。
+@MainActor
+func openLocalHTMLInBrowser(_ fileURL: URL) {
+    if let probeURL = URL(string: "https://"),
+       let browserURL = NSWorkspace.shared.urlForApplication(toOpen: probeURL) {
+        NSWorkspace.shared.open(
+            [fileURL],
+            withApplicationAt: browserURL,
+            configuration: NSWorkspace.OpenConfiguration()
+        )
+        return
+    }
+    NSWorkspace.shared.open(fileURL)
+}
+
 /// タイムライン上のリンクをクリックしたときの処理を決める。
 /// http(s) はシステムに任せ、conversation:// は対象セッションへ移動し、
-/// 読み取り可能なローカル Markdown ファイルはアプリ内プレビュー、その他は Quick Look 表示する。
+/// 読み取り可能なローカル Markdown ファイルはアプリ内プレビュー、HTML ファイルは既定ブラウザ、
+/// その他は Quick Look 表示する。
 /// それ以外は ACP の "Rendering Agent Content" に従い開く前にユーザーの確認を求める。
 nonisolated func timelineLinkAction(
     for url: URL,
@@ -3797,6 +3799,9 @@ nonisolated func timelineLinkAction(
     if let fileURL = normalizedLocalFileURL(for: url), isReadableFile(fileURL) {
         if isMarkdownFileURL(fileURL) {
             return .markdownPreview(fileURL)
+        }
+        if isHTMLFileURL(fileURL) {
+            return .browser(fileURL)
         }
         return .quickLook(fileURL)
     }

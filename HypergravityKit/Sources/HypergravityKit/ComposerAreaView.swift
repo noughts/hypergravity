@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import QuickLook
 import QuickLookUI
 import SwiftTerm
 import SwiftUI
@@ -1039,9 +1038,6 @@ private struct ComposerImagesStripView: View {
     let onRemove: (String) -> Void
 
     @State private var editingImage: ACPImageContent?
-    @State private var previewURL: URL?
-    @State private var previewURLs: [URL] = []
-    @State private var previewTask: Task<Void, Never>?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -1050,7 +1046,7 @@ private struct ComposerImagesStripView: View {
                     ComposerImageThumbnailView(
                         image: image,
                         onEdit: { editingImage = image },
-                        onPreview: { openQuickLook(for: image) },
+                        onPreview: { QuickLookPreviewController.shared.show(images: images, selecting: image.id) },
                         onRemove: { onRemove(image.id) }
                     )
                 }
@@ -1061,25 +1057,6 @@ private struct ComposerImagesStripView: View {
                 image: image,
                 onSave: onReplace
             )
-        }
-        .quickLookPreview($previewURL, in: previewURLs)
-        .onDisappear {
-            previewTask?.cancel()
-            previewTask = nil
-        }
-    }
-
-    private func openQuickLook(for selectedImage: ACPImageContent) {
-        previewTask?.cancel()
-        let currentImages = images
-        let selectedId = selectedImage.id
-        previewTask = Task {
-            let resolved = await Task.detached(priority: .userInitiated) {
-                quickLookPreviewURLs(for: currentImages, selecting: selectedId)
-            }.value
-            guard !Task.isCancelled, let selectedURL = resolved.selectedURL else { return }
-            previewURLs = resolved.urls
-            previewURL = selectedURL
         }
     }
 }

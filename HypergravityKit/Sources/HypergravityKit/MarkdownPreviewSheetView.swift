@@ -1,5 +1,4 @@
 import AppKit
-import QuickLook
 import SwiftUI
 
 struct MarkdownPreviewFile: Identifiable, Hashable, Sendable {
@@ -65,7 +64,6 @@ struct MarkdownPreviewSheetView: View {
     @State private var loadState: LoadState
     @State private var reloadToken = 0
     @State private var didCopy = false
-    @State private var quickLookURL: URL?
     @State private var pendingLinkURL: URL?
 
     init(
@@ -137,8 +135,11 @@ struct MarkdownPreviewSheetView: View {
                     currentURL = nextURL
                 }
                 return .handled
+            case .browser(let fileURL):
+                openLocalHTMLInBrowser(fileURL)
+                return .handled
             case .quickLook(let fileURL):
-                quickLookURL = fileURL
+                QuickLookPreviewController.shared.show(url: fileURL)
                 return .handled
             case .session(let sessionId):
                 if let openSession {
@@ -153,7 +154,6 @@ struct MarkdownPreviewSheetView: View {
                 return .handled
             }
         })
-        .quickLookPreview($quickLookURL)
         .confirmationDialog(
             "Open this link?",
             item: $pendingLinkURL

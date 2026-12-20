@@ -584,6 +584,24 @@ struct HypergravityKitTests {
         #expect(missingSelection.selectedURL == nil)
     }
 
+    @Test func resolveQuickLookSelectionMatchesItemOrFallsBackToSingleURL() {
+        let urlA = URL(filePath: "/tmp/a.png")
+        let urlB = URL(filePath: "/tmp/b.png")
+        let urlC = URL(filePath: "/tmp/c.png")
+
+        let emptyList = resolveQuickLookSelection(url: urlA, in: [])
+        #expect(emptyList.urls == [urlA])
+        #expect(emptyList.selectedIndex == 0)
+
+        let matched = resolveQuickLookSelection(url: urlB, in: [urlA, urlB])
+        #expect(matched.urls == [urlA, urlB])
+        #expect(matched.selectedIndex == 1)
+
+        let unmatched = resolveQuickLookSelection(url: urlC, in: [urlA, urlB])
+        #expect(unmatched.urls == [urlC])
+        #expect(unmatched.selectedIndex == 0)
+    }
+
     @Test func canSendPromptAllowsImageOnlyWhenReady() {
         let image = ACPImageContent(data: Data([1, 2, 3]), mimeType: "image/png")
         #expect(canSendPrompt(isReady: false, text: "hi", images: []) == false)
