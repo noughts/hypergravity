@@ -4,20 +4,17 @@ nonisolated struct GitHubRepositoryRef: Equatable, Hashable, Sendable {
     let host: String
     let owner: String
     let name: String
+
+    init(host: String, owner: String, name: String) {
+        self.host = host.lowercased()
+        self.owner = owner.lowercased()
+        self.name = name.lowercased()
+    }
 }
 
 nonisolated struct GitHubPullRequestRef: Equatable, Hashable, Sendable {
     let repository: GitHubRepositoryRef
     let number: Int
-
-    init(repository: GitHubRepositoryRef, number: Int) {
-        self.repository = GitHubRepositoryRef(
-            host: repository.host.lowercased(),
-            owner: repository.owner.lowercased(),
-            name: repository.name.lowercased()
-        )
-        self.number = number
-    }
 
     var identityKey: String {
         "\(repository.host)/\(repository.owner)/\(repository.name)#\(number)"
@@ -27,6 +24,23 @@ nonisolated struct GitHubPullRequestRef: Equatable, Hashable, Sendable {
 nonisolated struct PullRequestQueryTarget: Equatable, Sendable {
     let cwd: String
     let fallbackBranch: String?
+}
+
+nonisolated struct GitHubRemoteInfo: Equatable, Sendable {
+    let primaryRemote: GitHubRepositoryRef?
+    let repositories: Set<GitHubRepositoryRef>
+}
+
+nonisolated struct InspectedPullRequestTarget: Equatable, Sendable {
+    let cwd: String
+    let repo: GitHubRepositoryRef
+    let branch: String
+}
+
+nonisolated struct PullRequestWorkspaceInspection: Equatable, Sendable {
+    let targets: [InspectedPullRequestTarget]
+    let missingCwds: Set<String>
+    let repositoriesByCwd: [String: Set<GitHubRepositoryRef>]
 }
 
 nonisolated enum PullRequestStatus: Equatable, Sendable {
@@ -173,6 +187,76 @@ nonisolated func parseGitHubRepositoryRef(fromRemoteURL rawURL: String) -> GitHu
     guard !owner.isEmpty, !repoName.isEmpty else { return nil }
 
     return GitHubRepositoryRef(host: host, owner: owner, name: repoName)
+}
+
+private nonisolated func parseGitRemoteVerboseEntries(
+    _ output: String
+) -> [(name: String, url: String, isFetch: Bool)] {
+    var entries: [(name: String, url: String, isFetch: Bool)] = []
+    for rawLine in output.split(whereSeparator: \.isNewline) {
+        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let tabIndex = line.firstIndex(of: "\t") else { continue }
+        let name = String(line[..<tabIndex]).trimmingCharacters(in: .whitespaces)
+        var rest = String(line[line.index(after: tabIndex)...]).trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !rest.isEmpty else { continue }
+
+        let isFetch: Bool
+        if rest.hasSuffix(" (fetch)") {
+            rest.removeLast(" (fetch)".count)
+            isFetch = true
+        } else if rest.hasSuffix(" (push)") {
+            rest.removeLast(" (push)".count)
+            isFetch = false
+        } else {
+            isFetch = true
+        }
+
+        let url = rest.trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty else { continue }
+        entries.append((name: name, url: url, isFetch: isFetch))
+    }
+    return entries
+}
+
+/// `git remote -v` の出力から、プライマリリモート（`origin` の fetch 優先、なければ先頭）と全リモートの GitHub リポジトリ参照集合を 1 パスで導出する。
+nonisolated func parseGitHubRemoteInfo(fromRemoteVerboseOutput output: String) -> GitHubRemoteInfo {
+    var originFetch: GitHubRepositoryRef?
+    var originAny: GitHubRepositoryRef?
+    var firstFetch: GitHubRepositoryRef?
+    var firstAny: GitHubRepositoryRef?
+    var repositories = Set<GitHubRepositoryRef>()
+
+    for entry in parseGitRemoteVerboseEntries(output) {
+        guard let repo = parseGitHubRepositoryRef(fromRemoteURL: entry.url) else { continue }
+        repositories.insert(repo)
+        if entry.name == "origin" {
+            if entry.isFetch, originFetch == nil {
+                originFetch = repo
+            }
+            if originAny == nil {
+                originAny = repo
+            }
+        }
+        if entry.isFetch, firstFetch == nil {
+            firstFetch = repo
+        }
+        if firstAny == nil {
+            firstAny = repo
+        }
+    }
+
+    let primary = originFetch ?? originAny ?? firstFetch ?? firstAny
+    return GitHubRemoteInfo(primaryRemote: primary, repositories: repositories)
+}
+
+/// 許可されたリポジトリ集合に含まれる PR 参照だけを返す（`nil` の場合はフィルタしない）。
+nonisolated func filterPullRequestRefs(
+    _ refs: [GitHubPullRequestRef],
+    allowedRepositories: Set<GitHubRepositoryRef>?
+) -> [GitHubPullRequestRef] {
+    guard let allowedRepositories else { return refs }
+    guard !allowedRepositories.isEmpty else { return [] }
+    return refs.filter { allowedRepositories.contains($0.repository) }
 }
 
 private nonisolated let githubPullRequestURLRegex = try! NSRegularExpression(
@@ -948,13 +1032,48 @@ nonisolated func mergePullRequestsByRef(
     return next
 }
 
+/// 現在のセッション一覧とアクティブセッションに存在しなくなった cwd のリモート情報だけを取り除く。
+nonisolated func prunedRepositoriesByCwd(
+    _ repositories: [String: Set<GitHubRepositoryRef>],
+    validSessions: [ACPSessionSummary],
+    activeSessionCwd: String?
+) -> [String: Set<GitHubRepositoryRef>] {
+    guard !repositories.isEmpty else { return repositories }
+    return mergeRepositoriesByCwd(
+        existing: repositories,
+        fetched: [:],
+        validSessions: validSessions,
+        activeSessionCwd: activeSessionCwd
+    )
+}
+
+/// 既存のリモート情報マップに対し、今回取得した `fetched` を反映しつつ不要な cwd を削除する。
+nonisolated func mergeRepositoriesByCwd(
+    existing: [String: Set<GitHubRepositoryRef>],
+    fetched: [String: Set<GitHubRepositoryRef>],
+    validSessions: [ACPSessionSummary],
+    activeSessionCwd: String?
+) -> [String: Set<GitHubRepositoryRef>] {
+    let validCwds = validPullRequestCwds(
+        validSessions: validSessions,
+        activeSessionCwd: activeSessionCwd
+    )
+    var next = existing.filter { validCwds.contains($0.key) }
+    for (cwd, repos) in fetched where validCwds.contains(cwd) {
+        next[cwd] = repos
+    }
+    return next
+}
+
 /// セッションに紐づく PR 一覧を、現在ブランチの PR とタイムラインに出現した PR 参照から導出する。
+/// `allowedRepositories` が指定されている場合は、そのリポジトリ群に含まれるタイムライン PR のみを採用する。
 /// 現在ブランチの PR を先頭に置き、残りはオープン系を優先しつつタイムラインで新しく登場した順に並べる。
 nonisolated func resolvedPullRequests(
     for session: SessionState,
     pullRequestsByCwd: [String: GitHubPullRequest],
     pullRequestsByRef: [GitHubPullRequestRef: GitHubPullRequest],
-    timelineRefs: [GitHubPullRequestRef]? = nil
+    timelineRefs: [GitHubPullRequestRef]? = nil,
+    allowedRepositories: Set<GitHubRepositoryRef>? = nil
 ) -> [GitHubPullRequest] {
     var result: [GitHubPullRequest] = []
     var seenRefs = Set<GitHubPullRequestRef>()
@@ -974,7 +1093,10 @@ nonisolated func resolvedPullRequests(
         result.append(cwdPR)
     }
 
-    let resolvedRefs = timelineRefs ?? extractGitHubPullRequestRefs(from: session.timeline)
+    let resolvedRefs = filterPullRequestRefs(
+        timelineRefs ?? extractGitHubPullRequestRefs(from: session.timeline),
+        allowedRepositories: allowedRepositories
+    )
     var openTimelinePRs: [GitHubPullRequest] = []
     var closedTimelinePRs: [GitHubPullRequest] = []
     for ref in resolvedRefs.reversed() {
@@ -1008,44 +1130,28 @@ query($owner: String!, $repo: String!, $branch: String!) {
 }
 """
 
-/// 副作用: `git remote` から origin（なければ先頭のリモート）の URL を取得する。
-nonisolated func inspectGitRemoteURL(at path: String) async -> String? {
-    guard FileManager.default.fileExists(atPath: path) else { return nil }
-
-    if let origin = try? await runProcess(
-        executablePath: "/usr/bin/git",
-        arguments: ["remote", "get-url", "origin"],
-        workingDirectory: path
-    ), origin.status == 0 {
-        let trimmed = origin.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { return trimmed }
+/// 副作用: `git remote -v` からプライマリリモートと全リモートの GitHub リポジトリ参照集合を取得する。
+/// ディレクトリが存在しない・git リポジトリでない・リモートがない場合は空の結果を返す。
+nonisolated func inspectGitHubRemoteInfo(at path: String) async -> GitHubRemoteInfo {
+    guard FileManager.default.fileExists(atPath: path),
+          let output = try? await runProcess(
+              executablePath: "/usr/bin/git",
+              arguments: ["remote", "-v"],
+              workingDirectory: path
+          ), output.status == 0 else {
+        return GitHubRemoteInfo(primaryRemote: nil, repositories: [])
     }
 
-    guard let remotes = try? await runProcess(
-        executablePath: "/usr/bin/git",
-        arguments: ["remote"],
-        workingDirectory: path
-    ), remotes.status == 0,
-          let firstRemote = remotes.stdout
-            .split(whereSeparator: \.isNewline)
-            .map({ String($0).trimmingCharacters(in: .whitespacesAndNewlines) })
-            .first(where: { !$0.isEmpty }),
-          let remoteURL = try? await runProcess(
-            executablePath: "/usr/bin/git",
-            arguments: ["remote", "get-url", firstRemote],
-            workingDirectory: path
-          ), remoteURL.status == 0 else {
-        return nil
-    }
-
-    let trimmed = remoteURL.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : trimmed
+    return parseGitHubRemoteInfo(fromRemoteVerboseOutput: output.stdout)
 }
 
 /// 副作用: ローカルの現在ブランチとリモート URL を参照し、GitHub 上の最新 PR 情報を `gh api graphql` で取得する。
+/// `resolvedBranch` / `primaryRemote` が指定された場合は該当のローカル `git` 検査を省略する。
 nonisolated func fetchGitHubPullRequest(
     at cwd: String,
-    fallbackBranch: String? = nil
+    fallbackBranch: String? = nil,
+    resolvedBranch: String? = nil,
+    primaryRemote: GitHubRepositoryRef? = nil
 ) async -> PullRequestFetchResult {
     guard FileManager.default.fileExists(atPath: cwd) else {
         return .notFound
@@ -1054,14 +1160,24 @@ nonisolated func fetchGitHubPullRequest(
         return .failed
     }
 
-    let inspection = await inspectGitWorkspace(at: cwd)
-    guard let branch = inspection.currentBranch ?? fallbackBranch,
-          !branch.isEmpty else {
+    let branch: String?
+    if let resolvedBranch {
+        branch = resolvedBranch
+    } else {
+        let inspection = await inspectGitWorkspace(at: cwd)
+        branch = inspection.currentBranch ?? fallbackBranch
+    }
+    guard let branch, !branch.isEmpty else {
         return .failed
     }
 
-    guard let remoteURL = await inspectGitRemoteURL(at: cwd),
-          let repoRef = parseGitHubRepositoryRef(fromRemoteURL: remoteURL) else {
+    let resolvedRemote: GitHubRepositoryRef?
+    if let primaryRemote {
+        resolvedRemote = primaryRemote
+    } else {
+        resolvedRemote = await inspectGitHubRemoteInfo(at: cwd).primaryRemote
+    }
+    guard let repoRef = resolvedRemote else {
         return .failed
     }
 
@@ -1086,14 +1202,13 @@ nonisolated func fetchGitHubPullRequest(
 
 private nonisolated let batchPullRequestChunkSize = 10
 
-/// 副作用: 複数ワークスペースの現在ブランチとリモート URL を参照し、
-/// 同一リポジトリのブランチをまとめて `gh api graphql` で PR 状態を一括取得する。
-/// 戻り値のキーは `normalizeWorkspacePath(cwd)`。取得に成功した cwd のみ `.found` / `.notFound` を含める。
-nonisolated func fetchGitHubPullRequests(
-    for targets: [PullRequestQueryTarget]
-) async -> [String: PullRequestFetchResult] {
-    guard let ghPath = findGitHubCLIPath(), !targets.isEmpty else {
-        return [:]
+/// 副作用: 複数ワークスペースのローカルリモート情報（および `inspectBranches` が真なら現在ブランチ）を並列取得する。
+nonisolated func inspectPullRequestWorkspaces(
+    for targets: [PullRequestQueryTarget],
+    inspectBranches: Bool
+) async -> PullRequestWorkspaceInspection {
+    guard !targets.isEmpty else {
+        return PullRequestWorkspaceInspection(targets: [], missingCwds: [], repositoriesByCwd: [:])
     }
 
     var fallbackByCwd: [String: String?] = [:]
@@ -1108,18 +1223,14 @@ nonisolated func fetchGitHubPullRequests(
             fallbackByCwd[normalized] = fallback
         }
     }
-    guard !uniqueCwds.isEmpty else { return [:] }
-
-    struct ResolvedTarget: Sendable {
-        let cwd: String
-        let repo: GitHubRepositoryRef
-        let branch: String
+    guard !uniqueCwds.isEmpty else {
+        return PullRequestWorkspaceInspection(targets: [], missingCwds: [], repositoriesByCwd: [:])
     }
 
     enum TargetInspectionOutcome: Sendable {
-        case resolved(ResolvedTarget)
+        case resolved(InspectedPullRequestTarget, repositories: Set<GitHubRepositoryRef>)
         case missingDirectory(String)
-        case skipped
+        case skipped(cwd: String, repositories: Set<GitHubRepositoryRef>)
     }
 
     let outcomes: [TargetInspectionOutcome] = await withTaskGroup(of: TargetInspectionOutcome.self) { group in
@@ -1129,14 +1240,22 @@ nonisolated func fetchGitHubPullRequests(
                 guard FileManager.default.fileExists(atPath: cwd) else {
                     return .missingDirectory(cwd)
                 }
-                let inspection = await inspectGitWorkspace(at: cwd)
+                guard inspectBranches else {
+                    let remoteInfo = await inspectGitHubRemoteInfo(at: cwd)
+                    return .skipped(cwd: cwd, repositories: remoteInfo.repositories)
+                }
+                async let inspectionTask = inspectGitWorkspace(at: cwd)
+                async let remoteInfoTask = inspectGitHubRemoteInfo(at: cwd)
+                let (inspection, remoteInfo) = await (inspectionTask, remoteInfoTask)
                 guard let branch = inspection.currentBranch ?? fallbackBranch,
                       !branch.isEmpty,
-                      let remoteURL = await inspectGitRemoteURL(at: cwd),
-                      let repoRef = parseGitHubRepositoryRef(fromRemoteURL: remoteURL) else {
-                    return .skipped
+                      let repoRef = remoteInfo.primaryRemote else {
+                    return .skipped(cwd: cwd, repositories: remoteInfo.repositories)
                 }
-                return .resolved(ResolvedTarget(cwd: cwd, repo: repoRef, branch: branch))
+                return .resolved(
+                    InspectedPullRequestTarget(cwd: cwd, repo: repoRef, branch: branch),
+                    repositories: remoteInfo.repositories
+                )
             }
         }
         var items: [TargetInspectionOutcome] = []
@@ -1146,22 +1265,43 @@ nonisolated func fetchGitHubPullRequests(
         return items
     }
 
-    var results: [String: PullRequestFetchResult] = [:]
-    var resolvedTargets: [ResolvedTarget] = []
+    var resolvedTargets: [InspectedPullRequestTarget] = []
+    var missingCwds = Set<String>()
+    var repositoriesByCwd: [String: Set<GitHubRepositoryRef>] = [:]
     for outcome in outcomes {
         switch outcome {
-        case .resolved(let target):
+        case .resolved(let target, let repositories):
             resolvedTargets.append(target)
+            repositoriesByCwd[target.cwd] = repositories
         case .missingDirectory(let cwd):
-            results[cwd] = .notFound
-        case .skipped:
-            break
+            missingCwds.insert(cwd)
+            repositoriesByCwd[cwd] = []
+        case .skipped(let cwd, let repositories):
+            repositoriesByCwd[cwd] = repositories
         }
     }
-    guard !resolvedTargets.isEmpty else { return results }
+    return PullRequestWorkspaceInspection(
+        targets: resolvedTargets,
+        missingCwds: missingCwds,
+        repositoriesByCwd: repositoriesByCwd
+    )
+}
 
-    var targetsByRepo: [GitHubRepositoryRef: [ResolvedTarget]] = [:]
-    for target in resolvedTargets {
+/// 副作用: 検査済みワークスペース群に対し、同一リポジトリのブランチをまとめて `gh api graphql` で PR 状態を一括取得する。
+nonisolated func fetchGitHubPullRequests(
+    for inspectedTargets: [InspectedPullRequestTarget],
+    missingCwds: Set<String> = []
+) async -> [String: PullRequestFetchResult] {
+    var results: [String: PullRequestFetchResult] = [:]
+    for cwd in missingCwds {
+        results[cwd] = .notFound
+    }
+    guard let ghPath = findGitHubCLIPath(), !inspectedTargets.isEmpty else {
+        return results
+    }
+
+    var targetsByRepo: [GitHubRepositoryRef: [InspectedPullRequestTarget]] = [:]
+    for target in inspectedTargets {
         targetsByRepo[target.repo, default: []].append(target)
     }
 
@@ -1216,7 +1356,7 @@ nonisolated func fetchGitHubPullRequests(
         }
     }
 
-    for target in resolvedTargets {
+    for target in inspectedTargets {
         if let result = prByRepoAndBranch[target.repo]?[target.branch] {
             results[target.cwd] = result
         }

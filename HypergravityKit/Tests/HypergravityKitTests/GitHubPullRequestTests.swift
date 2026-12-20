@@ -1218,6 +1218,210 @@ struct GitHubPullRequestTests {
         let refs = extractGitHubPullRequestRefs(from: "詳細：https://github.com/noughts/hypergravity/pull/42（確認済み）")
         #expect(refs.map(\.number) == [42])
     }
+
+    @Test func parseGitHubRemoteInfoPrefersOriginFetchAndNormalizesAllRemotes() {
+        let output = """
+        alpha\thttps://github.com/Org/Alpha.git (fetch)
+        alpha\thttps://github.com/Org/Alpha.git (push)
+        local\t/tmp/bare-repo.git (fetch)
+        origin\tgit@github.com:Noughts/House-Books.git (push)
+        origin\thttps://github.com/Noughts/House-Books.git (fetch)
+        upstream\tgit@github.com:ExampleOrg/House-Books.git (fetch)
+        malformed line without tab
+        """
+
+        let info = parseGitHubRemoteInfo(fromRemoteVerboseOutput: output)
+        #expect(info.primaryRemote == GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "house-books"))
+        #expect(info.repositories == [
+            GitHubRepositoryRef(host: "github.com", owner: "org", name: "alpha"),
+            GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "house-books"),
+            GitHubRepositoryRef(host: "github.com", owner: "exampleorg", name: "house-books")
+        ])
+
+        let noOrigin = """
+        upstream\tgit@github.com:ExampleOrg/House-Books.git (fetch)
+        upstream\tgit@github.com:ExampleOrg/House-Books.git (push)
+        """
+        #expect(
+            parseGitHubRemoteInfo(fromRemoteVerboseOutput: noOrigin).primaryRemote
+                == GitHubRepositoryRef(host: "github.com", owner: "exampleorg", name: "house-books")
+        )
+        #expect(parseGitHubRemoteInfo(fromRemoteVerboseOutput: "") == GitHubRemoteInfo(primaryRemote: nil, repositories: []))
+    }
+
+    @Test func filterAndResolvePullRequestsRestrictToAllowedRepositories() {
+        let projectRepo = GitHubRepositoryRef(host: "github.com", owner: "Noughts", name: "House-Books")
+        let upstreamRepo = GitHubRepositoryRef(host: "github.com", owner: "ExampleOrg", name: "House-Books")
+        let projectPR = GitHubPullRequest(
+            number: 50,
+            title: "Project PR",
+            url: URL(string: "https://github.com/noughts/house-books/pull/50")!,
+            status: .open,
+            headRefName: "feat/sticky"
+        )
+        let upstreamPR = GitHubPullRequest(
+            number: 12,
+            title: "Upstream PR",
+            url: URL(string: "https://github.com/exampleorg/house-books/pull/12")!,
+            status: .open,
+            headRefName: "feat/upstream"
+        )
+        let unrelatedPR = GitHubPullRequest(
+            number: 4592,
+            title: "Improve responsiveness of `tsc build` to interruption",
+            url: URL(string: "https://github.com/microsoft/typescript-go/pull/4592")!,
+            status: .closed,
+            headRefName: "tsc-build"
+        )
+        let session = SessionState(
+            sessionId: "s-house-books",
+            cwd: "/tmp/house-books",
+            timeline: [
+                .toolCall(
+                    ToolCallState(
+                        toolCallId: "t1",
+                        name: "run_command",
+                        title: "Check typescript PR",
+                        kind: "execute",
+                        status: .completed,
+                        outputText: "See \(unrelatedPR.url.absoluteString)"
+                    )
+                ),
+                .agentMessage(id: "a1", text: "Also check \(upstreamPR.url.absoluteString) and \(projectPR.url.absoluteString)")
+            ]
+        )
+        let byRef: [GitHubPullRequestRef: GitHubPullRequest] = [
+            projectPR.ref!: projectPR,
+            upstreamPR.ref!: upstreamPR,
+            unrelatedPR.ref!: unrelatedPR
+        ]
+
+        let allowed = resolvedPullRequests(
+            for: session,
+            pullRequestsByCwd: [:],
+            pullRequestsByRef: byRef,
+            allowedRepositories: [projectRepo, upstreamRepo]
+        )
+        #expect(allowed.map(\.number) == [50, 12])
+
+        let cwdOnly = resolvedPullRequests(
+            for: session,
+            pullRequestsByCwd: ["/tmp/house-books": projectPR],
+            pullRequestsByRef: byRef,
+            allowedRepositories: []
+        )
+        #expect(cwdOnly.map(\.number) == [50])
+
+        let allRefs = extractGitHubPullRequestRefs(from: session.timeline)
+        #expect(filterPullRequestRefs(allRefs, allowedRepositories: nil).count == 3)
+        #expect(filterPullRequestRefs(allRefs, allowedRepositories: []).isEmpty)
+        #expect(filterPullRequestRefs(allRefs, allowedRepositories: [projectRepo]).map(\.number) == [50])
+    }
+
+    @Test func mergeAndPruneRepositoriesByCwdNormalizesAndDropsRemovedSessions() {
+        let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp/repo-a", title: "A", updatedAt: nil)
+        let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp/repo-b", title: "B", updatedAt: nil)
+        let merged = mergeRepositoriesByCwd(
+            existing: [
+                "/tmp/stale": [GitHubRepositoryRef(host: "github.com", owner: "old", name: "repo")],
+                "/tmp/repo-a": [GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "a")]
+            ],
+            fetched: [
+                "/tmp/repo-b": [GitHubRepositoryRef(host: "GitHub.com", owner: "Noughts", name: "B")],
+                "/tmp/ignored": [GitHubRepositoryRef(host: "github.com", owner: "x", name: "y")]
+            ],
+            validSessions: [s1, s2],
+            activeSessionCwd: nil
+        )
+        #expect(merged == [
+            "/tmp/repo-a": [GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "a")],
+            "/tmp/repo-b": [GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "b")]
+        ])
+
+        let pruned = prunedRepositoriesByCwd(merged, validSessions: [s1], activeSessionCwd: "/tmp/repo-b")
+        #expect(pruned == merged)
+        #expect(prunedRepositoriesByCwd(merged, validSessions: [s1], activeSessionCwd: nil).keys.sorted() == ["/tmp/repo-a"])
+    }
+
+    @Test @MainActor func storeFiltersTimelinePullRequestsByProjectRepositories() {
+        let suiteName = "HypergravityTests.RepoFilter.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let projectPR = GitHubPullRequest(
+            number: 50,
+            title: "Project PR",
+            url: URL(string: "https://github.com/noughts/house-books/pull/50")!,
+            status: .open,
+            headRefName: "feat/books"
+        )
+        let unrelatedPR = GitHubPullRequest(
+            number: 4592,
+            title: "Improve responsiveness of `tsc build` to interruption",
+            url: URL(string: "https://github.com/microsoft/typescript-go/pull/4592")!,
+            status: .closed,
+            headRefName: "tsc-build"
+        )
+        let session = SessionState(
+            sessionId: "s1",
+            cwd: "/tmp/house-books",
+            timeline: [
+                .agentMessage(id: "a1", text: "\(unrelatedPR.url.absoluteString) and \(projectPR.url.absoluteString)")
+            ]
+        )
+        store.loadedSessions["s1"] = session
+        store.pullRequestsByRef = [
+            projectPR.ref!: projectPR,
+            unrelatedPR.ref!: unrelatedPR
+        ]
+
+        // 未取得の間は安全側に倒し、タイムライン PR を表示・取得対象に含めない
+        #expect(store.pullRequests(for: session).isEmpty)
+        #expect(store.pullRequestRefTargets.isEmpty)
+
+        // プロジェクトのリモートが判明したら一致する repo の PR のみを表示・取得対象に含める
+        store.repositoriesByCwd["/tmp/house-books"] = [
+            GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "house-books")
+        ]
+        #expect(store.pullRequests(for: session).map(\.number) == [50])
+        #expect(store.pullRequestRefTargets.map(\.number) == [50])
+    }
+
+    @Test func inspectGitHubRemoteInfoReadsRealGitRepository() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hypergravity-remote-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let initResult = try await runProcess(
+            executablePath: "/usr/bin/git",
+            arguments: ["init"],
+            workingDirectory: tempRoot.path
+        )
+        #expect(initResult.status == 0)
+
+        let addOrigin = try await runProcess(
+            executablePath: "/usr/bin/git",
+            arguments: ["remote", "add", "origin", "https://github.com/Noughts/House-Books.git"],
+            workingDirectory: tempRoot.path
+        )
+        #expect(addOrigin.status == 0)
+
+        let addUpstream = try await runProcess(
+            executablePath: "/usr/bin/git",
+            arguments: ["remote", "add", "upstream", "git@github.com:ExampleOrg/House-Books.git"],
+            workingDirectory: tempRoot.path
+        )
+        #expect(addUpstream.status == 0)
+
+        let info = await inspectGitHubRemoteInfo(at: tempRoot.path)
+        #expect(info.primaryRemote == GitHubRepositoryRef(host: "github.com", owner: "Noughts", name: "House-Books"))
+        #expect(info.repositories == [
+            GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "house-books"),
+            GitHubRepositoryRef(host: "github.com", owner: "exampleorg", name: "house-books")
+        ])
+    }
 }
 
 private extension PullRequestFetchResult {

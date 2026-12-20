@@ -56,7 +56,7 @@ struct ContentView: View {
             }
             return false
         }
-        let refKeys = store.cachedPullRequestRefs(for: session)
+        let refKeys = store.allowedPullRequestRefs(for: session)
             .map(\.identityKey)
             .joined(separator: ",")
         return "\(session.sessionId)|\(session.cwd)|\(session.gitBranch ?? "")|\(completedToolCallCount)|\(refKeys)"
