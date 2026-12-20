@@ -449,7 +449,7 @@ nonisolated enum ACPSessionUpdate: Equatable, Sendable {
     case toolCallUpdate(ToolCallState)
     case configOptionUpdate([ACPConfigOption])
     case availableCommandsUpdate([ACPSlashCommand])
-    case usageUpdate(ACPUsage)
+    case usageUpdate(ACPUsage, turnUsage: ACPPromptUsage? = nil)
     case sessionInfoUpdate(title: String?, updatedAt: String? = nil)
     case currentModeUpdate(String)
     case plan([PlanEntry])
@@ -528,26 +528,29 @@ nonisolated func parseSessionCapabilities(from value: JSONValue?) -> ACPSessionC
     return ACPSessionCapabilities(close: supportsClose, fork: supportsFork)
 }
 
+nonisolated func parsePromptUsage(from value: JSONValue?) -> ACPPromptUsage? {
+    guard let usageObj = value?.objectValue,
+          let inputTokens = usageObj["inputTokens"]?.intValue,
+          let outputTokens = usageObj["outputTokens"]?.intValue,
+          let totalTokens = usageObj["totalTokens"]?.intValue else {
+        return nil
+    }
+    return ACPPromptUsage(
+        inputTokens: inputTokens,
+        outputTokens: outputTokens,
+        thoughtTokens: usageObj["thoughtTokens"]?.intValue,
+        cachedReadTokens: usageObj["cachedReadTokens"]?.intValue,
+        cachedWriteTokens: usageObj["cachedWriteTokens"]?.intValue,
+        totalTokens: totalTokens
+    )
+}
+
 nonisolated func parsePromptResponse(from value: JSONValue?) -> ACPPromptResponse {
     guard let obj = value?.objectValue else {
         return ACPPromptResponse()
     }
     let stopReason = obj["stopReason"]?.stringValue
-    let usage: ACPPromptUsage? = obj["usage"]?.objectValue.flatMap { usageObj in
-        guard let inputTokens = usageObj["inputTokens"]?.intValue,
-              let outputTokens = usageObj["outputTokens"]?.intValue,
-              let totalTokens = usageObj["totalTokens"]?.intValue else {
-            return nil
-        }
-        return ACPPromptUsage(
-            inputTokens: inputTokens,
-            outputTokens: outputTokens,
-            thoughtTokens: usageObj["thoughtTokens"]?.intValue,
-            cachedReadTokens: usageObj["cachedReadTokens"]?.intValue,
-            cachedWriteTokens: usageObj["cachedWriteTokens"]?.intValue,
-            totalTokens: totalTokens
-        )
-    }
+    let usage = parsePromptUsage(from: obj["usage"])
     return ACPPromptResponse(stopReason: stopReason, usage: usage)
 }
 
@@ -730,7 +733,10 @@ private nonisolated func parseSessionUpdate(_ obj: [String: JSONValue]) -> ACPSe
             }
             return ACPCost(amount: amount, currency: currency)
         }
-        return .usageUpdate(ACPUsage(used: used, size: size, cost: cost))
+        let turnUsage = parsePromptUsage(
+            from: obj["_meta"]?.objectValue?["antigravity"]?.objectValue?["turnUsage"]
+        )
+        return .usageUpdate(ACPUsage(used: used, size: size, cost: cost), turnUsage: turnUsage)
 
     case "session_info_update":
         return .sessionInfoUpdate(

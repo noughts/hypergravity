@@ -262,6 +262,7 @@ nonisolated struct SessionState: Equatable, Sendable {
     }
 
     func updating(
+        sessionId: String? = nil,
         additionalDirectories: [String]? = nil,
         title: String? = nil,
         updatedAt: String?? = nil,
@@ -280,7 +281,7 @@ nonisolated struct SessionState: Equatable, Sendable {
         isWorktree: Bool? = nil
     ) -> SessionState {
         SessionState(
-            sessionId: sessionId,
+            sessionId: sessionId ?? self.sessionId,
             cwd: cwd,
             additionalDirectories: additionalDirectories ?? self.additionalDirectories,
             title: title ?? self.title,
@@ -510,6 +511,7 @@ nonisolated func applySessionUpdate(
     var configOptions = state.configOptions
     var availableCommands = state.availableCommands
     var usage = state.usage
+    var lastPromptUsage = state.lastPromptUsage
 
     switch update {
     case .userMessageChunk(let block):
@@ -602,8 +604,11 @@ nonisolated func applySessionUpdate(
     case .availableCommandsUpdate(let commands):
         availableCommands = commands
 
-    case .usageUpdate(let newUsage):
+    case .usageUpdate(let newUsage, let turnUsage):
         usage = newUsage
+        if let turnUsage {
+            lastPromptUsage = turnUsage
+        }
 
     case .sessionInfoUpdate(let newTitle, let newUpdatedAt):
         if let newTitle, !newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -657,6 +662,7 @@ nonisolated func applySessionUpdate(
         configOptions: configOptions,
         availableCommands: availableCommands,
         usage: .some(usage),
+        lastPromptUsage: .some(lastPromptUsage),
         responseMetrics: responseMetrics,
         isWaitingForBackgroundTasks: isWaitingForBackgroundTasks
     )

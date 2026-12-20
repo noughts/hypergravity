@@ -1015,9 +1015,9 @@ private struct SessionContextSection: View {
                 contextSummaryContent
             }
 
-            if let lastPromptUsage,
-               let cachePercent = promptCacheHitPercent(lastPromptUsage),
-               let counts = promptCacheTokenCounts(lastPromptUsage) {
+            if let displayedLastPromptUsage = lastPromptUsage ?? breakdown?.lastTurnUsage,
+               let cachePercent = promptCacheHitPercent(displayedLastPromptUsage),
+               let counts = promptCacheTokenCounts(displayedLastPromptUsage) {
                 HStack(spacing: 8) {
                     Image(systemName: "memorychip")
                         .foregroundStyle(.secondary)
@@ -2839,7 +2839,8 @@ private func backgroundTaskKindBadge(
                 ContextBreakdownSegment(category: .agentResponses, tokens: 24_200),
                 ContextBreakdownSegment(category: .userMessages, tokens: 3_900),
             ],
-            compactionCount: 0
+            compactionCount: 0,
+            lastTurnUsage: nil
         ),
         previewDuration: SessionDurationSummary(
             firstMessageAt: Date().addingTimeInterval(-1_215),
@@ -2987,7 +2988,8 @@ private func backgroundTaskKindBadge(
                 ContextBreakdownSegment(category: .agentResponses, tokens: 24_200),
                 ContextBreakdownSegment(category: .userMessages, tokens: 3_900),
             ],
-            compactionCount: 1
+            compactionCount: 1,
+            lastTurnUsage: nil
         )
     )
 }

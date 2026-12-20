@@ -6,24 +6,53 @@ import Testing
 
 @Suite
 struct SessionRailTests {
-    @Test func parseUsageUpdateIncludesOptionalCost() {
+    @Test func parseUsageUpdateIncludesOptionalCostAndTurnUsage() {
         let withCost = """
         {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"usage_update","used":53000,"size":200000,"cost":{"amount":0.18,"currency":"USD"}}}}
         """
-        guard case .sessionUpdate("s-1", .usageUpdate(let usageWithCost)) = parseACPMessage(from: Data(withCost.utf8)) else {
+        guard case .sessionUpdate("s-1", .usageUpdate(let usageWithCost, let noTurnUsage)) = parseACPMessage(from: Data(withCost.utf8)) else {
             Issue.record("Expected usageUpdate with cost")
             return
         }
         #expect(usageWithCost == ACPUsage(used: 53_000, size: 200_000, cost: ACPCost(amount: 0.18, currency: "USD")))
+        #expect(noTurnUsage == nil)
+
+        let withTurnUsage = """
+        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"usage_update","used":15513,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":2291,"outputTokens":15,"cachedReadTokens":13207,"cachedWriteTokens":0,"thoughtTokens":12,"totalTokens":15513}}}}}}
+        """
+        guard case .sessionUpdate("s-1", .usageUpdate(let usageWithTurn, let turnUsage)) = parseACPMessage(from: Data(withTurnUsage.utf8)) else {
+            Issue.record("Expected usageUpdate with turnUsage")
+            return
+        }
+        let expectedTurnUsage = ACPPromptUsage(
+            inputTokens: 2_291,
+            outputTokens: 15,
+            thoughtTokens: 12,
+            cachedReadTokens: 13_207,
+            cachedWriteTokens: 0,
+            totalTokens: 15_513
+        )
+        #expect(usageWithTurn == ACPUsage(used: 15_513, size: 1_048_576, cost: nil))
+        #expect(turnUsage == expectedTurnUsage)
+
+        var state = SessionState(sessionId: "s-1", cwd: "/repo")
+        state = applySessionUpdate(.usageUpdate(usageWithTurn, turnUsage: turnUsage), to: state)
+        #expect(state.lastPromptUsage == expectedTurnUsage)
+        #expect(promptCacheHitPercent(state.lastPromptUsage!) == 85)
+
+        // turnUsage が無い usage_update（ターン開始時の used: 0 など）は直前の値を消さない
+        state = applySessionUpdate(.usageUpdate(ACPUsage(used: 0, size: 1_048_576), turnUsage: nil), to: state)
+        #expect(state.lastPromptUsage == expectedTurnUsage)
 
         let withoutCost = """
         {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"usage_update","used":12000,"size":1048576}}}
         """
-        guard case .sessionUpdate("s-1", .usageUpdate(let usageWithoutCost)) = parseACPMessage(from: Data(withoutCost.utf8)) else {
+        guard case .sessionUpdate("s-1", .usageUpdate(let usageWithoutCost, let missingTurnUsage)) = parseACPMessage(from: Data(withoutCost.utf8)) else {
             Issue.record("Expected usageUpdate without cost")
             return
         }
         #expect(usageWithoutCost == ACPUsage(used: 12_000, size: 1_048_576, cost: nil))
+        #expect(missingTurnUsage == nil)
     }
 
     @Test func parseSessionInfoUpdateParsesTitleAndUpdatedAtAndAppliesPartially() {
