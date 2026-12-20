@@ -3016,6 +3016,23 @@
         }
       }
     },
+    "File not found" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File not found"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルが見つかりません"
+          }
+        }
+      }
+    },
     "Filter Active" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4466,6 +4483,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "削除対象はありませんでした。"
+          }
+        }
+      }
+    },
+    "OK" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
           }
         }
       }

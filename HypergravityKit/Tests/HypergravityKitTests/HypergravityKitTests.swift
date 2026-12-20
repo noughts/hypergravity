@@ -584,6 +584,51 @@ struct HypergravityKitTests {
         #expect(missingSelection.selectedURL == nil)
     }
 
+    @Test func quickLookPreviewURLsForThumbnailsFallsBackToInlineAndSkipsMissingFiles() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "hypergravity-ql-thumb-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let existingFile = tempRoot.appending(path: "existing.png")
+        try Data([9, 8, 7]).write(to: existingFile)
+
+        let deletedFile = tempRoot.appending(path: "deleted.png")
+        let deletedInlinePath = tempRoot.appending(path: "deleted-inline.png")
+        let inlineWithDeletedURI = ACPImageContent(
+            id: "inline-deleted",
+            data: Data([1, 2, 3]),
+            mimeType: "image/png",
+            uri: deletedInlinePath.absoluteString,
+            filename: "deleted-inline.png"
+        )
+
+        let thumbnails: [ToolCallThumbnail] = [
+            .file(existingFile),
+            .file(deletedFile),
+            .inline(inlineWithDeletedURI),
+        ]
+
+        let resolvedInline = quickLookPreviewURLs(
+            for: thumbnails,
+            selecting: ToolCallThumbnail.inline(inlineWithDeletedURI).id,
+            temporaryDirectory: tempRoot
+        )
+        #expect(resolvedInline.urls.count == 2)
+        #expect(resolvedInline.urls[0] == existingFile)
+        #expect(resolvedInline.urls[1].lastPathComponent == "deleted-inline.png")
+        #expect(resolvedInline.selectedURL == resolvedInline.urls[1])
+        #expect((try? Data(contentsOf: resolvedInline.urls[1])) == Data([1, 2, 3]))
+
+        let resolvedMissing = quickLookPreviewURLs(
+            for: thumbnails,
+            selecting: ToolCallThumbnail.file(deletedFile).id,
+            temporaryDirectory: tempRoot
+        )
+        #expect(resolvedMissing.urls.count == 2)
+        #expect(resolvedMissing.selectedURL == nil)
+    }
+
     @Test func resolveQuickLookSelectionMatchesItemOrFallsBackToSingleURL() {
         let urlA = URL(filePath: "/tmp/a.png")
         let urlB = URL(filePath: "/tmp/b.png")

@@ -150,24 +150,65 @@ nonisolated func quickLookPreviewURL(
     }
 }
 
+private nonisolated func resolveQuickLookPreviewURLs<Item: Identifiable>(
+    for items: [Item],
+    selecting selectedId: String,
+    resolve: (Item) -> URL?
+) -> (urls: [URL], selectedURL: URL?) where Item.ID == String {
+    var urls: [URL] = []
+    var selectedURL: URL?
+    for item in items {
+        guard !Task.isCancelled else { return ([], nil) }
+        guard let url = resolve(item) else {
+            continue
+        }
+        urls.append(url)
+        if item.id == selectedId {
+            selectedURL = url
+        }
+    }
+    return (urls, selectedURL)
+}
+
 /// 副作用: 複数の画像に対する Quick Look プレビュー用 URL と、選択対象に対応する URL を解決する。
 nonisolated func quickLookPreviewURLs(
     for images: [ACPImageContent],
     selecting selectedId: String,
     temporaryDirectory: URL = FileManager.default.temporaryDirectory
 ) -> (urls: [URL], selectedURL: URL?) {
-    var urls: [URL] = []
-    var selectedURL: URL?
-    for image in images {
-        guard let url = quickLookPreviewURL(for: image, temporaryDirectory: temporaryDirectory) else {
-            continue
-        }
-        urls.append(url)
-        if image.id == selectedId {
-            selectedURL = url
-        }
+    resolveQuickLookPreviewURLs(for: images, selecting: selectedId) {
+        quickLookPreviewURL(for: $0, temporaryDirectory: temporaryDirectory)
     }
-    return (urls, selectedURL)
+}
+
+/// 副作用: サムネイルを Quick Look で開くためのローカルファイル URL を解決する。
+/// インライン画像の場合は読み取り可能な元ファイルがあればそれを返し、なければ一時ディレクトリへ書き出す。
+/// ファイル参照のみの場合は読み取り可能なローカルファイルだけを有効とする。
+nonisolated func quickLookPreviewURL(
+    for thumbnail: ToolCallThumbnail,
+    temporaryDirectory: URL = FileManager.default.temporaryDirectory
+) -> URL? {
+    switch thumbnail {
+    case .inline(let image):
+        return quickLookPreviewURL(for: image, temporaryDirectory: temporaryDirectory)
+    case .file(let url):
+        guard let fileURL = normalizedLocalFileURL(for: url),
+              isReadableLocalFile(fileURL) else {
+            return nil
+        }
+        return fileURL
+    }
+}
+
+/// 副作用: 複数のサムネイルに対する Quick Look プレビュー用 URL と、選択対象に対応する URL を解決する。
+nonisolated func quickLookPreviewURLs(
+    for thumbnails: [ToolCallThumbnail],
+    selecting selectedId: String,
+    temporaryDirectory: URL = FileManager.default.temporaryDirectory
+) -> (urls: [URL], selectedURL: URL?) {
+    resolveQuickLookPreviewURLs(for: thumbnails, selecting: selectedId) {
+        quickLookPreviewURL(for: $0, temporaryDirectory: temporaryDirectory)
+    }
 }
 
 nonisolated func resolveQuickLookSelection(url: URL, in items: [URL]) -> (urls: [URL], selectedIndex: Int) {
@@ -195,13 +236,65 @@ final class QuickLookPreviewController: NSObject, QLPreviewPanelDataSource {
 
     /// 副作用: 画像配列のローカル URL をバックグラウンドで解決し、共有の `QLPreviewPanel` を前面に表示する。
     func show(images: [ACPImageContent], selecting selectedId: String) {
+        presentResolved(
+            resolve: {
+                let resolved = quickLookPreviewURLs(for: images, selecting: selectedId)
+                return (resolved.urls, resolved.selectedURL, nil)
+            },
+            onMissing: nil
+        )
+    }
+
+    /// 副作用: サムネイル配列のローカル URL をバックグラウンドで解決し、共有の `QLPreviewPanel` を前面に表示する。
+    /// 選択対象が読み取り不可でインラインデータもない場合は兄弟の I/O や壊れたパス表示を避けて `onMissing` を呼ぶ。
+    func show(
+        thumbnails: [ToolCallThumbnail],
+        selecting selectedId: String,
+        onMissing: ((URL?) -> Void)? = nil
+    ) {
+        presentResolved(
+            resolve: {
+                guard let selectedIndex = thumbnails.firstIndex(where: { $0.id == selectedId }) else {
+                    return ([], nil, nil)
+                }
+                let selected = thumbnails[selectedIndex]
+                guard let selectedURL = quickLookPreviewURL(for: selected) else {
+                    return ([], nil, selected.fileURL)
+                }
+                guard !Task.isCancelled else { return ([], nil, nil) }
+                var urls: [URL] = []
+                for (index, thumbnail) in thumbnails.enumerated() {
+                    guard !Task.isCancelled else { return ([], nil, nil) }
+                    if index == selectedIndex {
+                        urls.append(selectedURL)
+                    } else if let url = quickLookPreviewURL(for: thumbnail) {
+                        urls.append(url)
+                    }
+                }
+                return (urls, selectedURL, nil)
+            },
+            onMissing: onMissing
+        )
+    }
+
+    private func presentResolved(
+        resolve: @escaping @Sendable () -> (urls: [URL], selectedURL: URL?, missingURL: URL?),
+        onMissing: ((URL?) -> Void)?
+    ) {
         previewTask?.cancel()
         previewTask = Task {
-            let resolved = await Task.detached(priority: .userInitiated) {
-                quickLookPreviewURLs(for: images, selecting: selectedId)
-            }.value
-            guard !Task.isCancelled, let selectedURL = resolved.selectedURL else { return }
+            let worker = Task.detached(priority: .userInitiated, operation: resolve)
+            let resolved = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
             previewTask = nil
+            guard let selectedURL = resolved.selectedURL else {
+                onMissing?(resolved.missingURL)
+                return
+            }
             present(url: selectedURL, in: resolved.urls)
         }
     }
