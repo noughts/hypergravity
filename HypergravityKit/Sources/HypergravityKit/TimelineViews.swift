@@ -692,10 +692,6 @@ struct MarkdownTextViewRepresentable: NSViewRepresentable {
               let textContainer = textView.textContainer else {
             return nil
         }
-        let inlineTextView = textView as? InlineCodeNSTextView
-        inlineTextView?.isMeasuringSize = true
-        defer { inlineTextView?.isMeasuringSize = false }
-
         let entry = coordinator.renderedEntry
         let verticalInset = textView.textContainerInset.height * 2
 
@@ -703,17 +699,13 @@ struct MarkdownTextViewRepresentable: NSViewRepresentable {
             if let unconstrained = entry?.unconstrainedSize {
                 return unconstrained
             }
-            let previousContainerSize = textContainer.containerSize
             let measured = measureSize(
                 width: .greatestFiniteMagnitude,
+                textView: textView,
                 layoutManager: layoutManager,
                 textContainer: textContainer,
                 verticalInset: verticalInset
             )
-            if previousContainerSize.width > 0,
-               previousContainerSize.width < .greatestFiniteMagnitude {
-                textContainer.containerSize = previousContainerSize
-            }
             entry?.unconstrainedSize = measured.size
             return measured.size
         }
@@ -745,18 +737,12 @@ struct MarkdownTextViewRepresentable: NSViewRepresentable {
         // 1 行に収まるテキストは、提案幅が理想幅以上である限り折り返しが発生せず高さが不変
         if let unconstrained = entry?.unconstrainedSize,
            targetWidth >= unconstrained.width {
-            if abs(textContainer.containerSize.width - targetWidth) > 0.01 {
-                textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
-            }
             let size = CGSize(width: targetWidth, height: unconstrained.height)
             coordinator.lastMeasurement = (size: size, usedWidth: unconstrained.width)
             return size
         }
 
         if let cached = entry?.measuredSize(for: targetWidth) {
-            if abs(textContainer.containerSize.width - targetWidth) > 0.01 {
-                textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
-            }
             let size = CGSize(width: targetWidth, height: cached.height)
             coordinator.lastMeasurement = (size: size, usedWidth: cached.usedWidth)
             return size
@@ -764,6 +750,7 @@ struct MarkdownTextViewRepresentable: NSViewRepresentable {
 
         let measured = measureSize(
             width: targetWidth,
+            textView: textView,
             layoutManager: layoutManager,
             textContainer: textContainer,
             verticalInset: verticalInset
@@ -779,14 +766,25 @@ struct MarkdownTextViewRepresentable: NSViewRepresentable {
 
     private func measureSize(
         width targetWidth: CGFloat,
+        textView: NSTextView,
         layoutManager: NSLayoutManager,
         textContainer: NSTextContainer,
         verticalInset: CGFloat
     ) -> (size: CGSize, usedWidth: CGFloat, isSingleLine: Bool) {
-        if abs(textContainer.containerSize.width - targetWidth) > 0.01
-            || textContainer.containerSize.height != .greatestFiniteMagnitude {
-            textContainer.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
+        let inlineTextView = textView as? InlineCodeNSTextView
+        let previousContainerWidth = textContainer.containerSize.width
+        inlineTextView?.isMeasuringSize = true
+        defer {
+            // `sizeThatFits` は `Grid` 等のレイアウトプローブで実幅と異なる狭い幅を計測することがある。
+            // `frame.width` が変わらない場合は `setFrameSize` が再呼出されないため、終了時に実フレーム幅へ戻す。
+            let restoreWidth = textView.frame.width > 0 ? textView.frame.width : previousContainerWidth
+            if restoreWidth > 0, restoreWidth < .greatestFiniteMagnitude {
+                setTextContainerWidthIfNeeded(restoreWidth, on: textContainer)
+            }
+            inlineTextView?.isMeasuringSize = false
         }
+
+        setTextContainerWidthIfNeeded(targetWidth, on: textContainer)
         layoutManager.ensureLayout(for: textContainer)
         let used = layoutManager.usedRect(for: textContainer)
         let usedWidth = ceil(used.maxX + textContainer.lineFragmentPadding)
@@ -865,12 +863,19 @@ final class InlineCodeNSTextView: NSTextView {
         super.setFrameSize(newSize)
         guard !isMeasuringSize,
               let textContainer,
-              newSize.width > 0,
-              abs(textContainer.containerSize.width - newSize.width) > 0.01 else {
+              newSize.width > 0 else {
             return
         }
-        textContainer.containerSize = NSSize(width: newSize.width, height: .greatestFiniteMagnitude)
+        setTextContainerWidthIfNeeded(newSize.width, on: textContainer)
     }
+}
+
+private func setTextContainerWidthIfNeeded(_ width: CGFloat, on textContainer: NSTextContainer) {
+    guard abs(textContainer.containerSize.width - width) > 0.01
+        || textContainer.containerSize.height != .greatestFiniteMagnitude else {
+        return
+    }
+    textContainer.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
 }
 
 private final class MarkdownLayoutManager: NSLayoutManager {

@@ -99,23 +99,28 @@ struct TimelinePerformanceRegressionTests {
         _ = representable.measureSize(proposal: ProposedViewSize(width: nil, height: nil), in: textView, coordinator: coordinator)
         #expect(abs(textContainer.containerSize.width - 650) < 0.01)
 
-        // 縮小リサイズ時に再入 setFrameSize で古い幅へ書き戻されず、高さが増加すること
+        // 縮小リサイズ時に再入 setFrameSize で古い幅へ書き戻されず、高さが増加すること。
+        // また計測終了後は実フレーム幅（650）へ戻り、単なるプローブでコンテナ幅が壊れないこと。
         let narrow = try #require(
             representable.measureSize(proposal: ProposedViewSize(width: 320, height: nil), in: textView, coordinator: coordinator)
         )
-        #expect(abs(textContainer.containerSize.width - 320) < 0.01)
+        #expect(abs(textContainer.containerSize.width - 650) < 0.01)
         #expect(narrow.height > wide.height)
 
-        // 拡大リサイズ時に高さが縮小すること
+        // setFrameSize で実フレーム幅が確定するとコンテナ幅も追従すること
         textView.setFrameSize(narrow)
+        #expect(abs(textContainer.containerSize.width - 320) < 0.01)
+
+        // 拡大リサイズ時に高さが縮小し、計測後は実フレーム幅（320）へ戻ること
         let wider = try #require(
             representable.measureSize(proposal: ProposedViewSize(width: 900, height: nil), in: textView, coordinator: coordinator)
         )
-        #expect(abs(textContainer.containerSize.width - 900) < 0.01)
+        #expect(abs(textContainer.containerSize.width - 320) < 0.01)
         #expect(wider.height < wide.height)
 
         // 再び縮小幅へ戻してもキャッシュに古い高さが残っていないこと
         textView.setFrameSize(wider)
+        #expect(abs(textContainer.containerSize.width - 900) < 0.01)
         let narrowAgain = try #require(
             representable.measureSize(proposal: ProposedViewSize(width: 320, height: nil), in: textView, coordinator: coordinator)
         )
@@ -204,6 +209,89 @@ struct TimelinePerformanceRegressionTests {
         }
 
         window.contentView = nil
+    }
+
+    @MainActor
+    @Test func markdownTableInlineCodeDoesNotCollapseDuringStreaming() async throws {
+        let fullMarkdown = #"""
+        ### ベンチマーク結果
+        `infer` は GPU 純粋推論時間、`enc` はエンコード時間、`e2e` は HTTP 往復実測です。
+
+        | GPU (単価) | 解像度 (×4) | VAE | `infer` | `enc` | `e2e` | VRAM | 推論コスト/枚 |
+        |---|---|---|---:|---:|---:|---:|---:|
+        | **RTX 4090** (`$1.34/hr`) | 256² → 1024² | FLUX | 437.3 ms | 4.1 ms | 1.54 s | 7.6 GB | `$0.00016` |
+        | **RTX 4090** (`$1.34/hr`) | 256² → 1024² | TAEF1 | 176.9 ms | 4.0 ms | 1.45 s | 4.6 GB | `$0.00007` |
+        | **RTX 5090** (`$1.89/hr`) | 512² → 2048² | FLUX | 1,855.4 ms | 18.5 ms | 4.16 s | 6.7 GB | `$0.00097` |
+        | **H100 SXM** (`$5.89/hr`) | 1024² → 4096² | TAEF1 | **1,160.7 ms** | 74.2 ms | **3.45 s** | 8.6 GB | `$0.00190` |
+        """#
+
+        func makeRootView(text: String) -> some View {
+            NavigationSplitView {
+                Text("Sidebar").frame(width: 240)
+            } detail: {
+                TimelineScrollView(
+                    session: SessionState(
+                        sessionId: "table-stream-repro",
+                        cwd: "/tmp",
+                        title: "Table Stream Repro",
+                        timeline: [
+                            .userMessage(id: "u1", text: "検証して"),
+                            .agentMessage(id: "a1", text: text),
+                        ],
+                        isRunning: false
+                    ),
+                    thoughtTranslationStrategy: .highFidelity
+                )
+                .inspector(isPresented: .constant(true)) {
+                    Text("Inspector").frame(width: 280)
+                }
+            }
+        }
+
+        let window = makeOffscreenWindow(width: 1710, height: 900)
+        let hostingView = NSHostingView(rootView: makeRootView(text: ""))
+        window.contentView = hostingView
+        window.setContentSize(NSSize(width: 1710, height: 900))
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+
+        let chars = Array(fullMarkdown)
+        var chunkEnd = 0
+        while chunkEnd < chars.count {
+            chunkEnd = min(chars.count, chunkEnd + 18)
+            hostingView.rootView = makeRootView(text: String(chars[0..<chunkEnd]))
+            window.layoutIfNeeded()
+        }
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+
+        let textViews = collectTextViews(in: hostingView)
+        #expect(textViews.count >= 11)
+
+        for (index, tv) in textViews.enumerated() {
+            let layoutManager = try #require(tv.layoutManager)
+            let textContainer = try #require(tv.textContainer)
+            #expect(
+                abs(textContainer.containerSize.width - tv.frame.width) <= 0.5,
+                "view[\(index)] '\(tv.string)' container.w=\(textContainer.containerSize.width) != frame.w=\(tv.frame.width)"
+            )
+            layoutManager.ensureLayout(for: textContainer)
+            let lines = lineCount(in: layoutManager)
+            if tv.string.count <= 10 {
+                #expect(lines == 1, "view[\(index)] '\(tv.string)' unexpectedly wrapped to \(lines) lines (frame.w=\(tv.frame.width))")
+            }
+        }
+
+        window.contentView = nil
+    }
+
+    private func lineCount(in layoutManager: NSLayoutManager) -> Int {
+        var count = 0
+        let fullGlyphRange = NSRange(location: 0, length: layoutManager.numberOfGlyphs)
+        layoutManager.enumerateLineFragments(forGlyphRange: fullGlyphRange) { _, _, _, _, _ in
+            count += 1
+        }
+        return count
     }
 
     @MainActor
