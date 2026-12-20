@@ -1282,25 +1282,7 @@ final class HypergravityStore {
         if resolvedSessionId != summarySessionId {
             loadedSessions.removeValue(forKey: summarySessionId)
             cachedPullRequestRefsBySessionId.removeValue(forKey: summarySessionId)
-            loadedSessions[resolvedSessionId] = SessionState(
-                sessionId: resolvedSessionId,
-                cwd: updated.cwd,
-                additionalDirectories: updated.additionalDirectories,
-                title: updated.title,
-                updatedAt: updated.updatedAt,
-                timeline: updated.timeline,
-                configOptions: updated.configOptions,
-                availableCommands: updated.availableCommands,
-                usage: updated.usage,
-                responseMetrics: updated.responseMetrics,
-                pendingPermissions: updated.pendingPermissions,
-                pendingElicitations: updated.pendingElicitations,
-                isRunning: updated.isRunning,
-                isWaitingForBackgroundTasks: updated.isWaitingForBackgroundTasks,
-                errorMessage: updated.errorMessage,
-                gitBranch: updated.gitBranch,
-                isWorktree: updated.isWorktree
-            )
+            loadedSessions[resolvedSessionId] = updated.updating(sessionId: resolvedSessionId)
             if activeSessionId == summarySessionId {
                 activeSessionId = resolvedSessionId
             }

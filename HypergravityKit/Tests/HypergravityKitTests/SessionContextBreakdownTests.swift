@@ -54,6 +54,60 @@ struct SessionContextBreakdownTests {
         #expect(breakdown?.totalUsedTokens == 12_200)
         #expect(breakdown?.contextWindowSize == 0)
         #expect(breakdown?.segments.reduce(0) { $0 + $1.tokens } == 12_200)
+        #expect(breakdown?.lastTurnUsage == ACPPromptUsage(
+            inputTokens: 12_000,
+            outputTokens: 200,
+            cachedReadTokens: 0,
+            cachedWriteTokens: nil,
+            totalTokens: 12_200
+        ))
+    }
+
+    @Test func aggregatesLastTurnCacheUsageFromTranscriptAndPreservesCompletedTurnOnPendingUserInput() {
+        let twoTurnLines = [
+            #"{"step_index":0,"type":"USER_INPUT","content":"Turn 1"}"#,
+            #"{"step_index":1,"type":"PLANNER_RESPONSE","input_tokens":15409,"cache_read_tokens":0,"output_tokens":75,"content":"Step 1"}"#,
+            #"{"step_index":2,"type":"GENERIC","content":"tool output"}"#,
+            #"{"step_index":3,"type":"PLANNER_RESPONSE","input_tokens":2313,"cache_read_tokens":13205,"output_tokens":7,"content":"Done 1"}"#,
+            #"{"step_index":4,"type":"USER_INPUT","content":"Turn 2"}"#,
+            #"{"step_index":5,"type":"PLANNER_RESPONSE","input_tokens":2130,"cache_read_tokens":13469,"output_tokens":16,"content":"Done 2"}"#,
+            #"{"step_index":6,"type":"USER_INPUT","content":"Turn 3 pending"}"#,
+        ].joined(separator: "\n")
+
+        let breakdown = parseSessionContextBreakdown(from: twoTurnLines, reportedUsage: nil)
+        #expect(breakdown?.lastTurnUsage == ACPPromptUsage(
+            inputTokens: 2_130,
+            outputTokens: 16,
+            cachedReadTokens: 13_469,
+            cachedWriteTokens: nil,
+            totalTokens: 15_615
+        ))
+        #expect(breakdown?.lastTurnUsage.flatMap(promptCacheHitPercent) == 86)
+
+        // 複数ステップの 1 ターンではステップ合計が agy acp の turnUsage と一致する
+        let singleMultiStepTurn = [
+            #"{"step_index":0,"type":"USER_INPUT","content":"Run tool"}"#,
+            #"{"step_index":1,"type":"PLANNER_RESPONSE","input_tokens":15409,"cache_read_tokens":0,"output_tokens":75}"#,
+            #"{"step_index":2,"type":"PLANNER_RESPONSE","input_tokens":2313,"cache_read_tokens":13205,"output_tokens":7}"#,
+        ].joined(separator: "\n")
+        let multiStepBreakdown = parseSessionContextBreakdown(from: singleMultiStepTurn, reportedUsage: nil)
+        #expect(multiStepBreakdown?.lastTurnUsage == ACPPromptUsage(
+            inputTokens: 17_722,
+            outputTokens: 82,
+            cachedReadTokens: 13_205,
+            cachedWriteTokens: nil,
+            totalTokens: 31_009
+        ))
+        #expect(multiStepBreakdown?.lastTurnUsage.flatMap(promptCacheHitPercent) == 43)
+
+        // cache_read_tokens が記録されていない場合は cachedReadTokens を nil のままにする
+        let withoutCacheField = [
+            #"{"step_index":0,"type":"USER_INPUT","content":"No cache field"}"#,
+            #"{"step_index":1,"type":"PLANNER_RESPONSE","input_tokens":5000,"output_tokens":100}"#,
+        ].joined(separator: "\n")
+        let noCacheBreakdown = parseSessionContextBreakdown(from: withoutCacheField, reportedUsage: nil)
+        #expect(noCacheBreakdown?.lastTurnUsage?.cachedReadTokens == nil)
+        #expect(noCacheBreakdown?.lastTurnUsage.flatMap(promptCacheHitPercent) == nil)
     }
 
     @Test func detectsCompactionAndCountsOnlyPostCompactionConversationWeight() {

@@ -26,6 +26,7 @@ nonisolated struct SessionContextBreakdown: Equatable, Sendable {
     let contextWindowSize: Int
     let segments: [ContextBreakdownSegment]
     let compactionCount: Int
+    let lastTurnUsage: ACPPromptUsage?
 
     var freeTokens: Int {
         max(0, contextWindowSize - totalUsedTokens)
@@ -117,6 +118,37 @@ private nonisolated func estimatedToolCallsTokens(_ toolCalls: [ContextTranscrip
     }
     guard bytes > 0 else { return 0 }
     return max(1, Int((Double(bytes) / 3.8).rounded()))
+}
+
+private nonisolated func lastTurnUsage(from records: [ContextTranscriptLineRecord]) -> ACPPromptUsage? {
+    var inputTokens = 0
+    var cachedReadTokens: Int?
+    var outputTokens = 0
+    var hasTokens = false
+
+    for record in records.reversed() {
+        if record.type == "USER_INPUT", hasTokens {
+            break
+        }
+        guard record.type == "PLANNER_RESPONSE",
+              record.inputTokens != nil || record.cacheReadTokens != nil || record.outputTokens != nil else {
+            continue
+        }
+        inputTokens += max(record.inputTokens ?? 0, 0)
+        if let cachedRead = record.cacheReadTokens {
+            cachedReadTokens = (cachedReadTokens ?? 0) + max(cachedRead, 0)
+        }
+        outputTokens += max(record.outputTokens ?? 0, 0)
+        hasTokens = true
+    }
+
+    guard hasTokens else { return nil }
+    return ACPPromptUsage(
+        inputTokens: inputTokens,
+        outputTokens: outputTokens,
+        cachedReadTokens: cachedReadTokens,
+        totalTokens: inputTokens + (cachedReadTokens ?? 0) + outputTokens
+    )
 }
 
 /// `transcript_full.jsonl`（または `transcript.jsonl`）のテキストと ACP の `usage` から
@@ -248,7 +280,8 @@ nonisolated func parseSessionContextBreakdown(
         totalUsedTokens: totalUsedTokens,
         contextWindowSize: contextWindowSize,
         segments: segments,
-        compactionCount: compactionCount
+        compactionCount: compactionCount,
+        lastTurnUsage: lastTurnUsage(from: records)
     )
 }
 
