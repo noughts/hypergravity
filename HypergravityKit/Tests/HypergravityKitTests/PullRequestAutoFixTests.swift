@@ -554,9 +554,7 @@ struct PullRequestAutoFixTests {
         let session = SessionState(
             sessionId: "s1",
             cwd: "/repo/a",
-            timeline: [
-                .agentMessage(id: "a1", text: "Created \(timelinePR.url.absoluteString)")
-            ]
+            timeline: [makeExecuteToolCall(id: "t1", outputText: timelinePR.url.absoluteString)]
         )
         let summary = ACPSessionSummary(sessionId: "s1", cwd: "/repo/a", title: "Multi PR", updatedAt: nil)
 
@@ -594,9 +592,7 @@ struct PullRequestAutoFixTests {
         let session = SessionState(
             sessionId: "s1",
             cwd: "/repo/a",
-            timeline: [
-                .agentMessage(id: "a1", text: "Created \(secondPR.url.absoluteString)")
-            ]
+            timeline: [makeExecuteToolCall(id: "t1", outputText: secondPR.url.absoluteString)]
         )
         let summary = ACPSessionSummary(sessionId: "s1", cwd: "/repo/a", title: "Multi PR", updatedAt: nil)
 
@@ -640,12 +636,12 @@ struct PullRequestAutoFixTests {
         let s1 = SessionState(
             sessionId: "s1",
             cwd: "/repo/a",
-            timeline: [.userMessage(id: "u1", text: sharedPR.url.absoluteString)]
+            timeline: [makeExecuteToolCall(id: "t1", outputText: sharedPR.url.absoluteString)]
         )
         let s2 = SessionState(
             sessionId: "s2",
             cwd: "/repo/b",
-            timeline: [.userMessage(id: "u2", text: sharedPR.url.absoluteString)]
+            timeline: [makeExecuteToolCall(id: "t2", outputText: sharedPR.url.absoluteString)]
         )
         let resolution = resolvePullRequestAutoFixTargets(
             pullRequestsByCwd: [:],
@@ -683,7 +679,7 @@ struct PullRequestAutoFixTests {
         let session = SessionState(
             sessionId: "s1",
             cwd: "/repo/a",
-            timeline: [.agentMessage(id: "a1", text: "See \(unrelatedPR.url.absoluteString)")]
+            timeline: [makeExecuteToolCall(id: "t1", outputText: unrelatedPR.url.absoluteString)]
         )
         let resolution = resolvePullRequestAutoFixTargets(
             pullRequestsByCwd: ["/repo/a": projectPR],

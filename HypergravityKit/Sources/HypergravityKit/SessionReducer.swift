@@ -398,7 +398,7 @@ nonisolated func prunedUnreadSessionIds(
     }
 }
 
-/// セッションに紐づく PR（現在ブランチ + ロード済みタイムライン上の PR）が 1 件以上あり、
+/// セッションに紐づく PR（現在ブランチ + このセッションで作成された PR）が 1 件以上あり、
 /// そのすべてがマージ済みかどうかを判定する。
 nonisolated func isSessionAllPullRequestsMerged(
     _ session: ACPSessionSummary,

@@ -498,32 +498,32 @@ struct SessionMetricsAndArchiveTests {
                 sessionId: "s-all-merged",
                 cwd: "/tmp/all-merged",
                 timeline: [
-                    .agentMessage(id: "a1", text: prMerged1.url.absoluteString),
-                    .agentMessage(id: "a2", text: prMerged2.url.absoluteString)
+                    makeExecuteToolCall(id: "t1", outputText: prMerged1.url.absoluteString),
+                    makeExecuteToolCall(id: "t2", outputText: prMerged2.url.absoluteString)
                 ]
             ),
             "s-partial-open": SessionState(
                 sessionId: "s-partial-open",
                 cwd: "/tmp/partial-open",
                 timeline: [
-                    .agentMessage(id: "a1", text: prMerged1.url.absoluteString),
-                    .agentMessage(id: "a2", text: prOpen.url.absoluteString)
+                    makeExecuteToolCall(id: "t1", outputText: prMerged1.url.absoluteString),
+                    makeExecuteToolCall(id: "t2", outputText: prOpen.url.absoluteString)
                 ]
             ),
             "s-partial-closed": SessionState(
                 sessionId: "s-partial-closed",
                 cwd: "/tmp/partial-closed",
                 timeline: [
-                    .agentMessage(id: "a1", text: prMerged1.url.absoluteString),
-                    .agentMessage(id: "a2", text: prClosed.url.absoluteString)
+                    makeExecuteToolCall(id: "t1", outputText: prMerged1.url.absoluteString),
+                    makeExecuteToolCall(id: "t2", outputText: prClosed.url.absoluteString)
                 ]
             ),
             "s-timeline-merged": SessionState(
                 sessionId: "s-timeline-merged",
                 cwd: "/tmp/timeline-merged",
                 timeline: [
-                    .agentMessage(id: "a1", text: prMerged1.url.absoluteString),
-                    .agentMessage(id: "a2", text: prMerged2.url.absoluteString)
+                    makeExecuteToolCall(id: "t1", outputText: prMerged1.url.absoluteString),
+                    makeExecuteToolCall(id: "t2", outputText: prMerged2.url.absoluteString)
                 ]
             )
         ]
@@ -562,7 +562,7 @@ struct SessionMetricsAndArchiveTests {
         let loaded = SessionState(
             sessionId: "s1",
             cwd: "/tmp/house-books",
-            timeline: [.agentMessage(id: "a1", text: "See \(unrelatedOpen.url.absoluteString)")]
+            timeline: [makeExecuteToolCall(id: "t1", outputText: unrelatedOpen.url.absoluteString)]
         )
 
         let result = mergedActiveSessions(

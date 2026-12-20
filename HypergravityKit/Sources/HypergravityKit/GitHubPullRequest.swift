@@ -299,32 +299,46 @@ nonisolated func extractGitHubPullRequestRefs(from text: String) -> [GitHubPullR
     return refs
 }
 
-/// セッションのタイムライン（ユーザー発話・エージェント応答・コマンド実行ツール入出力）から GitHub PR 参照を出現順に重複排除して抽出する。
-/// ファイル読み取りや検索など非実行系ツールの出力に含まれる過去の参考リンクを誤検出しないよう、ツール呼び出しは `kind == "execute"` のみを対象にする。
+private nonisolated let pullRequestCreationCommandRegex = try! NSRegularExpression(
+    pattern: #"(?:^|[\n;&|(`])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*(?:[^\s"'`;&|()]*/)?gh\s+pr\s+create(?=$|\s|["'`;|&)])"#
+)
+
+private nonisolated func executedCommandText(from state: ToolCallState) -> String? {
+    if let command = commandLine(from: state.rawInput) {
+        return command
+    }
+    return state.title.isEmpty ? nil : state.title
+}
+
+private nonisolated func isPullRequestCreationCommand(_ command: String) -> Bool {
+    guard command.utf8.contains("gh".utf8),
+          command.utf8.contains("pr".utf8),
+          command.utf8.contains("create".utf8) else {
+        return false
+    }
+    let range = NSRange(location: 0, length: command.utf16.count)
+    return pullRequestCreationCommandRegex.firstMatch(in: command, range: range) != nil
+}
+
+/// セッションのタイムラインから、このセッションで実際に作成された GitHub PR 参照を出現順に重複排除して抽出する。
+/// 過去の PR を参照・検索・言及しただけのメッセージを誤検出しないよう、完了済みの `execute` ツールで
+/// `gh pr create` を実行し、その出力（`outputText`）に返された PR URL のみを対象にする。
 nonisolated func extractGitHubPullRequestRefs(from timeline: [TimelineItem]) -> [GitHubPullRequestRef] {
     var refs: [GitHubPullRequestRef] = []
     var seen = Set<GitHubPullRequestRef>()
 
-    func append(from text: String?) {
-        guard let text, !text.isEmpty else { return }
-        for ref in extractGitHubPullRequestRefs(from: text) where seen.insert(ref).inserted {
-            refs.append(ref)
-        }
-    }
-
     for item in timeline {
-        switch item {
-        case .userMessage(_, let text, _, _):
-            append(from: text)
-        case .agentMessage(_, let text, _):
-            append(from: text)
-        case .toolCall(let state, _):
-            guard state.kind == "execute" else { continue }
-            append(from: state.title)
-            append(from: state.inputText)
-            append(from: state.outputText)
-        case .agentThought, .plan, .error:
-            break
+        guard case .toolCall(let state, _) = item,
+              state.kind == "execute",
+              state.status == .completed,
+              let outputText = state.outputText,
+              !outputText.isEmpty,
+              let command = executedCommandText(from: state),
+              isPullRequestCreationCommand(command) else {
+            continue
+        }
+        for ref in extractGitHubPullRequestRefs(from: outputText) where seen.insert(ref).inserted {
+            refs.append(ref)
         }
     }
     return refs
@@ -1065,9 +1079,9 @@ nonisolated func mergeRepositoriesByCwd(
     return next
 }
 
-/// セッションに紐づく PR 一覧を、現在ブランチの PR とタイムラインに出現した PR 参照から導出する。
+/// セッションに紐づく PR 一覧を、現在ブランチの PR とこのセッションで作成された PR 参照から導出する。
 /// `allowedRepositories` が指定されている場合は、そのリポジトリ群に含まれるタイムライン PR のみを採用する。
-/// 現在ブランチの PR を先頭に置き、残りはオープン系を優先しつつタイムラインで新しく登場した順に並べる。
+/// 現在ブランチの PR を先頭に置き、残りはオープン系を優先しつつ新しく作成された順に並べる。
 nonisolated func resolvedPullRequests(
     for session: SessionState,
     pullRequestsByCwd: [String: GitHubPullRequest],

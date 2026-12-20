@@ -1026,10 +1026,13 @@ struct GitHubPullRequestTests {
         ])
     }
 
-    @Test func extractGitHubPullRequestRefsFromTimelineIgnoresThoughtsAndDeduplicates() {
+    @Test func extractGitHubPullRequestRefsFromTimelineOnlyExtractsCreatedPullRequests() {
         let timeline: [TimelineItem] = [
+            // ユーザー発話・エージェント思考・応答に貼られただけの古い PR URL は無視する
             .userMessage(id: "u1", text: "Please review https://github.com/noughts/hypergravity/pull/10"),
             .agentThought(id: "th1", text: "Maybe look at https://github.com/noughts/hypergravity/pull/999"),
+            .agentMessage(id: "a0", text: "Referenced https://github.com/noughts/hypergravity/pull/42"),
+            // read_file / grep_search などの非実行系ツールは無視する
             .toolCall(
                 ToolCallState(
                     toolCallId: "t0",
@@ -1050,26 +1053,68 @@ struct GitHubPullRequestTests {
                     outputText: "docs/guide.md:10: https://github.com/smartnews/wanderland/pull/1391\n"
                 )
             ),
-            .toolCall(
-                ToolCallState(
-                    toolCallId: "t1",
-                    name: "run_command",
-                    title: "gh pr create",
-                    kind: "execute",
-                    status: .completed,
-                    rawInput: .object(["command": .string("gh pr view https://github.com/noughts/hypergravity/pull/10")]),
-                    outputText: "https://github.com/noughts/hypergravity/pull/11\n"
-                )
+            // rg / git show / gh pr view など execute でも PR 作成ではないコマンドは無視する（実際の再現ケース）
+            makeExecuteToolCall(
+                id: "t-rg",
+                title: "Search PR refs",
+                commandLine: "rg -n \"gh pr create\" HypergravityKit/",
+                outputText: "GitHubPullRequestTests.swift:1: https://github.com/noughts/hypergravity/pull/42\n"
             ),
-            .agentMessage(id: "a1", text: "Created https://github.com/noughts/companion/pull/22 and updated https://github.com/noughts/hypergravity/pull/11.")
+            makeExecuteToolCall(
+                id: "t-git-show",
+                title: "git show",
+                commandLine: "git show 76524f2",
+                outputText: "+ https://github.com/noughts/hypergravity/pull/10\n"
+            ),
+            makeExecuteToolCall(
+                id: "t-view",
+                title: "gh pr view",
+                commandLine: "gh pr view https://github.com/noughts/hypergravity/pull/11",
+                outputText: "https://github.com/noughts/hypergravity/pull/11\n"
+            ),
+            // 失敗した gh pr create や実行中の gh pr create は無視する
+            makeExecuteToolCall(
+                id: "t-failed",
+                status: .failed,
+                commandLine: "gh pr create --title \"dup\"",
+                outputText: "a pull request for branch \"feat\" already exists:\nhttps://github.com/noughts/hypergravity/pull/88\n"
+            ),
+            makeExecuteToolCall(
+                id: "t-pending",
+                status: .inProgress,
+                commandLine: "gh pr create --title \"wip\"",
+                outputText: "https://github.com/noughts/hypergravity/pull/89\n"
+            ),
+            // 完了した gh pr create: --body 内の参考 PR URL は無視し、outputText に返された URL のみ抽出する
+            makeExecuteToolCall(
+                id: "t-create-1",
+                title: "Create PR",
+                commandLine: "gh pr create --title \"feat\" --body \"See https://github.com/noughts/hypergravity/pull/10\"",
+                outputText: "Creating pull request for feat into main in noughts/hypergravity\n\r\r⣾\rhttps://github.com/noughts/hypergravity/pull/11\n"
+            ),
+            // 複合コマンド・環境変数・コマンド置換・絶対パス付きの gh pr create
+            makeExecuteToolCall(
+                id: "t-create-2",
+                title: "Push and create companion PR",
+                commandLine: "git push -u origin HEAD && PR_URL=\"$(GH_TOKEN=xxx /opt/homebrew/bin/gh pr create --title \"companion\")\"",
+                outputText: "https://github.com/noughts/companion/pull/22\n"
+            ),
+            // 重複 URL と title フォールバック
+            makeExecuteToolCall(
+                id: "t-create-3",
+                commandLine: "gh pr create --title \"dup\"",
+                outputText: "https://github.com/noughts/hypergravity/pull/11\n"
+            ),
+            makeExecuteToolCall(
+                id: "t-create-4",
+                commandLine: nil,
+                outputText: "https://github.com/noughts/companion/pull/23\n"
+            ),
+            .agentMessage(id: "a1", text: "Created https://github.com/noughts/companion/pull/24 (actually not from tool output).")
         ]
 
         let refs = extractGitHubPullRequestRefs(from: timeline)
         #expect(refs == [
-            GitHubPullRequestRef(
-                repository: GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "hypergravity"),
-                number: 10
-            ),
             GitHubPullRequestRef(
                 repository: GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "hypergravity"),
                 number: 11
@@ -1077,8 +1122,36 @@ struct GitHubPullRequestTests {
             GitHubPullRequestRef(
                 repository: GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "companion"),
                 number: 22
+            ),
+            GitHubPullRequestRef(
+                repository: GitHubRepositoryRef(host: "github.com", owner: "noughts", name: "companion"),
+                number: 23
             )
         ])
+    }
+
+    @Test func extractGitHubPullRequestRefsIgnoresOldPRReferencesInShellOutputs() {
+        let timeline: [TimelineItem] = [
+            makeExecuteToolCall(
+                id: "t1",
+                title: "Search",
+                commandLine: "echo \"gh pr create\" && cat README.md",
+                outputText: "https://github.com/noughts/hypergravity/pull/10"
+            ),
+            makeExecuteToolCall(
+                id: "t2",
+                title: "Commit",
+                commandLine: "git commit -m \"fix gh pr create parsing\"",
+                outputText: "See https://github.com/noughts/hypergravity/pull/42"
+            ),
+            makeExecuteToolCall(
+                id: "t3",
+                commandLine: "gh api repos/noughts/hypergravity/pulls/11",
+                outputText: "https://github.com/noughts/hypergravity/pull/11"
+            )
+        ]
+
+        #expect(extractGitHubPullRequestRefs(from: timeline).isEmpty)
     }
 
     @Test func buildAndParseBatchPullRequestNumberGraphQL() throws {
@@ -1145,9 +1218,9 @@ struct GitHubPullRequestTests {
             sessionId: "s1",
             cwd: "/tmp/repo",
             timeline: [
-                .agentMessage(id: "a1", text: "Merged https://github.com/noughts/hypergravity/pull/10"),
-                .agentMessage(id: "a2", text: "Opened https://github.com/noughts/companion/pull/11"),
-                .agentMessage(id: "a3", text: "Opened https://github.com/noughts/hypergravity/pull/12")
+                makeExecuteToolCall(id: "t1", outputText: "https://github.com/noughts/hypergravity/pull/10"),
+                makeExecuteToolCall(id: "t2", outputText: "https://github.com/noughts/companion/pull/11"),
+                makeExecuteToolCall(id: "t3", outputText: "https://github.com/noughts/hypergravity/pull/12")
             ]
         )
 
@@ -1277,17 +1350,9 @@ struct GitHubPullRequestTests {
             sessionId: "s-house-books",
             cwd: "/tmp/house-books",
             timeline: [
-                .toolCall(
-                    ToolCallState(
-                        toolCallId: "t1",
-                        name: "run_command",
-                        title: "Check typescript PR",
-                        kind: "execute",
-                        status: .completed,
-                        outputText: "See \(unrelatedPR.url.absoluteString)"
-                    )
-                ),
-                .agentMessage(id: "a1", text: "Also check \(upstreamPR.url.absoluteString) and \(projectPR.url.absoluteString)")
+                makeExecuteToolCall(id: "t1", outputText: unrelatedPR.url.absoluteString),
+                makeExecuteToolCall(id: "t2", outputText: upstreamPR.url.absoluteString),
+                makeExecuteToolCall(id: "t3", outputText: projectPR.url.absoluteString)
             ]
         )
         let byRef: [GitHubPullRequestRef: GitHubPullRequest] = [
@@ -1367,7 +1432,8 @@ struct GitHubPullRequestTests {
             sessionId: "s1",
             cwd: "/tmp/house-books",
             timeline: [
-                .agentMessage(id: "a1", text: "\(unrelatedPR.url.absoluteString) and \(projectPR.url.absoluteString)")
+                makeExecuteToolCall(id: "t1", outputText: unrelatedPR.url.absoluteString),
+                makeExecuteToolCall(id: "t2", outputText: projectPR.url.absoluteString)
             ]
         )
         store.loadedSessions["s1"] = session
@@ -1429,4 +1495,24 @@ private extension PullRequestFetchResult {
         guard case .found(let pr) = self else { return nil }
         return pr
     }
+}
+
+func makeExecuteToolCall(
+    id: String,
+    title: String = "gh pr create",
+    status: ToolCallStatus = .completed,
+    commandLine: String? = "gh pr create",
+    outputText: String?
+) -> TimelineItem {
+    .toolCall(
+        ToolCallState(
+            toolCallId: id,
+            name: "run_command",
+            title: title,
+            kind: "execute",
+            status: status,
+            rawInput: commandLine.map { .object(["CommandLine": .string($0)]) },
+            outputText: outputText
+        )
+    )
 }
