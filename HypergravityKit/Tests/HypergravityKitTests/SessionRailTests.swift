@@ -577,7 +577,7 @@ struct SessionRailTests {
         defer { try? FileManager.default.removeItem(at: imageURL) }
 
         let hostingView = NSHostingView(
-            rootView: ToolCallThumbnailView(thumbnail: .file(imageURL), onPreview: { _ in })
+            rootView: ToolCallThumbnailView(thumbnail: .file(imageURL), onPreview: {})
         )
         let window = NSWindow(
             contentRect: NSRect(x: -10000, y: -10000, width: 320, height: 200),

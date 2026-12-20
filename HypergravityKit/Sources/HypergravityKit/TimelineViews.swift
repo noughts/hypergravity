@@ -1838,31 +1838,49 @@ private struct AgySubagentManagementLabel: View {
 
 private struct ToolCallThumbnailStripView: View {
     let thumbnails: [ToolCallThumbnail]
-
-    private var previewableURLs: [URL] {
-        thumbnails.compactMap(\.fileURL).filter(isReadableLocalFile)
-    }
+    @State private var missingFileURL: URL?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(thumbnails) { thumbnail in
-                    ToolCallThumbnailView(thumbnail: thumbnail) { url in
-                        QuickLookPreviewController.shared.show(url: url, in: previewableURLs)
+                    ToolCallThumbnailView(thumbnail: thumbnail) {
+                        QuickLookPreviewController.shared.show(
+                            thumbnails: thumbnails,
+                            selecting: thumbnail.id
+                        ) { missingURL in
+                            missingFileURL = missingURL
+                        }
                     }
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .alert(
+            "File not found",
+            isPresented: Binding(
+                get: { missingFileURL != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        missingFileURL = nil
+                    }
+                }
+            ),
+            presenting: missingFileURL
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { url in
+            Text(displayLocation(of: url))
+        }
     }
 }
 
 struct ToolCallThumbnailView: View {
     let thumbnail: ToolCallThumbnail
-    let onPreview: (URL) -> Void
+    let onPreview: () -> Void
     @State private var loadedImage: NSImage?
 
-    init(thumbnail: ToolCallThumbnail, onPreview: @escaping (URL) -> Void) {
+    init(thumbnail: ToolCallThumbnail, onPreview: @escaping () -> Void) {
         self.thumbnail = thumbnail
         self.onPreview = onPreview
         switch thumbnail {
@@ -1926,7 +1944,7 @@ struct ToolCallThumbnailView: View {
 
         if let url = thumbnail.fileURL {
             Button {
-                onPreview(url)
+                onPreview()
             } label: {
                 styled
             }

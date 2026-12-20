@@ -326,7 +326,7 @@ struct TimelinePerformanceRegressionTests {
 
         let window = makeOffscreenWindow(width: 400, height: 300)
         let hostingView = NSHostingView(
-            rootView: ToolCallThumbnailView(thumbnail: .file(imageURL), onPreview: { _ in })
+            rootView: ToolCallThumbnailView(thumbnail: .file(imageURL), onPreview: {})
         )
         hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         window.contentView = hostingView

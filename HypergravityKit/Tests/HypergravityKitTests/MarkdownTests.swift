@@ -784,7 +784,7 @@ struct MarkdownTests {
     }
 
     @MainActor
-    @Test func quickLookPreviewControllerSwitchesItemsAndReclaimsPanel() throws {
+    @Test func quickLookPreviewControllerSwitchesItemsAndReclaimsPanel() async throws {
         final class DummyDataSource: NSObject, QLPreviewPanelDataSource {
             func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { 0 }
             func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { nil }
@@ -797,6 +797,7 @@ struct MarkdownTests {
 
         let fileA = tempDir.appending(path: "a.txt")
         let fileB = tempDir.appending(path: "b.txt")
+        let missing = tempDir.appending(path: "missing.png")
         try Data("A".utf8).write(to: fileA)
         try Data("B".utf8).write(to: fileB)
 
@@ -825,6 +826,16 @@ struct MarkdownTests {
         #expect(panel.dataSource === controller)
         #expect(panel.isVisible)
         #expect(panel.currentPreviewItemIndex == 0)
+        #expect(panel.currentPreviewItem?.previewItemURL == fileB)
+
+        // 存在しないファイル参照のみのサムネイルを開いても、パネルの表示項目を壊れたパスで上書きせず通知すること
+        let missingThumbnail = ToolCallThumbnail.file(missing)
+        let reportedURL: URL? = await withCheckedContinuation { continuation in
+            controller.show(thumbnails: [missingThumbnail], selecting: missingThumbnail.id) { url in
+                continuation.resume(returning: url)
+            }
+        }
+        #expect(reportedURL == missing)
         #expect(panel.currentPreviewItem?.previewItemURL == fileB)
     }
 
