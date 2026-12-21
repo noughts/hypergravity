@@ -1345,6 +1345,26 @@ final class HypergravityStore {
         } else {
             loadedSessions[summarySessionId] = updated
         }
+
+        if let committed = loadedSessions[resolvedSessionId],
+           sessionNeedsAskQuestionTranscriptAnswers(committed) {
+            hydrateAskQuestionAnswersFromTranscript(for: resolvedSessionId)
+        }
+    }
+
+    private func hydrateAskQuestionAnswersFromTranscript(for sessionId: String) {
+        Task { [weak self] in
+            let records = await Task.detached(priority: .utility) {
+                loadAskQuestionTranscriptRecords(sessionId: sessionId)
+            }.value
+            guard let self, !records.isEmpty else { return }
+            if let current = self.loadedSessions[sessionId] {
+                let hydrated = applyingAskQuestionTranscriptRecords(records, to: current)
+                if hydrated != current {
+                    self.loadedSessions[sessionId] = hydrated
+                }
+            }
+        }
     }
 
     private func clearLoadingSession(_ sessionId: String) {
@@ -1877,7 +1897,11 @@ final class HypergravityStore {
     func respondToElicitation(_ request: ACPElicitationRequest, response: ElicitationResponse) {
         guard let client else { return }
         if let current = loadedSessions[request.sessionId] {
-            loadedSessions[request.sessionId] = removeElicitationRequest(id: request.id, from: current)
+            var next = removeElicitationRequest(id: request.id, from: current)
+            if let answerOutput = formatElicitationResponseAsAskQuestionOutput(request: request, response: response) {
+                next = recordAskQuestionAnswer(answerOutput, in: next)
+            }
+            loadedSessions[request.sessionId] = next
         }
         Task {
             do {

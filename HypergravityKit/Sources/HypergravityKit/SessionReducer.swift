@@ -1549,7 +1549,7 @@ nonisolated func groupTimelineItems(
     for item in itemsToDisplay {
         if isChecklistTimelineItem(item) { continue }
         if !showThoughts, case .agentThought = item { continue }
-        if case .toolCall(let state, _) = item {
+        if case .toolCall(let state, _) = item, !isAskQuestionToolCall(state) {
             pendingTools.append(state)
         } else {
             flushPendingTools()
