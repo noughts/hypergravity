@@ -365,6 +365,22 @@ nonisolated func partitionSessionsByArchive(
     return (active: active, archived: archived)
 }
 
+/// セッション一覧を `updatedAt` の新しい順（降順）にソートする。
+/// `updatedAt` が欠損または不正なセッションは末尾に配置し、同値の場合は元の順序を保つ。
+nonisolated func sortSessionsByNewest(_ sessions: [ACPSessionSummary]) -> [ACPSessionSummary] {
+    guard sessions.count > 1 else { return sessions }
+    return sessions
+        .map { (date: $0.updatedAt.flatMap(parseISO8601Date), session: $0) }
+        .sorted { lhs, rhs in
+            switch (lhs.date, rhs.date) {
+            case let (l?, r?): l > r
+            case (_?, nil): true
+            case (nil, _): false
+            }
+        }
+        .map(\.session)
+}
+
 /// 現在のセッション一覧に存在しなくなったアーカイブ済み ID を取り除く。
 nonisolated func prunedArchivedSessionIds(
     _ archivedIds: Set<String>,
@@ -1010,17 +1026,16 @@ nonisolated func formatSessionCost(
     return currency.isEmpty ? formattedAmount : "\(formattedAmount) \(currency)"
 }
 
+private nonisolated let iso8601FractionalFormatStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+private nonisolated let iso8601StandardFormatStyle = Date.ISO8601FormatStyle()
+
 nonisolated func parseISO8601Date(_ value: String) -> Date? {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractional.date(from: trimmed) {
+    if let date = try? Date(trimmed, strategy: iso8601FractionalFormatStyle) {
         return date
     }
-    let standard = ISO8601DateFormatter()
-    standard.formatOptions = [.withInternetDateTime]
-    return standard.date(from: trimmed)
+    return try? Date(trimmed, strategy: iso8601StandardFormatStyle)
 }
 
 nonisolated func formatCompactCount(_ count: Int) -> String {

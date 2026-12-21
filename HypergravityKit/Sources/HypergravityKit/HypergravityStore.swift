@@ -341,7 +341,9 @@ final class HypergravityStore {
     }
 
     var archivedSessions: [ACPSessionSummary] {
-        partitionSessionsByArchive(sessions, archivedIds: archivedSessionIds).archived
+        sortSessionsByNewest(
+            partitionSessionsByArchive(sessions, archivedIds: archivedSessionIds).archived
+        )
     }
 
     var mergedActiveSessions: [ACPSessionSummary] {
