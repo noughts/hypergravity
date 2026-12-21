@@ -435,6 +435,49 @@ struct SessionMetricsAndArchiveTests {
         #expect(allArchived.archived.map(\.sessionId) == ["s1", "s2", "s3"])
     }
 
+    @Test func sortSessionsByNewestOrdersByUpdatedAtDescendingWithStableFallback() {
+        let oldest = ACPSessionSummary(sessionId: "oldest", cwd: "/tmp", title: "Oldest", updatedAt: "2026-12-20T09:00:00Z")
+        let newest = ACPSessionSummary(sessionId: "newest", cwd: "/tmp", title: "Newest", updatedAt: "2026-12-21T15:42:31+09:00")
+        let middleA = ACPSessionSummary(sessionId: "middle-a", cwd: "/tmp", title: "Middle A", updatedAt: "2026-12-21T06:30:00.000Z")
+        let middleB = ACPSessionSummary(sessionId: "middle-b", cwd: "/tmp", title: "Middle B", updatedAt: "2026-12-21T06:30:00Z")
+        let missingA = ACPSessionSummary(sessionId: "missing-a", cwd: "/tmp", title: "Missing A", updatedAt: nil)
+        let invalid = ACPSessionSummary(sessionId: "invalid", cwd: "/tmp", title: "Invalid", updatedAt: "not-a-date")
+        let missingB = ACPSessionSummary(sessionId: "missing-b", cwd: "/tmp", title: "Missing B", updatedAt: "")
+
+        let sorted = sortSessionsByNewest([missingA, oldest, middleA, invalid, newest, middleB, missingB])
+        #expect(sorted.map(\.sessionId) == [
+            "newest",
+            "middle-a",
+            "middle-b",
+            "oldest",
+            "missing-a",
+            "invalid",
+            "missing-b"
+        ])
+
+        #expect(sortSessionsByNewest([]).isEmpty)
+        #expect(sortSessionsByNewest([oldest]).map(\.sessionId) == ["oldest"])
+    }
+
+    @Test @MainActor func storeArchivedSessionsAreSortedNewestFirst() {
+        let suiteName = "HypergravityTests.ArchiveSort.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let sOld = ACPSessionSummary(sessionId: "s-old", cwd: "/tmp/a", title: "Old", updatedAt: "2026-12-21T00:50:37Z")
+        let sActive = ACPSessionSummary(sessionId: "s-active", cwd: "/tmp/b", title: "Active", updatedAt: "2026-12-21T06:45:00Z")
+        let sNew = ACPSessionSummary(sessionId: "s-new", cwd: "/tmp/c", title: "New", updatedAt: "2026-12-21T06:42:19Z")
+        let sMid = ACPSessionSummary(sessionId: "s-mid", cwd: "/tmp/d", title: "Mid", updatedAt: "2026-12-21T05:53:22Z")
+        let sNil = ACPSessionSummary(sessionId: "s-nil", cwd: "/tmp/e", title: "Nil", updatedAt: nil)
+
+        store.sessions = [sOld, sActive, sNil, sMid, sNew]
+        store.archivedSessionIds = ["s-old", "s-nil", "s-mid", "s-new"]
+
+        #expect(store.archivedSessions.map(\.sessionId) == ["s-new", "s-mid", "s-old", "s-nil"])
+        #expect(store.activeSessions.map(\.sessionId) == ["s-active"])
+    }
+
     @Test func prunedArchivedSessionIdsRemovesStaleEntries() {
         let s1 = ACPSessionSummary(sessionId: "s1", cwd: "/tmp", title: "One", updatedAt: nil)
         let s2 = ACPSessionSummary(sessionId: "s2", cwd: "/tmp", title: "Two", updatedAt: nil)

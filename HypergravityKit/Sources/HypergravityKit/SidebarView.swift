@@ -228,7 +228,8 @@ struct SidebarView: View {
                         }
                     }
 
-                    if !store.archivedSessions.isEmpty {
+                    let archivedSessions = store.archivedSessions
+                    if !archivedSessions.isEmpty {
                         Section {
                             Button {
                                 isArchivedExpanded.toggle()
@@ -240,7 +241,7 @@ struct SidebarView: View {
                                     sidebarLabel("Archived", systemImage: "archivebox")
                                         .foregroundStyle(.secondary)
                                     Spacer()
-                                    Text("\(store.archivedSessions.count)")
+                                    Text("\(archivedSessions.count)")
                                         .font(.body)
                                         .foregroundStyle(.secondary)
                                         .monospacedDigit()
@@ -251,7 +252,7 @@ struct SidebarView: View {
                             .buttonStyle(.plain)
 
                             if isArchivedExpanded {
-                                ForEach(store.archivedSessions) { session in
+                                ForEach(archivedSessions) { session in
                                     sessionRow(session)
                                 }
                             }
