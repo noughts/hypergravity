@@ -161,4 +161,59 @@ struct PromptQueueTests {
         #expect(!state.isWaitingForBackgroundTasks)
         #expect(!state.isActivelyRunning)
     }
+
+    @Test
+    func hasPendingInteractionReflectsPendingPermissionsAndElicitations() {
+        let base = SessionState(sessionId: "sess-1", cwd: "/tmp/repo")
+        #expect(!base.hasPendingInteraction)
+
+        let permission = ACPPermissionRequest(
+            requestID: .int(1),
+            sessionId: "sess-1",
+            toolCallId: "call-1",
+            toolName: "run_command",
+            title: "Run command",
+            argsText: "",
+            options: []
+        )
+        #expect(base.updating(pendingPermissions: [permission]).hasPendingInteraction)
+
+        let elicitation = ACPElicitationRequest(
+            requestID: .int(2),
+            sessionId: "sess-1",
+            message: "Proceed?",
+            fields: []
+        )
+        #expect(base.updating(pendingElicitations: [elicitation]).hasPendingInteraction)
+    }
+
+    @MainActor
+    @Test
+    func enqueueOrDispatchPromptQueuesWhenSessionHasPendingElicitationEvenIfWaitingForBackgroundTasks() throws {
+        let suiteName = "HypergravityTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let elicitation = ACPElicitationRequest(
+            requestID: .int(42),
+            sessionId: "sess-elicit",
+            message: "How should we proceed?",
+            fields: []
+        )
+        store.loadedSessions["sess-elicit"] = SessionState(
+            sessionId: "sess-elicit",
+            cwd: "/tmp/repo",
+            title: "Question Pending",
+            updatedAt: nil,
+            pendingElicitations: [elicitation],
+            isRunning: true,
+            isWaitingForBackgroundTasks: true
+        )
+
+        let prompt = "PR #6539 updated:\n- Merge conflicts detected"
+        store.enqueueOrDispatchPrompt(sessionId: "sess-elicit", text: prompt)
+
+        #expect(store.queuedPromptsBySession["sess-elicit"]?.map(\.text) == [prompt])
+    }
 }

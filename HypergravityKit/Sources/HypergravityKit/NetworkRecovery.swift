@@ -30,8 +30,7 @@ nonisolated func shouldTriggerNetworkRecovery(
 /// ローカルツール実行中やユーザー応答待ち・バックグラウンドタスク待ちのセッションは誤中断を防ぐため対象外とする。
 nonisolated func isSessionEligibleForNetworkRecovery(_ session: SessionState) -> Bool {
     guard session.isActivelyRunning,
-          session.pendingPermissions.isEmpty,
-          session.pendingElicitations.isEmpty else {
+          !session.hasPendingInteraction else {
         return false
     }
     let hasInFlightToolCall = session.timeline.reversed().contains { item in

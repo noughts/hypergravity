@@ -148,6 +148,7 @@ struct ComposerAreaView: View {
             if !queuedPrompts.isEmpty {
                 QueuedPromptsStripView(
                     prompts: queuedPrompts,
+                    canSteer: store.activeSession?.hasPendingInteraction != true,
                     onSteer: { store.steerQueuedPrompt(id: $0) },
                     onRemove: { store.removeQueuedPrompt(id: $0) }
                 )
@@ -971,6 +972,7 @@ final class ComposerNSTextView: NSTextView {
 
 private struct QueuedPromptsStripView: View {
     let prompts: [QueuedPrompt]
+    let canSteer: Bool
     let onSteer: (UUID) -> Void
     let onRemove: (UUID) -> Void
 
@@ -1007,6 +1009,8 @@ private struct QueuedPromptsStripView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .disabled(!canSteer)
+                    .opacity(canSteer ? 1 : 0.4)
                     .accessibilityLabel("Send Immediately (Steer)")
                     .help("Send Immediately (Steer)")
 
