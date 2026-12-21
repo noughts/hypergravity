@@ -221,6 +221,10 @@ nonisolated struct SessionState: Equatable, Sendable {
         isRunning && !isWaitingForBackgroundTasks
     }
 
+    var hasPendingInteraction: Bool {
+        !pendingPermissions.isEmpty || !pendingElicitations.isEmpty
+    }
+
     init(
         sessionId: String,
         cwd: String,

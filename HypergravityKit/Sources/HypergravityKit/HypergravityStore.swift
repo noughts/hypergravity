@@ -241,6 +241,9 @@ final class HypergravityStore {
     /// ステア（実行中の追加 `session/prompt`）時に、`agy acp` が直前のリクエストへ即座に `end_turn` を返すため、
     /// 最新のプロンプト世代だけが完了処理・`isRunning = false`・次キュー送信を行うように識別する。
     private var activePromptTokens: [String: UUID] = [:]
+    /// まだ `client.sendPrompt` が返っていないプロンプト世代。
+    /// ステア送信がエラーで拒否されたときに、直前の実行中ターンが生存しているかを判定するために使う。
+    private var inFlightPromptTokens: Set<UUID> = []
     private var workspaceInspectionTask: Task<Void, Never>?
     private var remotePrefetchTask: Task<Void, Never>?
     private let remotePrefetcher = GitRemotePrefetcher()
@@ -835,6 +838,7 @@ final class HypergravityStore {
         }
         activePromptTasks.removeAll()
         activePromptTokens.removeAll()
+        inFlightPromptTokens.removeAll()
         stopNetworkPathMonitoring()
         lastLiveUpdateSequence.removeAll()
         queuedPromptsBySession.removeAll()
@@ -1450,11 +1454,20 @@ final class HypergravityStore {
                     currentRecord,
                     trigger: confirmedTrigger
                 )
-                self.dispatchPrompt(
-                    sessionId: resolvedSessionId,
-                    text: buildPullRequestAutoFixPrompt(for: confirmedTrigger),
-                    images: []
-                )
+                let promptText = buildPullRequestAutoFixPrompt(for: confirmedTrigger)
+                if session.hasPendingInteraction {
+                    // 権限確認・質問の応答待ち中は agy がステア送信を -32603 で拒否するためキューへ積む
+                    self.enqueueOrDispatchPrompt(
+                        sessionId: resolvedSessionId,
+                        text: promptText
+                    )
+                } else {
+                    self.dispatchPrompt(
+                        sessionId: resolvedSessionId,
+                        text: promptText,
+                        images: []
+                    )
+                }
             }
             autoFixTasks[trigger.sessionId] = task
         }
@@ -1610,7 +1623,7 @@ final class HypergravityStore {
         images: [ACPImageContent] = []
     ) {
         guard let session = loadedSessions[sessionId] else { return }
-        if session.isActivelyRunning {
+        if session.isActivelyRunning || session.hasPendingInteraction {
             queuedPromptsBySession[sessionId, default: []].append(
                 QueuedPrompt(text: text, images: images)
             )
@@ -1638,6 +1651,7 @@ final class HypergravityStore {
     func steerQueuedPrompt(id: UUID) {
         guard client != nil,
               let sessionId = activeSessionId,
+              loadedSessions[sessionId]?.hasPendingInteraction != true,
               var queue = queuedPromptsBySession[sessionId],
               let index = queue.firstIndex(where: { $0.id == id }) else { return }
         let item = queue.remove(at: index)
@@ -1664,7 +1678,10 @@ final class HypergravityStore {
         guard let client, let session = loadedSessions[sessionId] else { return }
 
         let token = UUID()
+        let previousToken = activePromptTokens[sessionId]
+        let previousTask = activePromptTasks[sessionId]
         activePromptTokens[sessionId] = token
+        inFlightPromptTokens.insert(token)
         markSessionRead(sessionId)
 
         let sentAt = Date()
@@ -1686,6 +1703,9 @@ final class HypergravityStore {
 
         let promptTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                self.inFlightPromptTokens.remove(token)
+            }
 
             var didCompleteResponse = false
             do {
@@ -1707,10 +1727,18 @@ final class HypergravityStore {
             } catch {
                 guard self.activePromptTokens[sessionId] == token else { return }
                 flushPendingEvents()
+                self.appendError(error.localizedDescription, for: sessionId)
+                // ステア送信が拒否されても直前の実行中ターンがまだ生きていれば、
+                // 元のトークンを復元して pendingPermissions / pendingElicitations / isRunning を維持する。
+                if let previousToken,
+                   self.inFlightPromptTokens.contains(previousToken) {
+                    self.activePromptTokens[sessionId] = previousToken
+                    self.activePromptTasks[sessionId] = previousTask
+                    return
+                }
                 if let current = self.loadedSessions[sessionId] {
                     self.loadedSessions[sessionId] = cancelPromptMetrics(in: current)
                 }
-                self.appendError(error.localizedDescription, for: sessionId)
             }
 
             guard self.activePromptTokens[sessionId] == token else { return }

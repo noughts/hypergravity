@@ -347,7 +347,7 @@ struct ContentView: View {
                     )
                     .id(session.sessionId)
                 }
-                if !session.pendingPermissions.isEmpty || !session.pendingElicitations.isEmpty {
+                if session.hasPendingInteraction {
                     VStack(spacing: 8) {
                         ForEach(session.pendingPermissions) { request in
                             PermissionRequestCardView(request: request) { optionId in
