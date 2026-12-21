@@ -203,60 +203,31 @@ struct SidebarView: View {
 
                     sessionsSectionHeader
 
-                    ForEach(store.groupedActiveSessions) { group in
-                        Section(isExpanded: projectGroupExpansionBinding(for: group.id)) {
-                            ForEach(group.sessions) { session in
-                                sessionRow(session, showWorkspaceName: false)
-                            }
-                        } header: {
-                            Label {
-                                if group.displayName.isEmpty {
-                                    Text("Other")
-                                } else {
-                                    Text(group.displayName)
-                                }
-                            } icon: {
-                                Image(systemName: "folder")
-                                    .imageScale(.medium)
-                                    .foregroundStyle(.primary)
-                            }
-                            .font(.title3)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .help(group.workspacePath.map(abbreviateHomePath) ?? "")
-                        }
+                    let groupedActiveSessions = store.groupedActiveSessions
+                    let archivedSessions = store.archivedSessions
+
+                    ForEach(groupedActiveSessions) { group in
+                        sessionGroupSection(
+                            title: group.displayName.isEmpty ? Text("Other") : Text(group.displayName),
+                            systemImage: "folder",
+                            help: group.workspacePath.map(abbreviateHomePath) ?? "",
+                            isExpanded: projectGroupExpansionBinding(for: group.id),
+                            sessions: group.sessions,
+                            showWorkspaceName: false
+                        )
                     }
 
-                    let archivedSessions = store.archivedSessions
                     if !archivedSessions.isEmpty {
-                        Section {
-                            Button {
-                                isArchivedExpanded.toggle()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: isArchivedExpanded ? "chevron.down" : "chevron.right")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    sidebarLabel("Archived", systemImage: "archivebox")
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Text("\(archivedSessions.count)")
-                                        .font(.body)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                }
-                                .padding(.vertical, 2)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            if isArchivedExpanded {
-                                ForEach(archivedSessions) { session in
-                                    sessionRow(session)
-                                }
-                            }
+                        if !groupedActiveSessions.isEmpty {
+                            Divider()
                         }
+                        sessionGroupSection(
+                            title: Text("Archived"),
+                            systemImage: "archivebox",
+                            isExpanded: $isArchivedExpanded,
+                            sessions: archivedSessions,
+                            showWorkspaceName: true
+                        )
                     }
                 }
                 .listStyle(.sidebar)
@@ -381,6 +352,34 @@ struct SidebarView: View {
                 .imageScale(.medium)
         }
         .font(.title3)
+    }
+
+    private func sessionGroupSection(
+        title: Text,
+        systemImage: String,
+        help: String = "",
+        isExpanded: Binding<Bool>,
+        sessions: [ACPSessionSummary],
+        showWorkspaceName: Bool
+    ) -> some View {
+        Section(isExpanded: isExpanded) {
+            ForEach(sessions) { session in
+                sessionRow(session, showWorkspaceName: showWorkspaceName)
+            }
+        } header: {
+            Label {
+                title
+            } icon: {
+                Image(systemName: systemImage)
+                    .imageScale(.medium)
+                    .foregroundStyle(.primary)
+            }
+            .font(.title3)
+            .fontWeight(.semibold)
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .help(help)
+        }
     }
 
     private var sessionsSectionHeader: some View {
