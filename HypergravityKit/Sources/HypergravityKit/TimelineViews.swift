@@ -23,6 +23,8 @@ struct TimelineItemView: View {
         case .toolCall(let state, let timestamp):
             if state.name == "update_steps" {
                 EmptyView()
+            } else if isAskQuestionToolCall(state) {
+                AskQuestionCardView(toolCall: state, timestamp: timestamp)
             } else {
                 ToolCallCardView(toolCall: state, timestamp: timestamp, cwd: cwd, showFileDiffs: showFileDiffs)
             }
@@ -1597,6 +1599,120 @@ private struct ToolCallGroupThinkingRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+struct AskQuestionCardView: View {
+    let toolCall: ToolCallState
+    let timestamp: Date?
+
+    private var durationText: String? {
+        toolCallDuration(toolCall).map(formatToolCallDuration)
+    }
+
+    var body: some View {
+        let entries = askQuestionEntries(for: toolCall)
+        let firstEntryID = entries.first?.id
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if toolCall.status.isActive {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 14, height: 14)
+                } else {
+                    Image(systemName: "questionmark.bubble.fill")
+                        .foregroundStyle(toolCall.status == .failed ? .red : .blue)
+                }
+                Text("Question")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                if toolCall.status.isActive {
+                    Text("Waiting for answer")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.15), in: Capsule())
+                        .foregroundStyle(.orange)
+                    if let startDate = toolCall.startedAt {
+                        LiveDurationText(startDate: startDate)
+                    }
+                } else if toolCall.status == .failed {
+                    Text(toolCall.status.label)
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.red.opacity(0.15), in: Capsule())
+                        .foregroundStyle(.red)
+                } else if let durationText {
+                    Text(durationText)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
+                }
+                Spacer()
+                TimelineTimestampText(timestamp: timestamp)
+            }
+
+            if !entries.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(entries) { entry in
+                        if entry.id != firstEntryID {
+                            Divider()
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !entry.question.isEmpty {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    if entries.count > 1 {
+                                        Text("Q\(entry.index)")
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Color.primary.opacity(0.08), in: Capsule())
+                                            .fixedSize()
+                                    }
+                                    Text(entry.question)
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+
+                            if let answer = entry.answer, !answer.isEmpty {
+                                Text(answer)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.leading, 14)
+                                    .padding(.trailing, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Color.accentColor.opacity(0.08),
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    )
+                                    .overlay(alignment: .leading) {
+                                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                            .fill(Color.accentColor.opacity(0.75))
+                                            .frame(width: 3)
+                                            .padding(.vertical, 5)
+                                            .padding(.leading, 5)
+                                    }
+                            } else if toolCall.status.isActive {
+                                Text("Waiting for your response…")
+                                    .font(.callout)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .timelineCard()
     }
 }
 
@@ -4261,6 +4377,84 @@ private struct ToolCallImageThumbnailsPreview: View {
         .padding(20)
         .frame(width: 680)
         .preferredColorScheme(.dark)
+}
+
+#Preview("Ask Question Card") {
+    let now = Date()
+    let singleAnswered = ToolCallState(
+        toolCallId: "q-single",
+        name: "ask_question",
+        title: "Run ask_question",
+        kind: "other",
+        status: .completed,
+        rawInput: .object([
+            "questions": .array([
+                .object([
+                    "question": .string("RouteDetailView はスタンプラリー（イベント）と通常のツアー詳細の両方で使われています。地図コンポーネントの削除範囲はどれにしますか？"),
+                    "options": .array([
+                        .string("(Recommended) スタンプラリー／スタンプツアーのみ地図を削除し、通常のツアー詳細の地図は残す"),
+                        .string("通常のツアー詳細も含めて RouteDetailView から地図コンポーネントを完全に削除する")
+                    ]),
+                    "is_multi_select": .bool(false)
+                ])
+            ])
+        ]),
+        outputText: "A1: たしかに、モーダルではなくて全画面のスポット詳細から遷移した時など、背景に地図がない時には、スポット詳細画面でやってるように最上部に地図を配置するようにしよう",
+        startedAt: now.addingTimeInterval(-76),
+        completedAt: now
+    )
+    let multiAnswered = ToolCallState(
+        toolCallId: "q-multi",
+        name: "ask_question",
+        title: "Run ask_question",
+        kind: "other",
+        status: .completed,
+        rawInput: .object([
+            "questions": .array([
+                .object([
+                    "question": .string("未読ドットを付ける条件はどれにしますか？"),
+                    "options": .array([.string("(Recommended) 他のセッションや別画面を見ているときだけ")]),
+                    "is_multi_select": .bool(false)
+                ]),
+                .object([
+                    "question": .string("通知対象のアラート種別を選んでください。"),
+                    "options": .array([.string("New fatal issue"), .string("Regressed issue")]),
+                    "is_multi_select": .bool(true)
+                ])
+            ])
+        ]),
+        outputText: "A1: (Recommended) 他のセッションや別画面を見ているときだけ\nA2: New fatal issue, Regressed issue",
+        startedAt: now.addingTimeInterval(-21),
+        completedAt: now
+    )
+    let waiting = ToolCallState(
+        toolCallId: "q-waiting",
+        name: "ask_question",
+        title: "Run ask_question",
+        kind: "other",
+        status: .inProgress,
+        rawInput: .object([
+            "questions": .array([
+                .object([
+                    "question": .string("Which approach should we take?"),
+                    "options": .array([.string("(Recommended) Option A"), .string("Option B")]),
+                    "is_multi_select": .bool(false)
+                ])
+            ])
+        ]),
+        outputText: nil,
+        startedAt: now.addingTimeInterval(-12),
+        completedAt: nil
+    )
+
+    VStack(alignment: .leading, spacing: 12) {
+        AskQuestionCardView(toolCall: singleAnswered, timestamp: now)
+        AskQuestionCardView(toolCall: multiAnswered, timestamp: now)
+        AskQuestionCardView(toolCall: waiting, timestamp: now)
+    }
+    .padding(20)
+    .frame(width: 680)
+    .preferredColorScheme(.dark)
 }
 
 #Preview("Markdown Table Long Cells") {
