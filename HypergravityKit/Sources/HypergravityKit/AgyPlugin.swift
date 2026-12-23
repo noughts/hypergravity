@@ -14,6 +14,10 @@ nonisolated struct AgyPlugin: Identifiable, Decodable, Equatable, Sendable {
         URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("mcp_config.json")
     }
 
+    var hooksConfigURL: URL {
+        URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("hooks.json")
+    }
+
     init(
         name: String,
         enabled: Bool,
@@ -168,4 +172,146 @@ nonisolated func runAgyPluginCommand(
 nonisolated func loadAgyPlugins(agyPath: String) async throws -> [AgyPlugin] {
     let output = try await runAgyPluginProcess(.list, agyPath: agyPath)
     return try parseAgyPluginList(data: Data(output.stdout.utf8))
+}
+
+/// プラグインの `hooks.json`（ネイティブ形式または Agent Plugins 1.1.0 portable 形式）に定義されたフック 1 件。
+nonisolated struct AgyPluginHookEntry: Identifiable, Equatable, Sendable {
+    let id: String
+    let event: String
+    let name: String?
+    let matcher: String?
+    let command: String
+    let enabled: Bool
+
+    init(
+        id: String,
+        event: String,
+        name: String? = nil,
+        matcher: String? = nil,
+        command: String,
+        enabled: Bool = true
+    ) {
+        self.id = id
+        self.event = event
+        self.name = name
+        self.matcher = matcher
+        self.command = command
+        self.enabled = enabled
+    }
+}
+
+/// `hooks.json` の生データを `AgyPluginHookEntry` 一覧に変換する純粋関数。
+/// - ネイティブ形式: `{ "<hook-name>": { "enabled"?: Bool, "<event>": [{ "matcher"?: String, "hooks": [{ "command": String }] }] } }`
+/// - Agent Plugins 1.1.0 portable 形式: `{ "hooks": { "<event>": [{ "command": String, "args"?: [String] }] } }`
+nonisolated func parseAgyPluginHooks(data: Data) throws -> [AgyPluginHookEntry] {
+    if data.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }) {
+        return []
+    }
+
+    let decoder = JSONDecoder()
+    decoder.allowsJSON5 = true
+    guard let root = try decoder.decode(JSONValue.self, from: data).objectValue else {
+        return []
+    }
+
+    var entries: [AgyPluginHookEntry] = []
+
+    // Portable format (Agent Plugins 1.1.0): top-level "hooks" maps event -> [handler]
+    if let portableHooks = root["hooks"]?.objectValue {
+        for event in portableHooks.keys.sorted() {
+            guard let handlers = portableHooks[event]?.arrayValue else { continue }
+            entries.append(
+                contentsOf: parseHookHandlers(
+                    handlers,
+                    idPrefix: "portable:\(event)",
+                    event: event,
+                    name: nil,
+                    matcher: nil,
+                    enabled: true
+                )
+            )
+        }
+    }
+
+    // Native format: top-level "<hook-name>" maps event -> [{ matcher?, hooks: [handler] }]
+    for hookName in root.keys.sorted() where hookName != "$schema" && hookName != "hooks" {
+        guard let hookDef = root[hookName]?.objectValue else { continue }
+        entries.append(contentsOf: parseNativeHookDefinition(name: hookName, definition: hookDef))
+    }
+
+    return entries
+}
+
+private nonisolated func parseNativeHookDefinition(
+    name: String,
+    definition: [String: JSONValue]
+) -> [AgyPluginHookEntry] {
+    let isEnabled = definition["enabled"]?.boolValue ?? true
+    var entries: [AgyPluginHookEntry] = []
+
+    for event in definition.keys.sorted() where event != "enabled" {
+        guard let groups = definition[event]?.arrayValue else { continue }
+        for (groupIndex, groupValue) in groups.enumerated() {
+            guard let group = groupValue.objectValue,
+                  let nestedHooks = group["hooks"]?.arrayValue else {
+                continue
+            }
+            entries.append(
+                contentsOf: parseHookHandlers(
+                    nestedHooks,
+                    idPrefix: "native:\(name):\(event):\(groupIndex)",
+                    event: event,
+                    name: name,
+                    matcher: group["matcher"]?.stringValue,
+                    enabled: isEnabled
+                )
+            )
+        }
+    }
+
+    return entries
+}
+
+private nonisolated func parseHookHandlers(
+    _ handlers: [JSONValue],
+    idPrefix: String,
+    event: String,
+    name: String?,
+    matcher: String?,
+    enabled: Bool
+) -> [AgyPluginHookEntry] {
+    handlers.enumerated().compactMap { index, handlerValue in
+        guard let handler = handlerValue.objectValue,
+              let command = formatHookCommand(handler) else {
+            return nil
+        }
+        return AgyPluginHookEntry(
+            id: "\(idPrefix):\(index)",
+            event: event,
+            name: name,
+            matcher: matcher,
+            command: command,
+            enabled: enabled
+        )
+    }
+}
+
+private nonisolated func formatHookCommand(_ handler: [String: JSONValue]) -> String? {
+    guard let command = handler["command"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !command.isEmpty else {
+        return nil
+    }
+    let args = (handler["args"]?.arrayValue ?? []).compactMap { $0.stringValue }
+    if args.isEmpty {
+        return command
+    }
+    return ([command] + args).joined(separator: " ")
+}
+
+/// 副作用: プラグインの `hooks.json` を読み込み、存在しない・読めない場合は空配列を返す。
+nonisolated func loadAgyPluginHooks(for plugin: AgyPlugin) -> [AgyPluginHookEntry] {
+    guard let data = try? Data(contentsOf: plugin.hooksConfigURL) else {
+        return []
+    }
+    return (try? parseAgyPluginHooks(data: data)) ?? []
 }

@@ -449,6 +449,9 @@ struct MarkdownTests {
         #expect(parseMarkdownImageLine("![a](https://example.com/a.png)") == nil)
         #expect(parseMarkdownImageLine("![a](data:image/png;base64,AAAA)") == nil)
         #expect(parseMarkdownImageLine("  ![a](file:///tmp/a.png)  ")?.url == URL(string: "file:///tmp/a.png"))
+        #expect(parseMarkdownImageLine("![a](/tmp/notes (1).png)")?.url == URL(filePath: "/tmp/notes (1).png"))
+        #expect(parseMarkdownImageLine("![a](file:///tmp/app/(dashboard)/a.png)")?.url == URL(string: "file:///tmp/app/(dashboard)/a.png"))
+        #expect(parseMarkdownImageLine("![a](/tmp/a.png) trailing (note)") == nil)
     }
 
     @Test func timelineLinkActionOpensReadableLocalFilesWithQuickLookAndConfirmsOthers() throws {

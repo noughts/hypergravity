@@ -216,4 +216,58 @@ struct PromptQueueTests {
 
         #expect(store.queuedPromptsBySession["sess-elicit"]?.map(\.text) == [prompt])
     }
+
+    @Test
+    func mergeRecalledQueuedPromptPreservesTextAndImages() {
+        let img1 = ACPImageContent(id: "i1", data: Data([1]), mimeType: "image/png")
+        let img2 = ACPImageContent(id: "i2", data: Data([2]), mimeType: "image/png")
+
+        let intoEmpty = mergeRecalledQueuedPrompt(
+            QueuedPrompt(text: "Queued", images: [img1]),
+            intoText: "   ",
+            images: []
+        )
+        #expect(intoEmpty.text == "Queued")
+        #expect(intoEmpty.images == [img1])
+
+        let mediaOnly = mergeRecalledQueuedPrompt(
+            QueuedPrompt(text: "", images: [img1]),
+            intoText: "Draft",
+            images: [img2]
+        )
+        #expect(mediaOnly.text == "Draft")
+        #expect(mediaOnly.images == [img1, img2])
+
+        let bothText = mergeRecalledQueuedPrompt(
+            QueuedPrompt(text: "First", images: [img1]),
+            intoText: "Second",
+            images: [img2]
+        )
+        #expect(bothText.text == "First\nSecond")
+        #expect(bothText.images == [img1, img2])
+    }
+
+    @MainActor
+    @Test
+    func recallQueuedPromptMovesTextAndImagesBackToComposer() throws {
+        let suiteName = "HypergravityTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = HypergravityStore(userDefaults: defaults)
+        let img1 = ACPImageContent(id: "img-1", data: Data([0xAA]), mimeType: "image/png")
+        let img2 = ACPImageContent(id: "img-2", data: Data([0xBB]), mimeType: "image/png")
+        let item1 = QueuedPrompt(text: "Queued text", images: [img1])
+        let item2 = QueuedPrompt(text: "Stay queued")
+
+        store.activeSessionId = "sess-1"
+        store.queuedPromptsBySession["sess-1"] = [item1, item2]
+        store.composerText = "Draft"
+        store.composerImages = [img2]
+
+        store.recallQueuedPrompt(id: item1.id)
+        #expect(store.activeQueuedPrompts == [item2])
+        #expect(store.composerText == "Queued text\nDraft")
+        #expect(store.composerImages == [img1, img2])
+    }
 }

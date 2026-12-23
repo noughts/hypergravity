@@ -271,4 +271,105 @@ struct AgyToolsTests {
         let segments = summarizeToolCallGroup([invoke])
         #expect(segments.map(\.category) == [.subagent])
     }
+
+    @Test
+    func readFileOptionsSummaryFormatsMultimodalOptions() {
+        let doc = ToolCallState(
+            toolCallId: "r1",
+            name: "read_file",
+            title: "Read manual.pdf",
+            kind: "read",
+            status: .completed,
+            rawInput: .object([
+                "Path": .string("/tmp/manual.pdf"),
+                "DocumentOptions": .object([
+                    "StartPage": .number(1),
+                    "EndPage": .number(10),
+                    "ContentLayers": .array([.string("page_text"), .string("page_image")]),
+                    "MediaResolution": .string("medium"),
+                ]),
+            ]),
+            outputText: nil
+        )
+        #expect(agyReadFileOptionsSummary(of: doc) == "p.1–10 · page_text+page_image · medium")
+
+        let sheet = ToolCallState(
+            toolCallId: "r2",
+            name: "read_file",
+            title: "Read data.xlsx",
+            kind: "read",
+            status: .completed,
+            rawInput: .object([
+                "Path": .string("/tmp/data.xlsx"),
+                "SpreadsheetOptions": .object([
+                    "SheetIndex": .number(2),
+                    "VisibleCells": .string("A1:D10"),
+                    "ContentLayers": .array([.string("data")]),
+                ]),
+            ]),
+            outputText: nil
+        )
+        #expect(agyReadFileOptionsSummary(of: sheet) == "sheet 2 · A1:D10 · data")
+
+        let video = ToolCallState(
+            toolCallId: "r3",
+            name: "read_file",
+            title: "Read clip.mp4",
+            kind: "read",
+            status: .completed,
+            rawInput: .object([
+                "Path": .string("/tmp/clip.mp4"),
+                "VideoOptions": .object([
+                    "StartTime": .number(5_000),
+                    "EndTime": .number(65_000),
+                    "FPS": .number(0.2),
+                    "MediaResolution": .string("low"),
+                ]),
+            ]),
+            outputText: nil
+        )
+        #expect(agyReadFileOptionsSummary(of: video) == "0:05–1:05 · 0.2 fps · low")
+
+        let audio = ToolCallState(
+            toolCallId: "r4",
+            name: "read_file",
+            title: "Read note.mp3",
+            kind: "read",
+            status: .completed,
+            rawInput: .object([
+                "Path": .string("/tmp/note.mp3"),
+                "AudioOptions": .object([
+                    "StartTime": .number(0),
+                    "EndTime": .number(300_000),
+                ]),
+            ]),
+            outputText: nil
+        )
+        #expect(agyReadFileOptionsSummary(of: audio) == "0:00–5:00")
+
+        let image = ToolCallState(
+            toolCallId: "r5",
+            name: "read_file",
+            title: "Read photo.png",
+            kind: "read",
+            status: .completed,
+            rawInput: .object([
+                "Path": .string("/tmp/photo.png"),
+                "ImageOptions": .object(["MediaResolution": .string("high")]),
+            ]),
+            outputText: nil
+        )
+        #expect(agyReadFileOptionsSummary(of: image) == "high")
+
+        let plain = ToolCallState(
+            toolCallId: "r6",
+            name: "read_file",
+            title: "Read README.md",
+            kind: "read",
+            status: .completed,
+            rawInput: .object(["Path": .string("/tmp/README.md")]),
+            outputText: nil
+        )
+        #expect(agyReadFileOptionsSummary(of: plain) == nil)
+    }
 }

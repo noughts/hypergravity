@@ -1633,13 +1633,21 @@ final class HypergravityStore {
     }
 
     func removeQueuedPrompt(id: UUID) {
+        guard let sessionId = activeSessionId else { return }
+        _ = takeQueuedPrompt(id: id, from: sessionId)
+    }
+
+    func recallQueuedPrompt(id: UUID) {
         guard let sessionId = activeSessionId,
-              var queue = queuedPromptsBySession[sessionId] else { return }
-        queue.removeAll { $0.id == id }
-        if queue.isEmpty {
-            queuedPromptsBySession.removeValue(forKey: sessionId)
-        } else {
-            queuedPromptsBySession[sessionId] = queue
+              let item = takeQueuedPrompt(id: id, from: sessionId) else { return }
+        updateComposerDraft(for: .session(sessionId)) { draft in
+            let merged = mergeRecalledQueuedPrompt(
+                item,
+                intoText: draft.text,
+                images: draft.images
+            )
+            draft.text = merged.text
+            draft.images = merged.images
         }
     }
 
@@ -1652,26 +1660,33 @@ final class HypergravityStore {
         guard client != nil,
               let sessionId = activeSessionId,
               loadedSessions[sessionId]?.hasPendingInteraction != true,
-              var queue = queuedPromptsBySession[sessionId],
-              let index = queue.firstIndex(where: { $0.id == id }) else { return }
+              let item = takeQueuedPrompt(id: id, from: sessionId) else { return }
+        dispatchPrompt(sessionId: sessionId, text: item.text, images: item.images)
+    }
+
+    private func takeQueuedPrompt(id: UUID, from sessionId: String) -> QueuedPrompt? {
+        guard var queue = queuedPromptsBySession[sessionId],
+              let index = queue.firstIndex(where: { $0.id == id }) else { return nil }
+        return removeQueuedPrompt(at: index, in: &queue, for: sessionId)
+    }
+
+    private func dequeueNextPrompt(for sessionId: String) -> QueuedPrompt? {
+        guard var queue = queuedPromptsBySession[sessionId], !queue.isEmpty else { return nil }
+        return removeQueuedPrompt(at: 0, in: &queue, for: sessionId)
+    }
+
+    private func removeQueuedPrompt(
+        at index: Int,
+        in queue: inout [QueuedPrompt],
+        for sessionId: String
+    ) -> QueuedPrompt {
         let item = queue.remove(at: index)
         if queue.isEmpty {
             queuedPromptsBySession.removeValue(forKey: sessionId)
         } else {
             queuedPromptsBySession[sessionId] = queue
         }
-        dispatchPrompt(sessionId: sessionId, text: item.text, images: item.images)
-    }
-
-    private func dequeueNextPrompt(for sessionId: String) -> QueuedPrompt? {
-        guard var queue = queuedPromptsBySession[sessionId], !queue.isEmpty else { return nil }
-        let next = queue.removeFirst()
-        if queue.isEmpty {
-            queuedPromptsBySession.removeValue(forKey: sessionId)
-        } else {
-            queuedPromptsBySession[sessionId] = queue
-        }
-        return next
+        return item
     }
 
     private func dispatchPrompt(sessionId: String, text: String, images: [ACPImageContent]) {

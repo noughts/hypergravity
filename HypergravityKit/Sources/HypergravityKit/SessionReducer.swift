@@ -1516,6 +1516,26 @@ nonisolated func canSendPrompt(
     return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty
 }
 
+/// キューから取り出したプロンプトを現在の入力欄の下書きと画像へ戻す純粋関数。
+/// 既存の下書きや添付画像がある場合は失わないよう連結する。
+nonisolated func mergeRecalledQueuedPrompt(
+    _ recalled: QueuedPrompt,
+    intoText currentText: String,
+    images currentImages: [ACPImageContent]
+) -> (text: String, images: [ACPImageContent]) {
+    let hasCurrentText = !currentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let hasRecalledText = !recalled.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let mergedText: String
+    if !hasCurrentText {
+        mergedText = recalled.text
+    } else if !hasRecalledText {
+        mergedText = currentText
+    } else {
+        mergedText = "\(recalled.text)\n\(currentText)"
+    }
+    return (text: mergedText, images: recalled.images + currentImages)
+}
+
 /// モデル変更で選択肢が変わるため、毎回 ACP の最新の応答から次の差分を選ぶ。
 nonisolated func nextConfigUpdate(
     desired: [String: String],
@@ -2081,7 +2101,7 @@ private nonisolated func extractInputFilePath(from rawInput: JSONValue?) -> Stri
     return nil
 }
 
-private nonisolated func resolveLocalFileURL(from rawPath: String, cwd: String?) -> URL? {
+nonisolated func resolveLocalFileURL(from rawPath: String, cwd: String?) -> URL? {
     let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
 

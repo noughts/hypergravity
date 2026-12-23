@@ -1771,6 +1771,13 @@ struct ToolCallCardView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .foregroundStyle(.primary)
+                            if let optionsSummary = agyReadFileOptionsSummary(of: toolCall) {
+                                Text(verbatim: optionsSummary)
+                                    .font(.caption.monospaced())
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     Spacer()
@@ -2979,11 +2986,39 @@ nonisolated func parseMarkdownImageLine(_ line: String) -> (alt: String, url: UR
     let trimmed = line.trimmingCharacters(in: .whitespaces)
     // ストリーミング中は毎チャンク全行を走査するので、正規表現の前に安く弾く
     guard trimmed.hasPrefix("![") else { return nil }
-    guard let match = trimmed.wholeMatch(of: #/!\[([^\]]*)\]\((\S+)\)/#) else { return nil }
-    let target = String(match.2)
-    let url = target.hasPrefix("/") ? URL(filePath: target) : URL(string: target)
-    guard let url, url.isFileURL else { return nil }
-    return (String(match.1), url)
+    guard let closeBracket = trimmed.firstIndex(of: "]") else { return nil }
+    let openParenIndex = trimmed.index(after: closeBracket)
+    guard openParenIndex < trimmed.endIndex,
+          trimmed[openParenIndex] == "(",
+          trimmed.last == ")" else {
+        return nil
+    }
+    let targetStart = trimmed.index(after: openParenIndex)
+    let targetEnd = trimmed.index(before: trimmed.endIndex)
+    guard targetStart < targetEnd else { return nil }
+    let target = trimmed[targetStart..<targetEnd]
+    guard target.hasPrefix("/") || target.hasPrefix("file://"),
+          hasBalancedParenthesesWithoutEarlyClose(target),
+          let url = resolveLocalFileURL(from: String(target), cwd: nil) else {
+        return nil
+    }
+    let alt = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)..<closeBracket])
+    return (alt, url)
+}
+
+/// `![alt](target)` の `target` が途中で `)` により閉じられないか確認する。
+/// `app/(dashboard)/a.png` や `notes (1).png` のような均衡した括弧を許容する。
+private nonisolated func hasBalancedParenthesesWithoutEarlyClose(_ target: Substring) -> Bool {
+    var depth = 0
+    for character in target {
+        if character == "(" {
+            depth += 1
+        } else if character == ")" {
+            depth -= 1
+            if depth < 0 { return false }
+        }
+    }
+    return depth == 0
 }
 
 /// CommonMark の区切り文字の規則では、`）**に` のように約物と文字に挟まれた `**` は強調にならず文字のまま残る。

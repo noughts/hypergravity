@@ -264,3 +264,129 @@ nonisolated func activeTurnSubagents(
     }
     return subagents
 }
+
+/// agy 1.6.1 以降の `read_file` が受け取るマルチモーダル読取オプションの要約文字列。
+/// 対象オプションが指定されていない場合は `nil` を返す。
+nonisolated func agyReadFileOptionsSummary(of toolCall: ToolCallState) -> String? {
+    guard toolCall.name == "read_file",
+          let input = toolCall.rawInput?.objectValue else {
+        return nil
+    }
+
+    var parts: [String] = []
+
+    if let doc = input["DocumentOptions"]?.objectValue {
+        if let pageRange = formatPageRange(start: doc["StartPage"]?.intValue, end: doc["EndPage"]?.intValue) {
+            parts.append(pageRange)
+        }
+        appendStringArray(doc["ContentLayers"], to: &parts)
+        appendString(doc["MediaResolution"], to: &parts)
+    }
+
+    if let sheet = input["SpreadsheetOptions"]?.objectValue {
+        if let index = sheet["SheetIndex"]?.intValue {
+            parts.append("sheet \(index)")
+        }
+        appendString(sheet["VisibleCells"], to: &parts)
+        appendStringArray(sheet["ContentLayers"], to: &parts)
+        appendString(sheet["MediaResolution"], to: &parts)
+    }
+
+    if let video = input["VideoOptions"]?.objectValue {
+        if let timeRange = formatMillisecondRange(start: video["StartTime"]?.intValue, end: video["EndTime"]?.intValue) {
+            parts.append(timeRange)
+        }
+        if let fps = video["FPS"]?.doubleValue {
+            parts.append(formatFPS(fps))
+        }
+        appendStringArray(video["ContentLayers"], to: &parts)
+        appendString(video["MediaResolution"], to: &parts)
+    }
+
+    if let audio = input["AudioOptions"]?.objectValue {
+        if let timeRange = formatMillisecondRange(start: audio["StartTime"]?.intValue, end: audio["EndTime"]?.intValue) {
+            parts.append(timeRange)
+        }
+    }
+
+    if let image = input["ImageOptions"]?.objectValue {
+        appendString(image["MediaResolution"], to: &parts)
+    }
+
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+}
+
+private nonisolated func formatPageRange(start: Int?, end: Int?) -> String? {
+    switch (start, end) {
+    case let (s?, e?) where s == e:
+        return "p.\(s)"
+    case let (s?, e?):
+        return "p.\(s)–\(e)"
+    case let (s?, nil):
+        return "p.\(s)–"
+    case let (nil, e?):
+        return "p.–\(e)"
+    case (nil, nil):
+        return nil
+    }
+}
+
+private nonisolated func formatMillisecondRange(start: Int?, end: Int?) -> String? {
+    switch (start, end) {
+    case let (s?, e?):
+        return "\(formatMilliseconds(s))–\(formatMilliseconds(e))"
+    case let (s?, nil):
+        return "\(formatMilliseconds(s))–"
+    case let (nil, e?):
+        return "–\(formatMilliseconds(e))"
+    case (nil, nil):
+        return nil
+    }
+}
+
+private nonisolated func formatMilliseconds(_ ms: Int) -> String {
+    let totalSeconds = max(0, ms / 1000)
+    let hours = totalSeconds / 3600
+    let minutes = (totalSeconds % 3600) / 60
+    let seconds = totalSeconds % 60
+    if hours > 0 {
+        return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+    }
+    return String(format: "%d:%02d", minutes, seconds)
+}
+
+private nonisolated func formatFPS(_ fps: Double) -> String {
+    if fps.rounded(.towardZero) == fps {
+        return "\(Int(fps)) fps"
+    }
+    var formatted = String(format: "%.2f", fps)
+    while formatted.last == "0" {
+        formatted.removeLast()
+    }
+    if formatted.last == "." {
+        formatted.removeLast()
+    }
+    return "\(formatted) fps"
+}
+
+private nonisolated func nonEmptyString(_ value: JSONValue?) -> String? {
+    guard let string = value?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !string.isEmpty else {
+        return nil
+    }
+    return string
+}
+
+private nonisolated func appendString(_ value: JSONValue?, to parts: inout [String]) {
+    if let string = nonEmptyString(value) {
+        parts.append(string)
+    }
+}
+
+private nonisolated func appendStringArray(_ value: JSONValue?, to parts: inout [String]) {
+    guard let array = value?.arrayValue else { return }
+    let items = array.compactMap(nonEmptyString)
+    if !items.isEmpty {
+        parts.append(items.joined(separator: "+"))
+    }
+}
