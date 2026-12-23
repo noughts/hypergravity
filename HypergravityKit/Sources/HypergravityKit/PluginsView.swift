@@ -16,10 +16,16 @@ struct PluginsView: View {
     @State private var selectedFilter: AgyPluginFilter = .all
     @State private var isShowingInstallSheet = false
     @State private var pluginPendingUninstall: AgyPlugin?
+    @State private var hooksByPluginName: [String: [AgyPluginHookEntry]]
+    @State private var hooksReviewContext: PluginHooksReviewContext?
 
-    init(initialPlugins: [AgyPlugin]? = nil) {
+    init(
+        initialPlugins: [AgyPlugin]? = nil,
+        initialHooksByPluginName: [String: [AgyPluginHookEntry]] = [:]
+    ) {
         self.shouldAutoReload = initialPlugins == nil
         _plugins = State(initialValue: initialPlugins)
+        _hooksByPluginName = State(initialValue: initialHooksByPluginName)
     }
 
     var body: some View {
@@ -54,6 +60,16 @@ struct PluginsView: View {
             InstallPluginSheet { target in
                 try await installPlugin(target: target)
             }
+        }
+        .sheet(item: $hooksReviewContext) { context in
+            PluginHooksSheet(
+                plugin: context.plugin,
+                hooks: hooksByPluginName[context.plugin.name] ?? [],
+                requiresConfirmation: context.requiresEnableConfirmation,
+                onConfirmEnable: {
+                    Task { await setPluginEnabled(context.plugin, enabled: true) }
+                }
+            )
         }
         .confirmationDialog(
             pluginPendingUninstall.map { Text("Uninstall \"\($0.name)\"?") } ?? Text("Uninstall Plugin?"),
@@ -235,11 +251,26 @@ struct PluginsView: View {
         } else {
             VStack(spacing: 0) {
                 ForEach(visiblePlugins) { plugin in
+                    let hooks = hooksByPluginName[plugin.name] ?? []
                     PluginRowView(
                         plugin: plugin,
+                        hooks: hooks,
                         isBusy: busyPluginNames.contains(plugin.name),
                         onToggleEnabled: { shouldEnable in
-                            Task { await setPluginEnabled(plugin, enabled: shouldEnable) }
+                            if shouldEnable, hooks.contains(where: \.enabled) {
+                                hooksReviewContext = PluginHooksReviewContext(
+                                    plugin: plugin,
+                                    requiresEnableConfirmation: true
+                                )
+                            } else {
+                                Task { await setPluginEnabled(plugin, enabled: shouldEnable) }
+                            }
+                        },
+                        onInspectHooks: {
+                            hooksReviewContext = PluginHooksReviewContext(
+                                plugin: plugin,
+                                requiresEnableConfirmation: false
+                            )
                         },
                         onRevealInFinder: { revealPlugin(plugin) },
                         onUninstall: { pluginPendingUninstall = plugin }
@@ -267,7 +298,19 @@ struct PluginsView: View {
             let executablePath = try agyPath ?? resolveDefaultAgyExecutablePath()
             let loaded = try await loadAgyPlugins(agyPath: executablePath)
             guard !Task.isCancelled else { return }
+            let loadedHooks = await Task.detached(priority: .userInitiated) {
+                var result: [String: [AgyPluginHookEntry]] = [:]
+                for plugin in loaded {
+                    let hooks = loadAgyPluginHooks(for: plugin)
+                    if !hooks.isEmpty {
+                        result[plugin.name] = hooks
+                    }
+                }
+                return result
+            }.value
+            guard !Task.isCancelled else { return }
             plugins = loaded
+            hooksByPluginName = loadedHooks
             errorMessage = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -341,8 +384,10 @@ struct PluginsView: View {
 
 private struct PluginRowView: View {
     let plugin: AgyPlugin
+    let hooks: [AgyPluginHookEntry]
     let isBusy: Bool
     let onToggleEnabled: (Bool) -> Void
+    let onInspectHooks: () -> Void
     let onRevealInFinder: () -> Void
     let onUninstall: () -> Void
 
@@ -370,6 +415,24 @@ private struct PluginRowView: View {
 
                     if let source = plugin.source, !source.isEmpty {
                         PluginTag(text: source)
+                    }
+
+                    if !hooks.isEmpty {
+                        Button(action: onInspectHooks) {
+                            Label(
+                                hooks.count == 1
+                                    ? String(localized: "1 hook")
+                                    : String(localized: "\(hooks.count) hooks"),
+                                systemImage: "shield.lefthalf.filled"
+                            )
+                            .font(.subheadline)
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Review Plugin Hooks")
                     }
 
                     if !plugin.enabled {
@@ -447,14 +510,16 @@ private struct PluginRowView: View {
 
 private struct PluginTag: View {
     let text: String
+    var font: Font = .subheadline
+    var tint: Color? = nil
 
     var body: some View {
         Text(verbatim: text)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .font(font)
+            .foregroundStyle(tint ?? .secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Color.primary.opacity(0.08), in: Capsule())
+            .background((tint ?? .primary).opacity(tint == nil ? 0.08 : 0.14), in: Capsule())
     }
 }
 
@@ -591,6 +656,106 @@ struct InstallPluginSheet: View {
     }
 }
 
+private struct PluginHooksReviewContext: Identifiable {
+    let id = UUID()
+    let plugin: AgyPlugin
+    let requiresEnableConfirmation: Bool
+}
+
+private struct PluginHooksSheet: View {
+    let plugin: AgyPlugin
+    let hooks: [AgyPluginHookEntry]
+    let requiresConfirmation: Bool
+    let onConfirmEnable: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(requiresConfirmation ? "Review Hooks Before Enabling" : "Plugin Hooks")
+                    .font(.title2.weight(.semibold))
+                Text(
+                    requiresConfirmation
+                        ? "Enabling \"\(plugin.name)\" will allow these commands to run automatically on agent events."
+                        : "Hooks declared by \"\(plugin.name)\" in hooks.json."
+                )
+                .font(.body)
+                .foregroundStyle(.secondary)
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(hooks) { hook in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                PluginTag(
+                                    text: hook.event,
+                                    font: .caption.weight(.semibold),
+                                    tint: .orange
+                                )
+
+                                if let matcher = hook.matcher, !matcher.isEmpty {
+                                    PluginTag(text: matcher)
+                                }
+
+                                if let name = hook.name, !name.isEmpty {
+                                    Text(verbatim: name)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer(minLength: 4)
+
+                                if !hook.enabled {
+                                    PluginTag(text: String(localized: "Disabled"))
+                                }
+                            }
+
+                            Text(verbatim: hook.command)
+                                .font(.system(.body, design: .monospaced))
+                                .foregroundStyle(hook.enabled ? .primary : .secondary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                    }
+                }
+            }
+            .frame(maxHeight: 280)
+
+            HStack {
+                Spacer()
+                if requiresConfirmation {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .keyboardShortcut(.cancelAction)
+
+                    Button("Enable Plugin") {
+                        dismiss()
+                        onConfirmEnable()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+}
+
 #Preview("Plugins List") {
     PluginsView(
         initialPlugins: [
@@ -608,6 +773,22 @@ struct InstallPluginSheet: View {
                 version: "0.4.1",
                 source: "claude"
             ),
+        ],
+        initialHooksByPluginName: [
+            "team-workflows": [
+                AgyPluginHookEntry(
+                    id: "native:safety:PreToolUse:0:0",
+                    event: "PreToolUse",
+                    name: "safety-gate",
+                    matcher: "run_command",
+                    command: "./scripts/safety-check.sh"
+                ),
+                AgyPluginHookEntry(
+                    id: "portable:UserPromptSubmit:0",
+                    event: "UserPromptSubmit",
+                    command: "node ${PLUGIN_ROOT}/scripts/check-prompt.mjs"
+                ),
+            ],
         ]
     )
     .frame(width: 720, height: 520)

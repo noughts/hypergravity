@@ -149,6 +149,7 @@ struct ComposerAreaView: View {
                 QueuedPromptsStripView(
                     prompts: queuedPrompts,
                     canSteer: store.activeSession?.hasPendingInteraction != true,
+                    onRecall: { store.recallQueuedPrompt(id: $0) },
                     onSteer: { store.steerQueuedPrompt(id: $0) },
                     onRemove: { store.removeQueuedPrompt(id: $0) }
                 )
@@ -973,6 +974,7 @@ final class ComposerNSTextView: NSTextView {
 private struct QueuedPromptsStripView: View {
     let prompts: [QueuedPrompt]
     let canSteer: Bool
+    let onRecall: (UUID) -> Void
     let onSteer: (UUID) -> Void
     let onRemove: (UUID) -> Void
 
@@ -1000,6 +1002,17 @@ private struct QueuedPromptsStripView: View {
                     }
 
                     Spacer(minLength: 4)
+
+                    Button {
+                        onRecall(item.id)
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit in Composer")
+                    .help("Edit in Composer")
 
                     Button {
                         onSteer(item.id)

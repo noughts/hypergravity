@@ -98,6 +98,23 @@
         }
       }
     },
+    "%lld hooks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld hooks"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のフック"
+          }
+        }
+      }
+    },
     "%lld of %lld unused worktrees" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -384,6 +401,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 件のアーカイブ済みセッション"
+          }
+        }
+      }
+    },
+    "1 hook" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 hook"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 件のフック"
           }
         }
       }
@@ -2485,6 +2519,23 @@
         }
       }
     },
+    "Edit in Composer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit in Composer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力欄に戻して編集"
+          }
+        }
+      }
+    },
     "Edited %@" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2607,6 +2658,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有効"
+          }
+        }
+      }
+    },
+    "Enabling \"%@\" will allow these commands to run automatically on agent events." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enabling \"%@\" will allow these commands to run automatically on agent events."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」を有効にすると、エージェントのイベント発生時に以下のコマンドが自動実行されます。"
           }
         }
       }
@@ -3218,6 +3286,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高品質は Apple Intelligence を使い、より自然に翻訳します。高速はより速く翻訳します。"
+          }
+        }
+      }
+    },
+    "Hooks declared by \"%@\" in hooks.json." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hooks declared by \"%@\" in hooks.json."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の hooks.json に定義されているフックです。"
           }
         }
       }
@@ -4872,6 +4957,23 @@
         }
       }
     },
+    "Plugin Hooks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plugin Hooks"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインのフック"
+          }
+        }
+      }
+    },
     "Plugin Output" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5888,6 +5990,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "確認して削除..."
+          }
+        }
+      }
+    },
+    "Review Hooks Before Enabling" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Hooks Before Enabling"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有効化前にフックを確認"
+          }
+        }
+      }
+    },
+    "Review Plugin Hooks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Plugin Hooks"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインのフックを確認"
           }
         }
       }
@@ -7498,23 +7634,6 @@
         }
       }
     },
-    "Waiting for your response…" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting for your response…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "回答を待っています…"
-          }
-        }
-      }
-    },
     "Waiting for background tasks…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7544,6 +7663,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "サブエージェントのログを読み込み中…"
+          }
+        }
+      }
+    },
+    "Waiting for your response…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for your response…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答を待っています…"
           }
         }
       }

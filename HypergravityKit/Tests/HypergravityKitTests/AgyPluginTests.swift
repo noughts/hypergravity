@@ -149,4 +149,111 @@ struct AgyPluginTests {
         }
         #expect(error?.localizedDescription.contains("missing") == true)
     }
+
+    @Test func parseAgyPluginHooksSupportsNativeAndPortableFormats() throws {
+        let nativeJSON = """
+        {
+          // JSON5 comment
+          "safety-gate": {
+            "enabled": false,
+            "PreToolUse": [
+              {
+                "matcher": "run_command",
+                "hooks": [
+                  { "type": "command", "command": "./scripts/safety-check.sh", },
+                ],
+              },
+            ],
+          },
+          "session-init": {
+            "SessionStart": [
+              {
+                "hooks": [
+                  { "command": "./scripts/init.sh" },
+                ],
+              },
+            ],
+          },
+        }
+        """
+        let nativeEntries = try parseAgyPluginHooks(data: Data(nativeJSON.utf8))
+        #expect(nativeEntries == [
+            AgyPluginHookEntry(
+                id: "native:safety-gate:PreToolUse:0:0",
+                event: "PreToolUse",
+                name: "safety-gate",
+                matcher: "run_command",
+                command: "./scripts/safety-check.sh",
+                enabled: false
+            ),
+            AgyPluginHookEntry(
+                id: "native:session-init:SessionStart:0:0",
+                event: "SessionStart",
+                name: "session-init",
+                matcher: nil,
+                command: "./scripts/init.sh",
+                enabled: true
+            ),
+        ])
+
+        let portableJSON = """
+        {
+          "$schema": "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+          "hooks": {
+            "UserPromptSubmit": [
+              {
+                "command": "node",
+                "args": ["${PLUGIN_ROOT}/scripts/check-prompt.mjs"]
+              }
+            ],
+            "PreToolUse": [
+              {
+                "command": "./scripts/guard-tool.sh"
+              }
+            ]
+          }
+        }
+        """
+        let portableEntries = try parseAgyPluginHooks(data: Data(portableJSON.utf8))
+        #expect(portableEntries == [
+            AgyPluginHookEntry(
+                id: "portable:PreToolUse:0",
+                event: "PreToolUse",
+                command: "./scripts/guard-tool.sh"
+            ),
+            AgyPluginHookEntry(
+                id: "portable:UserPromptSubmit:0",
+                event: "UserPromptSubmit",
+                command: "node ${PLUGIN_ROOT}/scripts/check-prompt.mjs"
+            ),
+        ])
+
+        #expect(try parseAgyPluginHooks(data: Data()).isEmpty)
+        #expect(try parseAgyPluginHooks(data: Data("  \n ".utf8)).isEmpty)
+    }
+
+    @Test func loadAgyPluginHooksReadsHooksFileAndDefaultsToEmptyWhenMissing() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let plugin = AgyPlugin(name: "demo", enabled: false, path: dir.path)
+        #expect(loadAgyPluginHooks(for: plugin).isEmpty)
+
+        let json = """
+        {
+          "hooks": {
+            "Stop": [{ "command": "./scripts/stop.sh" }]
+          }
+        }
+        """
+        try Data(json.utf8).write(to: plugin.hooksConfigURL)
+
+        #expect(loadAgyPluginHooks(for: plugin) == [
+            AgyPluginHookEntry(
+                id: "portable:Stop:0",
+                event: "Stop",
+                command: "./scripts/stop.sh"
+            ),
+        ])
+    }
 }
