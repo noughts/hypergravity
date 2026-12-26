@@ -67,7 +67,7 @@ UI を変更したときは、ユニットテストに加えて以下の方法�
 
 - **Xcode MCP**:
   - `DeviceInteraction*` 系ツールは iOS / watchOS / tvOS シミュレータ専用であり、macOS アプリには使えない。
-  - macOS アプリのビルド確認には `XcodeOpenWorkspace` → `BuildProject`（または `xcodebuild -project Hypergravity.xcodeproj -scheme Hypergravity -configuration Debug build CODE_SIGNING_ALLOWED=NO`）を使う。
+  - macOS アプリのビルド確認には `./scripts/build.sh`（Compilation Cache＋Prefix Mapping により別 worktree 初回でも高速、引数はそのまま `xcodebuild` へ透過）を使う。Xcode GUI から確認する場合は `XcodeOpenWorkspace` → `BuildProject` も利用できる。
   - SwiftUI ビュー単体の描画確認には `#Preview` に対する `RenderPreview`（日本語確認は `previewLocalizationOverride: "ja"`）を利用する。作業後は `XcodeCloseWorkspace` でワークスペースを閉じる。
 - **`agent-desktop`（実アプリの操作・スクリーンショット確認）**:
   - 事前に `agent-desktop status` で `accessibility` と `screen_recording` が `granted` であることを確認する。未許可の場合はユーザーへ `agent-desktop permissions --guide` での許可を依頼する。
